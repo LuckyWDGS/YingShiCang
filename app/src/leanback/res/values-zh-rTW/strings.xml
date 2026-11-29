@@ -8,9 +8,9 @@
     <string name="home_keep">收藏</string>
     <string name="home_push">推送</string>
     <string name="home_setting">設定</string>
-    <string name="update_tag_new">新版本</string>
+    <string name="home_update">更新</string>
     <string name="update_tag_version">新版本 %s</string>
-    <string name="update_found_notice">發現新版本 %s，可在「設定」中更新</string>
+    <string name="update_found_notice">發現新版本 %s，按主頁的「更新」即可更新</string>
     <string name="home_history">最近觀看</string>
     <string name="home_recommend">更新推薦</string>
 

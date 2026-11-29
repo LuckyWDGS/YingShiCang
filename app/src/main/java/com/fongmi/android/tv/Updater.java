@@ -29,9 +29,11 @@ import okhttp3.Response;
 
 /**
  * Checks GitHub Releases and installs the verified package; GitHub is the only update source (user 2026-11-20).
- * The launch check only records a newer version for the hints on Home's 设置 and Settings' 版本更新; the update
- * window opens when the user picks 版本更新 (force()). A release whose minimum version this build is below still
- * opens it at launch.
+ * The launch check only records a newer version: Home then shows its 更新 shortcut and Settings' 版本更新 the
+ * version. The update window opens when the user picks 版本更新 (force()), where 下载并安装 starts the
+ * download, or Home's 更新 (downloadNow()), where the download starts by itself as soon as the package is known
+ * (user 2026-11-29). Back or 取消 ends either. A release whose minimum version this build is below still
+ * opens the window at launch.
  */
 public class Updater implements UpdateListener {
     private static final AtomicReference<Updater> ACTIVE = new AtomicReference<>();
@@ -39,6 +41,8 @@ public class Updater implements UpdateListener {
     private boolean waitingPermission, installerOpened, checkFailed;
     // Read on the check thread; a manual request may adopt a running launch check.
     private volatile boolean manual;
+    // Asked for from Home's 更新: no second press for 下载并安装.
+    private volatile boolean autoDownload;
     private volatile String checkingStatus = "正在获取版本信息…";
     private final UpdateNotification shade = new UpdateNotification("");
     private final LifecycleEventObserver lifecycle = (source, event) -> onLifecycle(event);
@@ -64,6 +68,8 @@ public class Updater implements UpdateListener {
 
     public static Updater create() { return new Updater(); }
     public Updater force() { manual = true; return this; }
+    /** As force(), and the package is downloaded without asking again. */
+    public Updater downloadNow() { manual = true; autoDownload = true; return this; }
 
     public void start(FragmentActivity activity) {
         if (activity.isFinishing() || activity.isDestroyed()) return;
@@ -72,7 +78,7 @@ public class Updater implements UpdateListener {
             if (!manual) return;
             // A manual request joins a check already running (often the launch check on a slow network).
             Updater running = ACTIVE.get();
-            if (running != null && running.adopt(activity)) return;
+            if (running != null && running.adopt(activity, autoDownload)) return;
             if (!ACTIVE.compareAndSet(null, this)) {
                 Notify.show("更新正在进行，请先完成或关闭更新窗口");
                 return;
@@ -80,13 +86,16 @@ public class Updater implements UpdateListener {
         }
         owner = new WeakReference<>(activity);
         activity.getLifecycle().addObserver(lifecycle);
+        if (manual) DiagnosticLog.write(App.get(), "update_requested", autoDownload ? "from=home auto" : "from=settings");
         if (manual) showChecking(activity);
         MaintenanceTasks.execute(this::check);
     }
 
     /** Main thread: a manual request takes over a check that has not shown anything yet. */
-    private boolean adopt(FragmentActivity activity) {
+    private boolean adopt(FragmentActivity activity, boolean download) {
         if (canceled || dialog != null || activity.isFinishing() || activity.isDestroyed()) return false;
+        autoDownload |= download;
+        DiagnosticLog.write(App.get(), "update_requested", (download ? "from=home auto" : "from=settings") + " adopted");
         FragmentActivity previous = owner.get();
         if (previous != null) previous.getLifecycle().removeObserver(lifecycle);
         owner = new WeakReference<>(activity);
@@ -205,12 +214,14 @@ public class Updater implements UpdateListener {
                 if (dialog != null) {
                     // The manual check's dialog is already open: fill in what it found.
                     dialog.available(manifest.versionName, manifest.notes, manifest.size, mandatory, ReleaseNotes.importantReason(manifest.notes));
+                    if (autoDownload) beginDownload();
                     return;
                 }
                 if (target.getSupportFragmentManager().isStateSaved() || !manual && !mandatory) { close(); return; }
                 dialog = UpdateDialog.create().version(BuildConfig.VERSION_NAME, manifest.versionName)
                         .notes(manifest.notes).packageSize(manifest.size).mandatory(mandatory, ReleaseNotes.importantReason(manifest.notes))
                         .listener(this).show(target);
+                if (autoDownload) beginDownload();
             });
         } catch (Exception error) {
             DiagnosticLog.write(App.get(), "update_check_failed", NetTrace.reason(error));
@@ -279,7 +290,12 @@ public class Updater implements UpdateListener {
         }
         if (manifest == null) { retryManifest(); return; }
         if (pending != null) { install(target); return; }
-        if (!downloading.compareAndSet(false, true)) return;
+        beginDownload();
+    }
+
+    /** Main thread: the package is known and nothing is being fetched yet. */
+    private void beginDownload() {
+        if (dialog == null || manifest == null || pending != null || !downloading.compareAndSet(false, true)) return;
         dialog.setProgress(0, 0, manifest.size);
         MaintenanceTasks.execute(this::download);
     }
