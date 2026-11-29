@@ -114,11 +114,11 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     private com.fongmi.android.tv.ui.custom.HomeDiscovery discovery;
     private boolean mInitialFocus = true;
     private boolean mResumed;
-    private View mSettingBadge;
-    private android.widget.ImageView mSettingArrow;
-    // The share of the shortcut row 设置 takes while the 新版本 tag shows beside its label (the others have 1).
-    private static final float SETTING_WEIGHT_WITH_TAG = 1.75f;
-    private final Runnable mUpdateObserver = this::updateSettingBadge;
+    // The icon of the 更新 shortcut, there only while a newer release waits; its arrow moves while Home is resumed.
+    private android.widget.ImageView mUpdateArrow;
+    // The version the 更新 shortcut was last built for, "" for none.
+    private String mUpdateShown = "";
+    private final Runnable mUpdateObserver = this::updateShortcut;
     private String mHistoryReturnKey;
     private int mHistoryFocusGeneration;
     private ViewTreeObserver.OnPreDrawListener mHistoryFocusRestore;
@@ -376,6 +376,10 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         items.add(Func.create(R.string.home_keep));
         items.add(Func.create(R.string.home_push));
         items.add(Func.create(R.string.home_setting));
+        // Its own shortcut after 设置 while a newer release waits, gone otherwise (user 2026-11-29).
+        mUpdateShown = UpdateNotice.available();
+        mUpdateArrow = null;
+        if (!mUpdateShown.isEmpty()) items.add(Func.create(R.string.home_update));
         View focused = mBinding.actions.findFocus();
         Object focusTag = focused == null ? null : focused.getTag();
         mBinding.actions.removeAllViews();
@@ -399,40 +403,44 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
                     : item.getResId() == R.string.home_live ? R.drawable.ic_home_tv_outline : item.getDrawable());
             button.getRoot().setSelected(discovery != null && discovery.isHistory() && item.getResId() == R.string.home_recent);
             button.getRoot().setOnClickListener(view -> onItemClick(item));
-            if (item.getResId() == R.string.home_setting) { mSettingBadge = button.badge; mSettingArrow = button.badgeArrow; }
+            if (item.getResId() == R.string.home_update) {
+                // An icon only, as wide as it is tall: the user did not want a whole shortcut's width taken
+                // (2026-11-29). Light while it waits, so it is seen; focused it looks like every other one.
+                params.width = ResUtil.dp2px(44);
+                params.weight = 0;
+                button.text.setVisibility(View.GONE);
+                button.getRoot().setBackgroundResource(R.drawable.home_shortcut_update);
+                button.icon.setImageTintList(androidx.core.content.ContextCompat.getColorStateList(this, R.color.tv_shortcut_update_text));
+                button.getRoot().setContentDescription(getString(R.string.home_update) + "，新版本 " + mUpdateShown);
+                mUpdateArrow = button.icon;
+            }
             mBinding.actions.addView(button.getRoot());
             if (Integer.valueOf(item.getResId()).equals(focusTag)) button.getRoot().requestFocus();
         }
         wireShortcutFocus();
-        updateSettingBadge();
+        animateUpdateArrow();
         if (discovery != null) discovery.shortcutsChanged();
     }
 
     /**
-     * A light 新版本 tag after the label of 设置, its arrow dropping, while a newer release waits; the update
-     * window opens from 设置 › 版本更新 (user 2026-11-20). Before it: a bare dot (did not say what it meant), a
-     * 新版本 corner badge, an arrow bubble, then a round download icon after the label (user 2026-11-21),
-     * which alone did not say what it was doing either (user 2026-11-28: make it move, or design something).
-     * 设置 takes a larger share of the row while the tag shows, so both fit. The first time a version is
+     * The 更新 shortcut follows the newest version the check has seen: the row is built again when one
+     * appears or goes. Picking it opens the update window and the download starts by itself; Back or 取消
+     * there ends it (user 2026-11-29). Before it the hint sat on 设置: a bare dot, a 新版本 corner badge, an
+     * arrow bubble, a round download icon (2026-11-21), then a 新版本 tag with a moving arrow (3.6.7); the
+     * user wanted a button of its own that updates, not a pointer to Settings. The first time a version is
      * seen, Home also says so once in the line at the bottom of the screen.
      */
-    private void updateSettingBadge() {
-        if (mSettingBadge == null) return;
+    private void updateShortcut() {
         String version = UpdateNotice.available();
-        boolean waiting = !version.isEmpty();
-        View shortcut = (View) mSettingBadge.getParent();
-        mSettingBadge.setVisibility(waiting ? View.VISIBLE : View.GONE);
-        shortcut.setContentDescription(waiting ? getString(R.string.home_setting) + "，有新版本 " + version : null);
-        var params = (android.widget.LinearLayout.LayoutParams) shortcut.getLayoutParams();
-        float weight = waiting ? SETTING_WEIGHT_WITH_TAG : 1f;
-        if (params.weight != weight) {
-            params.weight = weight;
-            shortcut.setLayoutParams(params);
-        }
-        if (mSettingArrow != null) com.fongmi.android.tv.ui.custom.UpdateTag.animate(mSettingArrow.getDrawable(), waiting && mResumed);
+        if (!version.equals(mUpdateShown)) setFunc();
+        else animateUpdateArrow();
         // A moment later: in the first onResume the window is not attached yet, and the line would come out as a system toast.
         mBinding.actions.removeCallbacks(mAnnounceUpdate);
-        if (waiting && mResumed) mBinding.actions.postDelayed(mAnnounceUpdate, 1500);
+        if (!version.isEmpty() && mResumed) mBinding.actions.postDelayed(mAnnounceUpdate, 1500);
+    }
+
+    private void animateUpdateArrow() {
+        if (mUpdateArrow != null) com.fongmi.android.tv.ui.custom.UpdateTag.animate(mUpdateArrow.getDrawable(), mResumed);
     }
 
     private final Runnable mAnnounceUpdate = this::announceUpdate;
@@ -664,6 +672,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         else if (item.getResId() == R.string.home_push) PushActivity.start(this);
         else if (item.getResId() == R.string.home_search) SearchActivity.start(this);
         else if (item.getResId() == R.string.home_setting) SettingActivity.start(this);
+        else if (item.getResId() == R.string.home_update) Updater.create().downloadNow().start(this);
         else if (item.getResId() == R.string.home_config) com.fongmi.android.tv.ui.dialog.SourceConfigDialog.showOn(this);
         else if (item.getResId() == R.string.home_lines) com.fongmi.android.tv.ui.dialog.SourceLineDialog.showOn(this);
     }
@@ -770,7 +779,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         DLNARendererService.start(this);
         FollowChecker.resume(Notify::show);
         UpdateNotice.observe(mUpdateObserver);
-        updateSettingBadge();
+        updateShortcut();
     }
 
     @Override
@@ -778,7 +787,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         mResumed = false;
         UpdateNotice.unobserve(mUpdateObserver);
         mBinding.actions.removeCallbacks(mAnnounceUpdate);
-        if (mSettingArrow != null) com.fongmi.android.tv.ui.custom.UpdateTag.animate(mSettingArrow.getDrawable(), false);
+        animateUpdateArrow();
         com.fongmi.android.tv.resource.SourceWarmup.pause();
         cancelHistoryFocus(false);
         super.onPause();

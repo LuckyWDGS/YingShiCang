@@ -8,9 +8,9 @@
     <string name="home_keep">Keep</string>
     <string name="home_push">Push</string>
     <string name="home_setting">Setting</string>
-    <string name="update_tag_new">New</string>
+    <string name="home_update">Update</string>
     <string name="update_tag_version">New %s</string>
-    <string name="update_found_notice">New version %s. Open Settings to update.</string>
+    <string name="update_found_notice">New version %s. Pick Update on Home to install it.</string>
     <string name="home_history">History</string>
     <string name="home_douban">Douban Picks</string>
     <string name="home_recommend">Recommend</string>
