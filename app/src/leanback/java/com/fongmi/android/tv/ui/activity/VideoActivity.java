@@ -116,6 +116,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private ViewGroup.LayoutParams mFrameParams;
     private CustomKeyDownVod mKeyDown;
     private Clock mClock;
+    // The time of day kept on screen in full screen (更多 → 时间 开); to the minute, so it redraws once a minute.
+    private Clock mDayTime;
     private View mFocus1;
     // Full screen was entered from an episode card. The card itself may be gone by the time it is left:
     // playback moving into the next range puts other cards in the grid.
@@ -325,6 +327,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         super.initView(savedInstanceState);
         mFrameParams = mBinding.video.getLayoutParams();
         mClock = Clock.create(mBinding.widget.clock);
+        mDayTime = Clock.create(mBinding.widget.dayTime).format("HH:mm");
         mKeyDown = CustomKeyDownVod.create(this);
         mR1 = this::hideControl;
         mR2 = this::updateFocus;
@@ -391,6 +394,11 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
             getSharedPreferences("player_overlay", MODE_PRIVATE).edit().putBoolean("speed", !isNetSpeedEnabled()).apply();
             updateMoreLabels();
             updateNetSpeed();
+        });
+        mBinding.control.action.dayTime.setOnClickListener(view -> {
+            getSharedPreferences("player_overlay", MODE_PRIVATE).edit().putBoolean("time", !isDayTimeEnabled()).apply();
+            updateMoreLabels();
+            updateDayTime();
         });
         mBinding.control.action.speed.setOnLongClickListener(view -> onSpeedLong());
         mBinding.control.action.ending.setOnLongClickListener(view -> onEndingReset());
@@ -1071,6 +1079,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mKeyDown.setFull(true);
         setFullscreen(true);
         updateNetSpeed();
+        updateDayTime();
         mFocus2 = null;
     }
 
@@ -1085,6 +1094,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mKeyDown.setFull(false);
         setFullscreen(false);
         updateNetSpeed();
+        updateDayTime();
         mFocus2 = null;
         hideInfo();
     }
@@ -1365,6 +1375,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.control.action.render.setText(PlayerSetting.getRender() == 1 ? R.string.vod_render_texture : R.string.vod_render_surface);
         mBinding.control.action.screenInfo.setText(isScreenInfoEnabled() ? R.string.vod_info_on : R.string.vod_info_off);
         mBinding.control.action.netSpeed.setText(isNetSpeedEnabled() ? R.string.vod_speed_on : R.string.vod_speed_off);
+        mBinding.control.action.dayTime.setText(isDayTimeEnabled() ? R.string.vod_time_on : R.string.vod_time_off);
         if (service() != null) mBinding.control.action.player.setText(PlaybackAction.getEngineText(player()).split("[/·]")[0].trim());
         compactMoreGrid();
     }
@@ -1410,7 +1421,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         if (!(fresh instanceof TextView text)) return;
         android.widget.GridLayout grid = mBinding.control.action.moreGrid;
         List<View> own = Arrays.asList(mBinding.control.action.player, mBinding.control.action.decode, mBinding.control.action.render,
-                mBinding.control.action.repeat, mBinding.control.action.screenInfo, mBinding.control.action.netSpeed,
+                mBinding.control.action.repeat, mBinding.control.action.screenInfo, mBinding.control.action.netSpeed, mBinding.control.action.dayTime,
                 mBinding.control.action.parse, mBinding.control.action.video, mBinding.control.action.edition, mBinding.control.action.chapter);
         for (int i = grid.getChildCount() - 1; i >= 0; i--) {
             View old = grid.getChildAt(i);
@@ -1462,6 +1473,22 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     private void updateTopInfo() {
         mBinding.widget.top.setVisibility(isFullscreen() && isVisible(mBinding.control.getRoot()) && isScreenInfoEnabled() ? View.VISIBLE : View.GONE);
+        updateDayTime();
+    }
+
+    private boolean isDayTimeEnabled() {
+        return getSharedPreferences("player_overlay", MODE_PRIVATE).getBoolean("time", false);
+    }
+
+    /**
+     * The time of day stays on screen in full screen with 时间 on (user 2026-11-29, as 网速 does). The
+     * controls' own top line has a clock with seconds in the same corner: while that shows, this one rests.
+     */
+    private void updateDayTime() {
+        boolean show = isFullscreen() && isDayTimeEnabled() && !isVisible(mBinding.widget.top);
+        mBinding.widget.dayTime.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) mDayTime.start();
+        else mDayTime.stop();
     }
 
     private void toggleMore() {
@@ -1617,6 +1644,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private void hideInfo() {
         mBinding.widget.top.setVisibility(View.GONE);
         mBinding.widget.center.setVisibility(View.GONE);
+        updateDayTime();
     }
 
     private void showControl(View view) {
@@ -2210,6 +2238,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         super.onStart();
         mClock.stop().start();
         updateNetSpeed();
+        updateDayTime();
     }
 
     @Override
@@ -2229,6 +2258,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         // surface). Do not let a queued key seek mutate a hidden player.
         cancelPendingSeek();
         mBinding.widget.netSpeed.removeCallbacks(mNetSpeedTick);
+        mDayTime.stop();
         super.onStop();
         saveHistory(false);
         if (PlayerSetting.isBackgroundOff()) mClock.stop();
@@ -2259,6 +2289,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     protected void onDestroy() {
         cancelPendingSeek();
         mClock.release();
+        mDayTime.release();
         saveHistory(true);
         DanmakuApi.cancel();
         RefreshEvent.keep();

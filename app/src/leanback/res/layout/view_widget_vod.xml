@@ -49,6 +49,23 @@
 
     </RelativeLayout>
 
+    <!-- 时间 (更多 → 时间 开): the time of day during full-screen playback, where the controls' own clock
+         sits; it gives way to that clock (with seconds) while the controls show it. -->
+    <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/dayTime"
+        style="@style/Shadow"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="16dp"
+        android:layout_marginEnd="16dp"
+        android:fontFeatureSettings="tnum"
+        android:textColor="@color/white"
+        android:textSize="20sp"
+        android:visibility="gone"
+        tools:text="20:39"
+        tools:visibility="visible" />
+
     <!-- 网速 (更多 → 网速 开): live download speed during full-screen playback, below the clock line. -->
     <com.google.android.material.textview.MaterialTextView
         android:id="@+id/netSpeed"
