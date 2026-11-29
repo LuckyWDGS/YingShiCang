@@ -57,6 +57,31 @@ public class VodPlaybackController {
      */
     static final long STALE_DETAIL_MS = 60 * 60_000L;
 
+    /**
+     * An address call that failed within this long is a hiccup of the source's own service, not a line that
+     * is down. A Xiaomi TV (2026-11-23) played two episodes of a line at 15 MB/s; the call for the third came
+     * back without an address after 0.2s, the app went straight to the next line, at 1.3 MB/s with 44s of
+     * buffering an episode, and stayed on it for the episodes after and in the history (user 2026-11-29:
+     * fast one time, very slow from the history the next). Such a failure is now asked once more in place;
+     * if the line is left all the same it is only for that episode. A failure that took longer (a
+     * timeout) is not asked again: it would cost as long once more.
+     */
+    static final long QUICK_FAILURE_MS = 3_000;
+    // After this many episodes in a row left that way, the line moved to is where playback stays.
+    static final int HOME_RETURNS = 2;
+    // When the address of the episode in hand was asked, on the controller's clock.
+    private long addressAskedAt;
+    // The request whose quick address failure has been asked again.
+    private VodPlayRequest addressRetried;
+    // The failure being handed over was a quick address failure.
+    private boolean quickHandOver;
+    // The line left after a quick address failure: the next episode is asked on it again, and it stays
+    // the saved line meanwhile. Null when playback is where it is meant to be.
+    private String homeLine;
+    // The line last left that way and the episodes in a row it was left on.
+    private String leftLine;
+    private int leftTimes;
+
     private record Carry(String key, String flag, String remarks, long position, long duration) {
     }
 
@@ -103,7 +128,17 @@ public class VodPlaybackController {
         keptFailure = null;
         detailAt = -1;
         staleAsked = false;
+        addressRetried = null;
+        quickHandOver = false;
+        leftLine = null;
+        leftTimes = 0;
+        setHomeLine(null);
         state.reset();
+    }
+
+    private void setHomeLine(String line) {
+        homeLine = line;
+        historyPolicy.setSavedLine(line);
     }
 
     public void checkId() {
@@ -241,6 +276,13 @@ public class VodPlaybackController {
                 deferredFailure = playback;
                 return;
             }
+            boolean quick = quickFailure(playback, health);
+            if (quick && !playback.request().matches(addressRetried)) {
+                addressRetried = playback.request();
+                DiagnosticLog.write(App.get(), "vod_address_retry", "ms=" + (clock.getAsLong() - addressAskedAt));
+                requestSelectedEpisode();
+                return;
+            }
             recordPlaybackHealth(playback.request(), health);
             preloader.clear();
             boolean login = loginNeeded(playback);
@@ -251,13 +293,26 @@ public class VodPlaybackController {
                 return;
             }
             host.resetPlaybackForError(text);
+            quickHandOver = quick;
             fallbackPolicy.playbackError();
+            quickHandOver = false;
             return;
         }
         // The drive answered with an address: the user has logged in since it was refused. (The TV's line row
         // reports every change of line as a pick, the app's own too, so a pick alone cannot clear this.)
         state.loggedIn(playback.request().getFlag());
         applyPlaybackResult(playback.result(), playback.request());
+    }
+
+    /**
+     * The address call failed fast and without the source saying why: a hiccup, where a refusal in the
+     * source's own words (a login wanted, a file gone) or a line with nothing to play would only repeat itself.
+     */
+    private boolean quickFailure(PlaybackResult<VodPlayRequest> playback, ResourceHealth.Status health) {
+        if (health != ResourceHealth.Status.TRANSIENT || clock.getAsLong() - addressAskedAt > QUICK_FAILURE_MS) return false;
+        Throwable error = playback.error();
+        if (error == null) return playback.result() == null;
+        return error.getCause() == null && DriveLogins.loginNeeded(playback.request().getFlag(), error) == null;
     }
 
     /**
@@ -381,6 +436,10 @@ public class VodPlaybackController {
         if (!state.hasFlags()) return;
         Flag picked = resolveFlag(item);
         pickedLine = picked.getFlag();
+        // The user's own choice: nothing to go back to.
+        leftLine = null;
+        leftTimes = 0;
+        setHomeLine(null);
         origin = null;
         state.setSelectFirstSource(false);
         // The line already in hand, picked again after its failure was shown: asked once more.
@@ -408,13 +467,48 @@ public class VodPlaybackController {
 
     /** A failed line handing over: the other lines' failures still count. */
     void fallbackFlag(Flag item) {
+        if (quickHandOver && state.hasFlags()) leaveForNow(state.getFlag().getFlag());
         selectFlag(item, false);
+    }
+
+    /** The line is left after a quick address failure: the next episode is asked on it again, twice in a row at most. */
+    private void leaveForNow(String line) {
+        if (homeLine != null) return;
+        if (!line.equals(leftLine)) {
+            leftLine = line;
+            leftTimes = 0;
+        }
+        boolean again = ++leftTimes < HOME_RETURNS;
+        DiagnosticLog.write(App.get(), "vod_line_home", "outcome=" + (again ? "left" : "given_up") + " times=" + leftTimes);
+        if (again) setHomeLine(line);
     }
 
     public void selectEpisode(Episode item) {
         origin = null;
         state.clearFailedLines();
+        if (returnHome(item)) return;
         playSelected(item);
+    }
+
+    /** Another episode, while playback is on a line it only passed to: the line that was left is asked for it. */
+    private boolean returnHome(Episode item) {
+        String line = homeLine;
+        if (line == null) return false;
+        setHomeLine(null);
+        if (!state.hasFlags() || item == null) return false;
+        Flag home = null;
+        for (Flag flag : state.getFlags()) if (flag.getFlag().equals(line)) home = flag;
+        if (home == null || home == state.getFlag() || state.needsLogin(home)) return false;
+        Episode same = home.same(item.getName());
+        if (same == null) return false;
+        DiagnosticLog.write(App.get(), "vod_line_home", "outcome=return");
+        preloader.clear();
+        for (Flag flag : state.getFlags()) flag.setSelected(home);
+        host.renderFlagSelection(home);
+        host.renderEpisodes(home.getEpisodes());
+        host.renderQualityVisible(false);
+        playSelected(same);
+        return true;
     }
 
     private void playSelected(Episode item) {
@@ -545,6 +639,11 @@ public class VodPlaybackController {
         state.setSelectFirstSource(false);
         state.setAutoFallback(autoFallback);
         saveCurrentHistory();
+        // Saved on its own line; the lines of the next source are other lines.
+        addressRetried = null;
+        leftLine = null;
+        leftTimes = 0;
+        setHomeLine(null);
         preloader.clear();
         state.clearPlayRequest();
         host.prepareSource(item);
@@ -645,6 +744,12 @@ public class VodPlaybackController {
         startedRequest = state.getPlayingRequest();
         origin = null;
         staleAsked = false;
+        addressRetried = null;
+        // The line that had been left plays again: its failures are forgotten.
+        if (state.hasFlags() && state.getFlag().getFlag().equals(leftLine)) {
+            leftLine = null;
+            leftTimes = 0;
+        }
         retries.ready(clock.getAsLong());
         state.clearFailedLines();
         state.setSelectFirstSource(false);
@@ -928,6 +1033,7 @@ public class VodPlaybackController {
     }
 
     private void requestPlayer(Flag flag, Episode episode) {
+        addressAskedAt = clock.getAsLong();
         historyPolicy.updateEpisode(state.getHistory(), flag, episode);
         VodPlayRequest request = VodPlayRequest.create(host.getVodKey(), flag, episode);
         state.setPendingRequest(request);

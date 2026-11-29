@@ -15,6 +15,24 @@ import com.fongmi.android.tv.utils.Task;
 
 public class VodHistoryPolicy {
 
+    // The line to keep as the saved one while playback only passes through another for an episode
+    // (VodPlaybackController.homeLine): the title opens on it again, from the history too.
+    private String savedLine;
+
+    public void setSavedLine(String line) {
+        savedLine = line;
+    }
+
+    public String getSavedLine() {
+        return savedLine;
+    }
+
+    /** What is written for this history: the record as it is, on the line that is to stay the saved one. */
+    History forSave(History copy) {
+        if (savedLine != null && !savedLine.isEmpty()) copy.setVodFlag(savedLine);
+        return copy;
+    }
+
     public History findOrCreate(String key, String mark, Vod item) {
         History history = History.find(key);
         history = history == null ? create(key, item) : history;
@@ -93,7 +111,7 @@ public class VodHistoryPolicy {
 
     private History copyForSave(History history) {
         history.markSaveScheduled();
-        return history.copy();
+        return forSave(history.copy());
     }
 
     public long startPositionMs(History history) {

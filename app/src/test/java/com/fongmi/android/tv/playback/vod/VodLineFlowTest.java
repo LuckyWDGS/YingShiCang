@@ -47,6 +47,7 @@ public class VodLineFlowTest {
     private int retried;
     private int quietRetries;
     private VodPlaybackController controller;
+    private final SavedHistory policy = new SavedHistory();
 
     @Before
     public void setUp() {
@@ -60,7 +61,7 @@ public class VodLineFlowTest {
             @Override public void preloadContent(VodPlayRequest request) {}
             @Override public void searchContent(List<Site> sites, String keyword, boolean quick) { searches.add(keyword); }
         };
-        controller = new VodPlaybackController(new Screen(), source, state, new SavedHistory(), () -> now) {
+        controller = new VodPlaybackController(new Screen(), source, state, policy, () -> now) {
             @Override MediaMetadata metadata(Episode episode) { return MediaMetadata.EMPTY; }
         };
         state.setDetailRequest(KEY, ID);
@@ -168,8 +169,16 @@ public class VodLineFlowTest {
         return requests.get(requests.size() - 1);
     }
 
+    /** The address call fails after a while (a timeout): the line is taken for down. */
     private void addressFails() {
+        now += VodPlaybackController.QUICK_FAILURE_MS + 1;
         controller.onPlaybackResult(new PlaybackResult<>(last(), null, new java.io.IOException("connection reset")));
+    }
+
+    /** The address call comes back at once without an address: a hiccup of the source's own service. */
+    private void addressHiccups() {
+        now += 200;
+        controller.onPlaybackResult(new PlaybackResult<>(last(), null, new java.io.IOException("Player response unavailable")));
     }
 
     /** As ResourceResponseSchema hands a source's refusal on: its words ride along as the cause. */
@@ -835,6 +844,142 @@ public class VodLineFlowTest {
         addressArrives();
         controller.nextEpisode(true);
         assertEquals("线路一/1", last().getId());
+    }
+
+    @Test
+    public void aQuickAddressFailureIsAskedOnceMoreBeforeTheLineIsLeft() {
+        // A Xiaomi TV, 2026-11-23: one answer without an address after 0.2s and the fast line was left for a slow one.
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        int asked = requests.size();
+        addressHiccups();
+        assertEquals("the same line is asked again", asked + 1, requests.size());
+        assertEquals("线路一/5", last().getId());
+        assertTrue(switched.isEmpty());
+        assertTrue("nothing is said yet", errors.isEmpty());
+        addressArrives();
+        controller.playbackReady();
+        assertEquals("线路一", state.getFlag().getFlag());
+        assertEquals(null, policy.getSavedLine());
+    }
+
+    @Test
+    public void aLineLeftAfterAHiccupIsAskedAgainForTheNextEpisode() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        addressHiccups();
+        addressHiccups();
+        assertEquals("线路二/5", last().getId());
+        assertEquals(List.of("线路二"), switched);
+        // The line that was left stays the saved one: the title opens on it again, from the history too.
+        assertEquals("线路一", policy.getSavedLine());
+        addressArrives();
+        controller.playbackReady();
+        controller.nextEpisode(false);
+        assertEquals("线路一/6", last().getId());
+        assertEquals("线路一", state.getFlag().getFlag());
+        assertEquals(null, policy.getSavedLine());
+        addressArrives();
+        controller.playbackReady();
+        controller.nextEpisode(false);
+        assertEquals("线路一/7", last().getId());
+    }
+
+    @Test
+    public void aLineLeftTwoEpisodesInARowIsLeftForGood() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        addressHiccups();
+        addressHiccups();
+        addressArrives();
+        controller.playbackReady();
+        controller.nextEpisode(false);
+        assertEquals("线路一/6", last().getId());
+        addressHiccups();
+        addressHiccups();
+        assertEquals("线路二/6", last().getId());
+        assertEquals("the line moved to is the saved one now", null, policy.getSavedLine());
+        addressArrives();
+        controller.playbackReady();
+        controller.nextEpisode(false);
+        assertEquals("线路二/7", last().getId());
+    }
+
+    @Test
+    public void aLineThatPlaysAgainForgetsThatItWasLeft() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        addressHiccups();
+        addressHiccups();
+        addressArrives();
+        controller.playbackReady();
+        controller.nextEpisode(false);
+        addressArrives();
+        controller.playbackReady();
+        assertEquals("线路一", state.getFlag().getFlag());
+        // Much later it hiccups again: left for that episode only, as the first time.
+        controller.nextEpisode(false);
+        addressHiccups();
+        addressHiccups();
+        assertEquals("线路二/7", last().getId());
+        assertEquals("线路一", policy.getSavedLine());
+        addressArrives();
+        controller.playbackReady();
+        controller.nextEpisode(false);
+        assertEquals("线路一/8", last().getId());
+    }
+
+    @Test
+    public void aLineThatTookItsTimeToFailIsLeftForGoodAsBefore() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        int asked = requests.size();
+        addressFails();
+        assertEquals("not asked again: it would cost as long once more", asked + 1, requests.size());
+        assertEquals("线路二/5", last().getId());
+        assertEquals(null, policy.getSavedLine());
+        addressArrives();
+        controller.playbackReady();
+        controller.nextEpisode(false);
+        assertEquals("线路二/6", last().getId());
+    }
+
+    @Test
+    public void aRefusalInTheSourcesOwnWordsIsNotAskedAgain() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        int asked = requests.size();
+        sourceSays("视频损坏 请尝试更换下一条线路");
+        assertEquals(asked + 1, requests.size());
+        assertEquals("线路二/5", last().getId());
+        assertEquals(null, policy.getSavedLine());
+    }
+
+    @Test
+    public void pickingALineByHandEndsTheReturn() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24), line("线路三", 24));
+        addressHiccups();
+        addressHiccups();
+        assertEquals("线路一", policy.getSavedLine());
+        addressArrives();
+        controller.playbackReady();
+        controller.pickFlag(state.getFlags().get(2));
+        assertEquals(null, policy.getSavedLine());
+        addressArrives();
+        controller.playbackReady();
+        controller.nextEpisode(false);
+        assertEquals("线路三/6", last().getId());
+    }
+
+    @Test
+    public void theSavedLineIsWrittenInPlaceOfTheOnePassedThrough() {
+        History playing = new History();
+        playing.setVodFlag("线路二");
+        VodHistoryPolicy written = new VodHistoryPolicy();
+        assertEquals("线路二", written.forSave(playing).getVodFlag());
+        written.setSavedLine("线路一");
+        assertEquals("线路一", written.forSave(playing).getVodFlag());
     }
 
     private final class SavedHistory extends VodHistoryPolicy {

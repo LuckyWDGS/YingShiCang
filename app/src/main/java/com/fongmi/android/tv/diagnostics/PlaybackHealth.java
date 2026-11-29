@@ -31,7 +31,45 @@ public final class PlaybackHealth {
         id = UUID.randomUUID().toString(); started = mark = clock.getAsLong();
         played = buffered = 0; ready = -1; buffers = 0; error = ""; seeking = false; state = 0;
         playRequested = true; active = true; ACTIVE.incrementAndGet();
-        log("start", "");
+        log("start", via(spec.getUrl()));
+    }
+    /**
+     * Where the media comes from, as labels only (never a host or an address): straight from the network,
+     * through the app's own local server (a plugin's proxy call) or through a plugin's own local server,
+     * told apart by the loopback port. A playback that is slow one day and fast the next (user 2026-11-29)
+     * could not be put down to the source's server or to a proxy in between without it.
+     */
+    static String via(String url) {
+        String value = url == null ? "" : url.trim();
+        int at = value.indexOf("://");
+        if (at <= 0 || at > 12) return "via=other";
+        String scheme = value.substring(0, at).toLowerCase(Locale.ROOT);
+        if (!scheme.matches("[a-z0-9+.-]+")) return "via=other";
+        String rest = value.substring(at + 3);
+        int end = rest.length();
+        for (char c : new char[]{'/', '?', '#'}) { int i = rest.indexOf(c); if (i >= 0) end = Math.min(end, i); }
+        String authority = rest.substring(0, end);
+        String path = rest.substring(end).toLowerCase(Locale.ROOT);
+        int query = path.indexOf('?');
+        if (query >= 0) path = path.substring(0, query);
+        if (authority.contains("@")) authority = authority.substring(authority.lastIndexOf('@') + 1);
+        String host = authority, port = "";
+        if (authority.startsWith("[")) {
+            int close = authority.indexOf(']');
+            host = close > 0 ? authority.substring(1, close) : authority;
+            if (close > 0 && authority.length() > close + 2) port = authority.substring(close + 2);
+        } else if (authority.lastIndexOf(':') > 0) {
+            host = authority.substring(0, authority.lastIndexOf(':'));
+            port = authority.substring(authority.lastIndexOf(':') + 1);
+        }
+        host = host.toLowerCase(Locale.ROOT);
+        String via;
+        if (host.startsWith("127.") || host.equals("localhost") || host.equals("::1")) via = "local" + (port.matches("[0-9]{1,5}") ? port : "");
+        else if (host.startsWith("10.") || host.startsWith("192.168.") || host.matches("172\\.(1[6-9]|2[0-9]|3[01])\\..*")) via = "lan";
+        else via = host.isEmpty() ? "other" : "remote";
+        String kind = path.endsWith(".m3u8") ? "m3u8" : path.endsWith(".mpd") ? "mpd"
+                : path.matches(".*\\.(mp4|mkv|ts|flv|mov|avi|webm|m4v|rmvb)") ? "file" : "other";
+        return "via=" + via + " scheme=" + scheme + " kind=" + kind;
     }
     private void account() {
         long now = clock.getAsLong(), delta = Math.max(0, now - mark); mark = now;
