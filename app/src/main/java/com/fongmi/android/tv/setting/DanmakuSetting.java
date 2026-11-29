@@ -56,8 +56,13 @@ public class DanmakuSetting {
         Prefers.put("danmaku_auto", auto);
     }
 
+    /**
+     * On unless the user switched it off (user 2026-11-29; it was off): the source's own danmaku belongs to
+     * the address being played, and the search's pick used to take its place. The search's pick is kept
+     * as the next one to show when the source's turns out empty.
+     */
     public static boolean isSpiderFirst() {
-        return Prefers.getBoolean("danmaku_spider_first");
+        return Prefers.getBoolean("danmaku_spider_first", true);
     }
 
     public static void putSpiderFirst(boolean spiderFirst) {

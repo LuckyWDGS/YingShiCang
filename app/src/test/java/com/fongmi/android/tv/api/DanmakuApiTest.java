@@ -6,6 +6,7 @@ import java.util.List;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 
 public class DanmakuApiTest {
@@ -53,8 +54,60 @@ public class DanmakuApiTest {
         List<Danmaku> items = List.of(Danmaku.from("公路求生 第1集", "https://a.example/1"),
                 Danmaku.from("公路求生 第2集", "https://a.example/2"), Danmaku.from("公路求生 第3集", "https://a.example/3"));
         assertEquals("https://a.example/3", DanmakuApi.pick(items, "第3集").getUrl());
-        assertEquals("https://a.example/1", DanmakuApi.pick(items, "正片").getUrl());
-        assertEquals("https://a.example/1", DanmakuApi.pick(items, "第9集").getUrl());
+        assertEquals("https://a.example/2", DanmakuApi.pick(items, "02").getUrl());
+    }
+
+    @Test
+    public void episodesThatAreNotThePlayingOneAreNoDanmakuAtAll() {
+        // The first result, episode 1, used to be shown on whatever was playing (user 2026-11-29).
+        List<Danmaku> items = List.of(Danmaku.from("公路求生 第1集", "https://a.example/1"),
+                Danmaku.from("公路求生 第2集", "https://a.example/2"), Danmaku.from("公路求生 第3集", "https://a.example/3"));
+        assertNull(DanmakuApi.pick(items, "第9集"));
+        // A title whose own name says nothing, against a list of episodes: another show of that name.
+        assertNull(DanmakuApi.pick(items, "正片"));
+        assertNull(DanmakuApi.pick(List.of(Danmaku.from("公路求生 第1集", "https://a.example/1")), "第9集"));
+    }
+
+    @Test
+    public void resultsThatSayNothingOfEpisodesAreTheApisOwnChoice() {
+        List<Danmaku> film = List.of(Danmaku.from("某电影", "https://a.example/f"), Danmaku.from("某电影 花絮", "https://a.example/x"));
+        assertEquals("https://a.example/f", DanmakuApi.pick(film, "正片").getUrl());
+        assertEquals("https://a.example/f", DanmakuApi.pick(film, "第3集").getUrl());
+        // A film listed as its only episode.
+        assertEquals("https://a.example/1", DanmakuApi.pick(List.of(Danmaku.from("某电影 第1集", "https://a.example/1")), "HD中字").getUrl());
+    }
+
+    @Test
+    public void aDriveFileIsMatchedByTheNumberInItsName() {
+        List<Danmaku> items = List.of(Danmaku.from("某剧 第1集", "https://a.example/1"), Danmaku.from("某剧 第2集", "https://a.example/2"));
+        // This class reads no number here; the first result was shown on every file.
+        assertEquals(-1, DanmakuApi.episodeNumber("[1.51GB]02_4K_HDR.mkv"));
+        assertEquals(2, DanmakuApi.wantedNumber("[1.51GB]02_4K_HDR.mkv"));
+        assertEquals("https://a.example/2", DanmakuApi.pick(items, "[1.51GB]02_4K_HDR.mkv").getUrl());
+        assertNull(DanmakuApi.pick(items, "[1.51GB]07_4K_HDR.mkv"));
+        assertEquals(-1, DanmakuApi.wantedNumber("正片"));
+        assertEquals(-1, DanmakuApi.wantedNumber(null));
+    }
+
+    @Test
+    public void aVarietyShowIsMatchedByItsDate() {
+        List<Danmaku> items = List.of(Danmaku.from("某综艺 20261122期", "https://a.example/22"), Danmaku.from("某综艺 2026-11-29期", "https://a.example/29"));
+        assertEquals("20261129", DanmakuApi.date("2026年11月29日"));
+        assertEquals(-1, DanmakuApi.wantedNumber("20261129期"));
+        assertEquals("https://a.example/29", DanmakuApi.pick(items, "20261129期").getUrl());
+        assertEquals("https://a.example/22", DanmakuApi.pick(items, "2026.11.22").getUrl());
+        // Another day: not the first one listed.
+        assertNull(DanmakuApi.pick(items, "20261206期"));
+        assertNull(DanmakuApi.date("某片.2026.1080p"));
+    }
+
+    @Test
+    public void theLogSaysWhichEpisodeWasWantedAndTakenInNumbersOnly() {
+        List<Danmaku> items = List.of(Danmaku.from("公路求生 第1集", "https://a.example/1"), Danmaku.from("公路求生 第3集", "https://a.example/3"));
+        assertEquals("empty", DanmakuApi.outcome(List.of(), null, "第3集"));
+        assertEquals("found count=2 want=3 got=3", DanmakuApi.outcome(items, items.get(1), "第3集"));
+        assertEquals("unmatched count=2 want=9", DanmakuApi.outcome(items, null, "第9集"));
+        assertEquals("found count=1 want=- got=-", DanmakuApi.outcome(List.of(Danmaku.from("某电影", "https://a.example/f")), Danmaku.from("某电影", "https://a.example/f"), "正片"));
     }
 
     @Test

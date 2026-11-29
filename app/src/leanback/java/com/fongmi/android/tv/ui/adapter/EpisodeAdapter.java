@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.ui.adapter;
 
+import android.graphics.Paint;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.ViewGroup;
@@ -11,41 +12,83 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.databinding.AdapterEpisodeBinding;
 import com.fongmi.android.tv.ui.custom.EpisodeGridView;
+import com.fongmi.android.tv.ui.episode.EpisodeRanges;
 import com.fongmi.android.tv.utils.ResUtil;
 
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * The episodes of the open line. A long line is shown a range at a time (EpisodeRanges): the grid holds
+ * the range on screen, while the playing episode and its neighbours are looked up in the whole line.
+ */
 public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHolder> {
 
     // Focus links touch only the first/last row, so they rebind partially.
     private static final Object PAYLOAD_FOCUS = new Object();
 
     private final OnClickListener mListener;
+    // The whole line, in the order shown.
+    private final List<Episode> mAll;
+    // The range on screen: all of a short line.
     private final List<Episode> mItems;
     private final int maxWidth;
     private int columnCount = EpisodeGridView.DEFAULT_COLUMN_COUNT;
+    private EpisodeRanges ranges = EpisodeRanges.of(0, columnCount);
+    private int range;
     private int nextFocusDown;
     private int nextFocusUp;
     private int selectedIndex = RecyclerView.NO_POSITION;
 
     public EpisodeAdapter(OnClickListener listener) {
         mListener = listener;
+        mAll = new ArrayList<>();
         mItems = new ArrayList<>();
         maxWidth = ResUtil.getScreenWidth() - ResUtil.dp2px(48);
     }
 
+    /** Shows the line, opened on the range of the playing episode. Set the column count first: a range is five rows. */
     public void addAll(List<Episode> items) {
+        mAll.clear();
+        mAll.addAll(items);
+        ranges = EpisodeRanges.of(mAll.size(), columnCount);
+        range = getPlayingRange();
+        showItems();
+    }
+
+    public void clear() {
+        mAll.clear();
+        ranges = EpisodeRanges.of(0, columnCount);
+        range = 0;
+        showItems();
+    }
+
+    private void showItems() {
         mItems.clear();
-        mItems.addAll(items);
+        mItems.addAll(mAll.subList(ranges.start(range), ranges.end(range)));
         selectedIndex = findSelected();
         notifyDataSetChanged();
     }
 
-    public void clear() {
-        mItems.clear();
-        selectedIndex = RecyclerView.NO_POSITION;
-        notifyDataSetChanged();
+    public EpisodeRanges getRanges() {
+        return ranges;
+    }
+
+    /** The range on screen. */
+    public int getRange() {
+        return range;
+    }
+
+    public int getPlayingRange() {
+        return ranges.rangeOf(playingIndex());
+    }
+
+    /** Puts another range on screen; false when it is there already. */
+    public boolean showRange(int next) {
+        if (next < 0 || next >= Math.max(1, ranges.ranges()) || next == range) return false;
+        range = next;
+        showItems();
+        return true;
     }
 
     /**
@@ -64,26 +107,26 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
         return RecyclerView.NO_POSITION;
     }
 
+    private int playingIndex() {
+        for (int i = 0; i < mAll.size(); i++) if (mAll.get(i).isSelected()) return i;
+        return RecyclerView.NO_POSITION;
+    }
+
+    /** The playing card's place in the range on screen; its first card when the episode plays in another range. */
     public int getPosition() {
-        for (int i = 0; i < mItems.size(); i++) if (mItems.get(i).isSelected()) return i;
-        return 0;
+        return Math.max(0, findSelected());
     }
 
     public Episode getActivated() {
-        return mItems.isEmpty() ? new Episode() : mItems.get(getPosition());
+        return mAll.isEmpty() ? new Episode() : mAll.get(Math.max(0, playingIndex()));
     }
 
     public Episode getNext() {
-        int current = getPosition();
-        int max = getItemCount() - 1;
-        current = ++current > max ? max : current;
-        return mItems.get(current);
+        return mAll.get(Math.min(mAll.size() - 1, Math.max(0, playingIndex()) + 1));
     }
 
     public Episode getPrev() {
-        int current = getPosition();
-        current = --current < 0 ? 0 : current;
-        return mItems.get(current);
+        return mAll.get(Math.max(0, Math.max(0, playingIndex()) - 1));
     }
 
     public void setNextFocusDown(int nextFocusDown) {
@@ -105,28 +148,24 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
     }
 
     /**
-     * Pick the densest grid that keeps the real source label usable on a TV.
-     *
-     * <p>File-backed sources often put the size in {@code desc}.  That is not a
-     * reason to force every item into two very wide columns: the title still has
-     * a marquee while focused, and four columns expose twice as many episodes in
-     * the same viewport.  Only genuinely long labels use three or two columns.</p>
+     * Six, four or two columns: the most whose cards show every label whole (user 2026-11-29: a long label
+     * in three columns was cut and had to be focused to be read, so those lists now get two). The widths are
+     * measured, where the lengths in characters used before took a Chinese label for half its width.
+     * A card shows the size line above the name, each on its own line, so the wider of the two counts.
      */
-    public static int columnsFor(List<Episode> items) {
-        int longest = 0;
+    public static int columnsFor(List<Episode> items, int gridWidth) {
+        Paint name = new Paint(), size = new Paint();
+        name.setTextSize(ResUtil.sp2px(16));
+        size.setTextSize(ResUtil.sp2px(12));
+        float widest = 0;
         for (Episode item : items) {
             if (item == null) continue;
-            String desc = item.getDesc();
-            String name = item.getName();
-            // Include the separator that is visually implied when both fields
-            // are present.  This avoids choosing six columns for a two-line label.
-            int length = desc.length() + name.length() + (desc.isEmpty() || name.isEmpty() ? 0 : 1);
-            longest = Math.max(longest, length);
+            String desc = item.getDesc(), text = item.getName();
+            if (desc.isEmpty() || text.isEmpty()) widest = Math.max(widest, name.measureText(desc.isEmpty() ? text : desc));
+            else widest = Math.max(widest, Math.max(name.measureText(text), size.measureText(desc)));
         }
-        if (longest > 38) return 2;
-        if (longest > 24) return 3;
-        if (longest > 10) return 4;
-        return EpisodeGridView.DEFAULT_COLUMN_COUNT;
+        // 2dp to spare: the card's own text may lay out a pixel wider than the measure here.
+        return EpisodeRanges.columns((int) Math.ceil(widest) + ResUtil.dp2px(2), gridWidth, ResUtil.dp2px(EpisodeGridView.GAP), ResUtil.dp2px(24));
     }
 
     @Override

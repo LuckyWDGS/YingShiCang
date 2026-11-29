@@ -831,7 +831,21 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void addDanmaku(Danmaku item) {
-        if (spec != null) spec.addDanmaku(item);
+        if (spec != null && spec.addDanmaku(item)) notifyDanmakuSourceChanged();
+    }
+
+    /** The danmaku being shown came back empty or failed for good: this play's next one is shown. False when there is none. */
+    public boolean replaceEmptyDanmaku(Uri uri) {
+        if (spec == null || uri == null || !uri.equals(getSelectedDanmakuUri())) return false;
+        if (!spec.replaceEmptyDanmaku()) return false;
+        notifyDanmakuSourceChanged();
+        return true;
+    }
+
+    /** source, api or push, for the log; "-" when nothing is selected. */
+    public String getSelectedDanmakuOrigin() {
+        Danmaku item = spec != null ? spec.getSelectedDanmaku() : null;
+        return item == null ? "-" : item.getOrigin();
     }
 
     public java.util.function.Consumer<Danmaku> danmakuReceiver(boolean append) {

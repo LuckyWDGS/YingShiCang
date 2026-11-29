@@ -13,6 +13,7 @@ import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.impl.ApiCallback;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.net.NetTrace;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Trans;
@@ -77,9 +78,10 @@ public class DanmakuApi {
     private static void find(String name, String episode, Consumer<Danmaku> found, Runnable missing, int retries) {
         long start = SystemClock.elapsedRealtime();
         search(name, episode, items -> {
-            log(start, items.isEmpty() ? "empty" : "found count=" + items.size());
-            if (items.isEmpty()) missing.run();
-            else found.accept(pick(items, episode));
+            Danmaku picked = items.isEmpty() ? null : pick(items, episode);
+            log(start, outcome(items, picked, episode));
+            if (picked == null) missing.run();
+            else found.accept(picked.origin(Danmaku.API));
         }, error -> {
             log(start, NetTrace.reason(error));
             if (retries == 0) {
@@ -98,14 +100,70 @@ public class DanmakuApi {
     private static final Pattern EPISODE = Pattern.compile("第\\s*([0-9]{1,4}|[零〇一二两三四五六七八九十百]{1,6})\\s*[集话話期回]"
             + "|(?i)(?<![a-z])ep?\\s*0*([0-9]{1,4})(?![0-9])|([0-9]{1,4})\\s*[集话話]");
 
+    /** Numbers only, never a name: how many results, the episode wanted and the one taken. */
+    static String outcome(List<Danmaku> items, Danmaku picked, String episode) {
+        if (items.isEmpty()) return "empty";
+        String wanted = " want=" + number(wantedNumber(episode));
+        if (picked == null) return "unmatched count=" + items.size() + wanted;
+        return "found count=" + items.size() + wanted + " got=" + number(episodeNumber(picked.getName()));
+    }
+
+    private static String number(int value) {
+        return value < 0 ? "-" : String.valueOf(value);
+    }
+
     /**
-     * A search may return the whole show; the first item is often episode 1. Prefer the item whose name
-     * carries the playing episode's number, otherwise keep the API's first choice.
+     * A search may return the whole show. The item of the playing episode is taken: by its number, else by
+     * its date (variety shows). When the results are episodes and none is this one there is no danmaku for
+     * it: the first result, usually episode 1, used to be shown on whatever was playing (user 2026-11-29:
+     * danmaku that did not belong to the episode). Results that say nothing about episodes (a film, or the
+     * one answer to the question asked) are still the API's own choice.
      */
     static Danmaku pick(List<Danmaku> items, String episode) {
-        int wanted = episodeNumber(episode);
-        if (wanted >= 0) for (Danmaku item : items) if (episodeNumber(item.getName()) == wanted) return item;
-        return items.get(0);
+        int wanted = wantedNumber(episode);
+        int numbered = 0;
+        for (Danmaku item : items) {
+            int number = episodeNumber(item.getName());
+            if (number < 0) continue;
+            if (number == wanted) return item;
+            numbered++;
+        }
+        String date = date(episode);
+        if (date != null) {
+            boolean dated = false;
+            for (Danmaku item : items) {
+                String other = date(item.getName());
+                if (date.equals(other)) return item;
+                dated |= other != null;
+            }
+            // Other days of the show, and not this one.
+            if (dated) return null;
+        }
+        if (numbered == 0) return items.get(0);
+        // One result for a title whose own name carries no number: a film listed as its only episode.
+        return wanted < 0 && date == null && items.size() == 1 ? items.get(0) : null;
+    }
+
+    /**
+     * The playing episode's number. A label this class reads (第3集, EP03, 03) first; else what the rest of
+     * the app takes from the name, so a drive file (01_4K_HDR.mkv) is not without a number and given
+     * episode 1's danmaku. A date or anything longer than four digits is not an episode number.
+     */
+    static int wantedNumber(String episode) {
+        int number = episodeNumber(episode);
+        if (number >= 0 || episode == null) return number;
+        if (date(episode) != null) return -1;
+        number = Util.getNumber(episode);
+        return number > 0 && number < 10000 ? number : -1;
+    }
+
+    private static final Pattern DATE = Pattern.compile("(?<![0-9])(20[0-9]{2})[-./年]?([01][0-9])[-./月]?([0-3][0-9])(?![0-9])");
+
+    /** 20261129, 2026-11-29 or 2026年11月29 as 20261129; null when the text carries no date. */
+    static String date(String text) {
+        if (text == null) return null;
+        Matcher matcher = DATE.matcher(text);
+        return matcher.find() ? matcher.group(1) + matcher.group(2) + matcher.group(3) : null;
     }
 
     /** Episode number in 第3集, 第三集, 3集, EP03 or a bare "03"; -1 when there is none. */

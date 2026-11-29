@@ -24,6 +24,12 @@ public class Danmaku {
     private String url;
 
     private transient boolean selected;
+    // Where it came from, for the log: the source's own (the default), the app's search, or pushed by a plugin.
+    private transient String origin;
+
+    public static final String SOURCE = "source";
+    public static final String API = "api";
+    public static final String PUSH = "push";
 
     public static List<Danmaku> arrayFrom(String str) {
         Type listType = TypeToken.getParameterized(List.class, Danmaku.class).getType();
@@ -48,6 +54,15 @@ public class Danmaku {
 
     public String getUrl() {
         return url == null ? "" : url;
+    }
+
+    public String getOrigin() {
+        return origin == null ? SOURCE : origin;
+    }
+
+    public Danmaku origin(String origin) {
+        this.origin = origin;
+        return this;
     }
 
     public boolean isSelected() {

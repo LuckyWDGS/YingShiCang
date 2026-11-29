@@ -17,13 +17,17 @@ import com.google.common.net.HttpHeaders;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class PlaySpec {
 
     private Map<String, String> headers;
     private final List<Danmaku> danmakus;
+    // Danmaku of this play that came back empty or could not be loaded.
+    private final Set<String> emptyDanmakus = new HashSet<>();
     private MediaMetadata metadata;
     private List<Sub> subs;
     private String format;
@@ -157,9 +161,30 @@ public class PlaySpec {
         danmakus.forEach(item -> item.setSelected(false));
     }
 
-    public void addDanmaku(Danmaku item) {
-        if (item == null || item.isEmpty() || danmakus.contains(item)) return;
+    /** Adds one to choose from. It is shown at once, and true returned, when nothing usable is selected. */
+    public boolean addDanmaku(Danmaku item) {
+        if (item == null || item.isEmpty() || danmakus.contains(item)) return false;
         item.setSelected(false);
         danmakus.add(item);
+        Danmaku selected = getSelectedDanmaku();
+        if (selected != null && !emptyDanmakus.contains(selected.getUrl())) return false;
+        selectDanmaku(item);
+        return true;
+    }
+
+    /**
+     * The selected danmaku had nothing in it (a source's own often has: 44 of 62 loads in users' logs,
+     * 2026-11-29) or could not be loaded: the next one not found empty takes its place. False when none is left.
+     */
+    public boolean replaceEmptyDanmaku() {
+        Danmaku selected = getSelectedDanmaku();
+        if (selected == null) return false;
+        emptyDanmakus.add(selected.getUrl());
+        for (Danmaku item : danmakus) {
+            if (emptyDanmakus.contains(item.getUrl())) continue;
+            selectDanmaku(item);
+            return true;
+        }
+        return false;
     }
 }
