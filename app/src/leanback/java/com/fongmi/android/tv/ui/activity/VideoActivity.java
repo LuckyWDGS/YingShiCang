@@ -69,10 +69,12 @@ import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.SpeedSetting;
 import com.fongmi.android.tv.ui.adapter.EpisodeAdapter;
+import com.fongmi.android.tv.ui.adapter.EpisodeRangeAdapter;
 import com.fongmi.android.tv.ui.adapter.FlagAdapter;
 import com.fongmi.android.tv.ui.adapter.QuickAdapter;
 import com.fongmi.android.tv.ui.custom.CustomKeyDownVod;
 import com.fongmi.android.tv.ui.custom.CustomMovement;
+import com.fongmi.android.tv.ui.episode.EpisodeRanges;
 import com.fongmi.android.tv.ui.dialog.ChapterDialog;
 import com.fongmi.android.tv.ui.dialog.ContentDialog;
 import com.fongmi.android.tv.ui.dialog.EditionDialog;
@@ -109,11 +111,20 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private VodPlaybackController mVod;
     private FlagAdapter mFlagAdapter;
     private EpisodeAdapter mEpisodeAdapter;
+    private EpisodeRangeAdapter mRangeAdapter;
     private QuickAdapter mQuickAdapter;
     private ViewGroup.LayoutParams mFrameParams;
     private CustomKeyDownVod mKeyDown;
     private Clock mClock;
     private View mFocus1;
+    // Full screen was entered from an episode card. The card itself may be gone by the time it is left:
+    // playback moving into the next range puts other cards in the grid.
+    private boolean mFocus1Episode;
+    // The range the remote rests on, shown after RANGE_OPEN_MS as Home's tabs open (keys held along the
+    // row open only the range they stop on).
+    private int mRangeFocus = -1;
+    private final Runnable mShowRange = this::showFocusedRange;
+    private static final long RANGE_OPEN_MS = 250;
     // Opening a title puts the remote on its episode (the remembered one, else the first) once the episodes
     // are shown, not on the preview (user 2026-10-25).
     private boolean mEpisodeFocusPending;
@@ -121,10 +132,15 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private final Traffic.Meter mNetSpeedMeter = new Traffic.Meter();
     private final Runnable mNetSpeedTick = this::tickNetSpeed;
     private boolean mStripFitPending;
+    // A view the plugin put in the strip waits one message to be moved to 更多; said in the log once per screen.
+    private boolean mStripTidyPending;
+    private boolean mStripTidyLogged;
     // The playing episode's request, kept so switching danmaku on can fetch it for this episode.
     private Result mDanmakuResult;
     private History mDanmakuHistory;
     private Episode mDanmakuEpisode;
+    // When the playing episode's address arrived: a plugin's push is logged with its age against it.
+    private long mDanmakuAt;
     private static final long PAUSED_HIDE_MS = java.util.concurrent.TimeUnit.MINUTES.toMillis(5);
     private View mFocus2;
     // The action-strip control that last had focus, for Up from the time bar.
@@ -358,7 +374,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.control.action.episodes.setOnClickListener(view -> {
             hideControl();
             exitFullscreen();
-            mBinding.episode.requestFocus();
+            focusPlayingEpisode();
         });
         mBinding.control.action.render.setOnClickListener(view -> {
             int render = PlayerSetting.getRender() == 1 ? 0 : 1;
@@ -392,6 +408,12 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
                 if (child != null && mBinding.video != mFocus1) mFocus1 = child.itemView;
             }
         });
+        mBinding.range.addOnChildViewHolderSelectedListener(new OnChildViewHolderSelectedListener() {
+            @Override
+            public void onChildViewHolderSelected(@NonNull RecyclerView parent, @Nullable RecyclerView.ViewHolder child, int position, int subposition) {
+                onRangeFocused(position);
+            }
+        });
 
     }
 
@@ -400,6 +422,26 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.flag.setRowHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
         mBinding.flag.setAdapter(mFlagAdapter = new FlagAdapter(this));
         mBinding.episode.setAdapter(mEpisodeAdapter = new EpisodeAdapter(this));
+        mBinding.range.setHorizontalSpacing(ResUtil.dp2px(6));
+        mBinding.range.setRowHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
+        // No change animation: it would hand a range's state to another view and drop the remote's focus.
+        mBinding.range.setItemAnimator(null);
+        mBinding.range.setAdapter(mRangeAdapter = new EpisodeRangeAdapter(new EpisodeRangeAdapter.Listener() {
+            @Override
+            public void onRangeClick(int range) {
+                enterRange(range);
+            }
+
+            @Override
+            public boolean onRangeDown(int range) {
+                return enterRange(range);
+            }
+
+            @Override
+            public void onRangeLeft() {
+                mBinding.range.post(VideoActivity.this::settleRangeRow);
+            }
+        }));
         mBinding.quick.setHorizontalSpacing(ResUtil.dp2px(8));
         mBinding.quick.setRowHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
         mBinding.quick.setAdapter(mQuickAdapter = new QuickAdapter(this));
@@ -605,6 +647,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mDanmakuResult = result;
         mDanmakuHistory = history;
         mDanmakuEpisode = episode;
+        mDanmakuAt = android.os.SystemClock.elapsedRealtime();
         // Danmaku the user switched on stays on from episode to episode, with 自动搜索 off too.
         boolean follow = isDanmakuOn() && result.getDanmaku().isEmpty();
         VodPlaybackMedia.searchDanmaku(result, history, episode, player().danmakuReceiver(false), player().danmakuReceiver(true), follow ? () -> {} : null);
@@ -675,8 +718,10 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public void renderEpisodeSelection(Episode item) {
+        followPlayingRange();
         mBinding.episode.post(mEpisodeAdapter::refreshSelection);
-        mBinding.episode.setSelectedPosition(mEpisodeAdapter.getPosition());
+        // The playing card is scrolled to only when it is among the cards on screen.
+        if (mEpisodeAdapter.getPlayingRange() == mEpisodeAdapter.getRange()) mBinding.episode.setSelectedPosition(mEpisodeAdapter.getPosition());
     }
 
     /**
@@ -689,6 +734,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
             if (!mEpisodeFocusPending || mEpisodeAdapter.getItemCount() == 0) return;
             mEpisodeFocusPending = false;
             if (isFullscreen() || getCurrentFocus() != mBinding.video) return;
+            showRange(mEpisodeAdapter.getPlayingRange());
             mBinding.episode.setSelectedPosition(mEpisodeAdapter.getPosition(), true);
         });
     }
@@ -879,12 +925,90 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         int visibility = items.isEmpty() ? View.GONE : View.VISIBLE;
         mBinding.episodeSection.setVisibility(visibility);
         mBinding.episode.setVisibility(visibility);
-        int columns = EpisodeAdapter.columnsFor(items);
+        int columns = EpisodeAdapter.columnsFor(items, episodeGridWidth());
+        // The same line shown again (its fresh detail arriving) leaves the remote in the range it is browsing.
+        int browsing = mBinding.episode.hasFocus() || mBinding.range.hasFocus() ? mEpisodeAdapter.getRange() : -1;
         mEpisodeAdapter.setColumnCount(columns);
         mBinding.episode.setColumnCount(columns);
         mEpisodeAdapter.addAll(items);
+        if (browsing >= 0) mEpisodeAdapter.showRange(browsing);
+        renderRanges();
         setR2Callback();
         focusEpisodeIfPending();
+    }
+
+    /** The grid's width; before the first layout, the screen less the page's 38dp margins. */
+    private int episodeGridWidth() {
+        int width = mBinding.episode.getWidth();
+        return width > 0 ? width : ResUtil.getScreenWidth() - ResUtil.dp2px(76);
+    }
+
+    private boolean isRevSort() {
+        return mHistory != null && mHistory.isRevSort();
+    }
+
+    /** The row of ranges of the line on screen: 1-30, 31-60 … Gone when the line fits in one range. */
+    private void renderRanges() {
+        App.removeCallbacks(mShowRange);
+        EpisodeRanges ranges = mEpisodeAdapter.getRanges();
+        List<String> labels = new ArrayList<>();
+        if (ranges.paged()) for (int i = 0; i < ranges.ranges(); i++) labels.add(ranges.label(i, isRevSort()));
+        mRangeAdapter.setItems(labels, mEpisodeAdapter.getRange(), mEpisodeAdapter.getPlayingRange());
+        mBinding.range.setVisibility(labels.isEmpty() ? View.GONE : View.VISIBLE);
+        if (!labels.isEmpty()) mBinding.range.setSelectedPosition(mEpisodeAdapter.getRange());
+    }
+
+    /** Puts a range on screen, opened on the playing episode's row when it is in it. */
+    private void showRange(int range) {
+        if (!mEpisodeAdapter.showRange(range)) return;
+        mRangeAdapter.setShown(range);
+        mBinding.episode.showRow(mEpisodeAdapter.getPosition());
+        if (!mBinding.range.hasFocus()) mBinding.range.setSelectedPosition(range);
+    }
+
+    /**
+     * Playback moved on: the grid goes to the range of the episode now playing, unless the remote is among
+     * the ranges or the cards, where the user is looking at another part of the line.
+     */
+    private void followPlayingRange() {
+        int playing = mEpisodeAdapter.getPlayingRange();
+        mRangeAdapter.setPlaying(playing);
+        if (mBinding.episode.hasFocus() || mBinding.range.hasFocus()) return;
+        showRange(playing);
+    }
+
+    /** The row reports every change of its selection; only one that follows the remote is the user's. */
+    private void onRangeFocused(int position) {
+        App.removeCallbacks(mShowRange);
+        if (!mBinding.range.hasFocus() || position < 0 || position == mEpisodeAdapter.getRange()) return;
+        mRangeFocus = position;
+        App.post(mShowRange, RANGE_OPEN_MS);
+    }
+
+    private void showFocusedRange() {
+        if (mBinding.range.hasFocus()) showRange(mRangeFocus);
+    }
+
+    /** OK or Down on a range: its cards at once, the remote on the playing one when it is there, else on the first. */
+    private boolean enterRange(int range) {
+        App.removeCallbacks(mShowRange);
+        showRange(range);
+        if (mEpisodeAdapter.getItemCount() == 0) return false;
+        mBinding.episode.focusAfterLayout(mEpisodeAdapter.getPosition());
+        return true;
+    }
+
+    /** The remote left the row before a range it passed opened: the row goes back to the range on screen. */
+    private void settleRangeRow() {
+        if (mBinding.range.hasFocus()) return;
+        App.removeCallbacks(mShowRange);
+        if (isVisible(mBinding.range)) mBinding.range.setSelectedPosition(mEpisodeAdapter.getRange());
+    }
+
+    private void focusPlayingEpisode() {
+        showRange(mEpisodeAdapter.getPlayingRange());
+        if (mEpisodeAdapter.getItemCount() > 0) mBinding.episode.focusAfterLayout(mEpisodeAdapter.getPosition());
+        else mBinding.episode.requestFocus();
     }
 
     @Override
@@ -898,13 +1022,13 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private int findFocusDown(int index) {
-        List<Integer> orders = Arrays.asList(R.id.flag, R.id.episode, R.id.quick);
+        List<Integer> orders = Arrays.asList(R.id.flag, R.id.range, R.id.episode, R.id.quick);
         for (int i = 0; i < orders.size(); i++) if (i > index) if (isVisible(findViewById(orders.get(i)))) return orders.get(i);
         return 0;
     }
 
     private int findFocusUp(int index) {
-        List<Integer> orders = Arrays.asList(R.id.flag, R.id.episode, R.id.quick);
+        List<Integer> orders = Arrays.asList(R.id.flag, R.id.range, R.id.episode, R.id.quick);
         for (int i = orders.size() - 1; i >= 0; i--) if (i < index) if (isVisible(findViewById(orders.get(i)))) return orders.get(i);
         return R.id.video;
     }
@@ -914,9 +1038,10 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         for (View view : new View[]{mBinding.video, mBinding.change, mBinding.reverse, mBinding.keep, mBinding.content}) {
             view.setNextFocusDownId(first == 0 ? view.getId() : first);
         }
-        mEpisodeAdapter.setNextFocusUp(findFocusUp(1));
+        mEpisodeAdapter.setNextFocusUp(findFocusUp(2));
+        mRangeAdapter.setNextFocusUp(findFocusUp(1));
         mFlagAdapter.setNextFocusDown(findFocusDown(0));
-        mEpisodeAdapter.setNextFocusDown(findFocusDown(1));
+        mEpisodeAdapter.setNextFocusDown(findFocusDown(2));
         notifyItemChanged(mBinding.flag, mFlagAdapter);
     }
 
@@ -933,6 +1058,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     private void enterFullscreen() {
         mFocus1 = getCurrentFocus();
+        mFocus1Episode = mFocus1 != null && mFocus1.getParent() == mBinding.episode;
         mBinding.detail.setVisibility(View.GONE);
         mBinding.scroll.setVisibility(View.GONE);
         mBinding.video.requestFocus();
@@ -1147,6 +1273,33 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
             mStripFitPending = true;
             row.post(this::fitActionStrip);
         });
+        // The configuration's plugin puts a button of its own (弹幕云搜) beside 重播 every time it returns a
+        // play address. It was moved to 更多 only when the controls opened, so one that arrived while they
+        // were showing (a failed line being retried, 刷新) stayed in the strip, 14 buttons, until the controls
+        // were closed and opened again (user 2026-11-29; reproduced on LDPlayer with 3.6.8). It now leaves
+        // the strip as it arrives. Moved a message later: the plugin is still inside its own addView.
+        row.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+            @Override
+            public void onChildViewAdded(View parent, View child) {
+                if (mStripTidyPending) return;
+                mStripTidyPending = true;
+                row.post(VideoActivity.this::tidyActionStrip);
+            }
+
+            @Override
+            public void onChildViewRemoved(View parent, View child) {
+            }
+        });
+    }
+
+    private void tidyActionStrip() {
+        mStripTidyPending = false;
+        int moved = moveExtensionActionsToMore();
+        if (moved == 0) return;
+        compactMoreGrid();
+        if (mStripTidyLogged) return;
+        mStripTidyLogged = true;
+        DiagnosticLog.write(App.get(), "plugin_action", "moved=" + moved + " controls=" + (isVisible(mBinding.control.getRoot()) ? "shown" : "hidden"));
     }
 
     /**
@@ -1216,7 +1369,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         compactMoreGrid();
     }
 
-    private void moveExtensionActionsToMore() {
+    private int moveExtensionActionsToMore() {
+        int moved = 0;
         ViewGroup toolbar = (ViewGroup) mBinding.control.action.replay.getParent();
         List<View> common = Arrays.asList(mBinding.control.action.next, mBinding.control.action.prev,
                 mBinding.control.action.reset, mBinding.control.action.replay, mBinding.control.action.episodes,
@@ -1243,8 +1397,25 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
                 text.setTextSize(15);
                 text.setTextColor(template.getTextColors());
             }
+            dropOlderExtension(child);
             mBinding.control.action.moreGrid.addView(child, new android.widget.GridLayout.LayoutParams(
                     (android.widget.GridLayout.LayoutParams) template.getLayoutParams()));
+            moved++;
+        }
+        return moved;
+    }
+
+    /** A plugin that makes its button anew for every play would leave one more in 更多 each time: the newest of a name stays. */
+    private void dropOlderExtension(View fresh) {
+        if (!(fresh instanceof TextView text)) return;
+        android.widget.GridLayout grid = mBinding.control.action.moreGrid;
+        List<View> own = Arrays.asList(mBinding.control.action.player, mBinding.control.action.decode, mBinding.control.action.render,
+                mBinding.control.action.repeat, mBinding.control.action.screenInfo, mBinding.control.action.netSpeed,
+                mBinding.control.action.parse, mBinding.control.action.video, mBinding.control.action.edition, mBinding.control.action.chapter);
+        for (int i = grid.getChildCount() - 1; i >= 0; i--) {
+            View old = grid.getChildAt(i);
+            if (own.contains(old) || !(old instanceof TextView other)) continue;
+            if (TextUtils.equals(other.getText(), text.getText())) grid.removeViewAt(i);
         }
     }
 
@@ -1676,7 +1847,17 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
             mVod.updateVod(event.getVod());
         }
         else if (event.getType() == RefreshEvent.Type.SUBTITLE) player().setSub(Sub.from(event.getPath()));
-        else if (event.getType() == RefreshEvent.Type.DANMAKU) player().setDanmaku(Danmaku.from(event.getPath()));
+        else if (event.getType() == RefreshEvent.Type.DANMAKU) onDanmakuPushed(event.getPath());
+    }
+
+    /**
+     * A plugin hands over a danmaku (its own search window, 弹幕云搜). It says nothing of the episode it is
+     * for and goes on whatever plays now, so the log keeps how long this episode had been open: one that
+     * lands right after a change of episode was asked for the episode before.
+     */
+    private void onDanmakuPushed(String path) {
+        DiagnosticLog.write(App.get(), "danmaku_push", "age=" + (mDanmakuAt == 0 ? -1 : android.os.SystemClock.elapsedRealtime() - mDanmakuAt) + "ms");
+        player().setDanmaku(Danmaku.from(path).origin(Danmaku.PUSH));
     }
 
     @Override
@@ -1743,7 +1924,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
      */
     private void restoreFocus1() {
         View focus = getFocus1();
-        if (focus.getParent() == mBinding.episode && mEpisodeAdapter.getItemCount() > 0) mBinding.episode.focusAfterLayout(mEpisodeAdapter.getPosition());
+        if ((mFocus1Episode || focus.getParent() == mBinding.episode) && mEpisodeAdapter.getItemCount() > 0) focusPlayingEpisode();
         else focus.requestFocus();
     }
 

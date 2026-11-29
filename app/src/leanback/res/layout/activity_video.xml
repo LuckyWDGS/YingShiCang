@@ -271,6 +271,17 @@
             <androidx.leanback.widget.HorizontalGridView android:id="@+id/flag" android:layout_width="match_parent" android:layout_height="match_parent" android:clipChildren="false" android:clipToPadding="false" android:visibility="gone" tools:visibility="visible" />
         </androidx.appcompat.widget.LinearLayoutCompat>
 
+        <!-- Ranges of a long line (1-30, 31-60 …); gone when the line fits in one. -->
+        <androidx.leanback.widget.HorizontalGridView
+            android:id="@+id/range"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="6dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:visibility="gone"
+            tools:visibility="visible" />
+
         <FrameLayout
             android:id="@+id/episodeSection"
             android:layout_width="match_parent"

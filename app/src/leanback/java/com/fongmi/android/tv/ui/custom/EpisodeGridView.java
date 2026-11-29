@@ -15,6 +15,8 @@ import androidx.leanback.widget.OnChildViewHolderSelectedListener;
 public class EpisodeGridView extends RecyclerView {
     /** Existing TV detail density for ordinary episode names. */
     public static final int DEFAULT_COLUMN_COUNT = 6;
+    /** dp between cards; the column count is chosen from the width this leaves a label. */
+    public static final int GAP = 4;
     private static final int MIN_COLUMN_COUNT = 2;
     private static final int MAX_COLUMN_COUNT = 6;
 
@@ -39,7 +41,7 @@ public class EpisodeGridView extends RecyclerView {
         // Keep a small visual separation without wasting a full card-height
         // gap between rows. The taller item layout gives the two metadata
         // lines room to breathe while preserving reliable D-pad operation.
-        spacing = new GridSpacing(columnCount, 4);
+        spacing = new GridSpacing(columnCount, GAP);
         addItemDecoration(spacing);
     }
 
@@ -53,7 +55,7 @@ public class EpisodeGridView extends RecyclerView {
         columnCount = next;
         ((GridLayoutManager) getLayoutManager()).setSpanCount(columnCount);
         removeItemDecoration(spacing);
-        spacing = new GridSpacing(columnCount, 4);
+        spacing = new GridSpacing(columnCount, GAP);
         addItemDecoration(spacing);
         invalidateItemDecorations();
     }
@@ -151,6 +153,18 @@ public class EpisodeGridView extends RecyclerView {
                 return false;
             }
         });
+    }
+
+    /**
+     * Shows the list from the row of this card: another range of a long line was put in the grid, which
+     * otherwise stays scrolled where the range before it was.
+     */
+    public void showRow(int position) {
+        int count = getAdapter() == null ? 0 : getAdapter().getItemCount();
+        if (count == 0) return;
+        pendingFocus = NO_POSITION;
+        int row = Math.max(0, Math.min(position, count - 1)) / columnCount * columnCount;
+        ((GridLayoutManager) getLayoutManager()).scrollToPositionWithOffset(row, 0);
     }
 
     /** takeFocus moves the remote onto the card even when the grid does not have focus yet. */

@@ -463,15 +463,19 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
             public void onLoadCompleted(Uri uri, int count) {
                 mDanmakuRetries = 0;
                 App.removeCallbacks(mDanmakuExpired);
-                DiagnosticLog.write(App.get(), "danmaku_load", "outcome=ok count=" + count);
+                DiagnosticLog.write(App.get(), "danmaku_load", "outcome=ok count=" + count + danmakuFrom());
+                // Posted: the next danmaku is set on the view that is still inside this callback.
+                if (count == 0) App.post(() -> replaceEmptyDanmaku(uri));
             }
 
             @Override
             public void onLoadError(Uri uri, IOException error) {
                 App.removeCallbacks(mDanmakuExpired);
-                DiagnosticLog.write(App.get(), "danmaku_load", "outcome=" + NetTrace.reason(error));
+                DiagnosticLog.write(App.get(), "danmaku_load", "outcome=" + NetTrace.reason(error) + danmakuFrom());
                 if (mDanmakuRetries++ < DANMAKU_RETRIES) App.post(mDanmakuRetry, DANMAKU_RETRY_MS);
-                else onDanmakuFailed();
+                else App.post(() -> {
+                    if (!replaceEmptyDanmaku(uri)) onDanmakuFailed();
+                });
             }
         });
         SubtitleSetting.applyStyle(this, playerView.getSubtitleView());
@@ -479,6 +483,18 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
     /** The danmaku of this episode could not be loaded, retries included. */
     protected void onDanmakuFailed() {
+    }
+
+    /** Which danmaku a load was: the source's own, the app's search or one a plugin pushed. */
+    private String danmakuFrom() {
+        return mService == null || !isOwner() ? "" : " from=" + player().getSelectedDanmakuOrigin();
+    }
+
+    /** This play's next danmaku, when the one shown had nothing or failed; the log says which took over. */
+    private boolean replaceEmptyDanmaku(Uri uri) {
+        if (mService == null || !isOwner() || !player().replaceEmptyDanmaku(uri)) return false;
+        DiagnosticLog.write(App.get(), "danmaku_next", "from=" + player().getSelectedDanmakuOrigin());
+        return true;
     }
 
     private void syncDanmakuSource() {
@@ -497,9 +513,10 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
      * Danmaku then just never came, without a word.
      */
     private void onDanmakuExpired() {
-        DiagnosticLog.write(App.get(), "danmaku_load", "outcome=expired");
+        DiagnosticLog.write(App.get(), "danmaku_load", "outcome=expired" + danmakuFrom());
+        Uri expired = mService == null || !isOwner() ? null : player().getSelectedDanmakuUri();
         if (isOwner()) getPlayerView().setDanmakuSource(null);
-        onDanmakuFailed();
+        if (!replaceEmptyDanmaku(expired)) onDanmakuFailed();
     }
 
     private void releasePlaybackService() {
