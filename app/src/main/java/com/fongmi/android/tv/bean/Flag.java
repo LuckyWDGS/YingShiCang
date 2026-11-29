@@ -143,7 +143,8 @@ public class Flag implements Parcelable, Diffable<Flag> {
     }
 
     // A list can hold several seasons: 第22集 of the season the name states comes before another season's.
-    private Episode same(String remarks) {
+    /** This line's own copy of that episode, or null when it has none. */
+    public Episode same(String remarks) {
         int number = Util.getNumber(remarks);
         int season = Episode.season(remarks);
         return getEpisodes().stream()
