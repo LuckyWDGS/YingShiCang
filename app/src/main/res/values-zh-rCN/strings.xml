@@ -372,6 +372,7 @@
     <string name="error_play_timeout">连接超时</string>
     <string name="config_paused_title">已暂停加载配置</string>
     <string name="config_paused_after_crashes">应用最近两次启动后都很快异常退出，所以这次没有自动加载当前配置。可能是该配置的插件与这台设备不兼容。可以重新加载试试，或到「配置」里更换。</string>
+    <string name="config_paused_after_retry">重新加载后应用又很快异常退出，所以这次没有再加载当前配置。这个配置的插件很可能无法在这台设备上运行，建议到「配置」里更换；也可以再重新加载一次试试。</string>
     <string name="config_paused_reload">重新加载</string>
     <string name="config_paused_change">更换配置</string>
     <string name="config_paused_later">暂不加载</string>

@@ -372,6 +372,7 @@
     <string name="error_play_timeout">連線逾時</string>
     <string name="config_paused_title">已暫停載入配置</string>
     <string name="config_paused_after_crashes">應用程式最近兩次啟動後都很快異常結束，所以這次沒有自動載入目前的配置。可能是該配置的外掛與這台裝置不相容。可以重新載入試試，或到「配置」裡更換。</string>
+    <string name="config_paused_after_retry">重新載入後應用程式又很快異常結束，所以這次沒有再載入目前的配置。這個配置的外掛很可能無法在這台裝置上執行，建議到「配置」裡更換；也可以再重新載入一次試試。</string>
     <string name="config_paused_reload">重新載入</string>
     <string name="config_paused_change">更換配置</string>
     <string name="config_paused_later">暫不載入</string>

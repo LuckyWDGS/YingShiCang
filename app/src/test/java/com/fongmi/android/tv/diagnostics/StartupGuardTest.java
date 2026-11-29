@@ -32,17 +32,56 @@ public class StartupGuardTest {
         assertEquals(2, state.deaths);
     }
 
-    @Test public void aLoadTheUserAsksForStartsAgainAndCountsAgain() {
+    @Test public void aLoadAskedForWhilePausedIsOneTry() {
         StartupGuard.State state = StartupGuard.State.parse("2 0");
         assertTrue(state.paused());
+        assertFalse(state.retryFailed());
         state.loading(false);
         assertFalse(state.paused());
-        // It dies again: one more such launch and it is paused again.
+        // It dies again: the very next launch is paused, without another automatic load dying first.
         state = next(state);
-        assertEquals(1, state.deaths);
+        assertTrue(state.paused());
+        assertTrue(state.retryFailed());
+        // And stays so over the launches that load nothing.
+        state = next(state);
+        assertTrue(state.retryFailed());
+        // Asked again, it is one try again.
+        state.loading(false);
+        assertFalse(state.paused());
+        assertTrue(next(state).retryFailed());
+    }
+
+    @Test public void aTryThatSurvivesClearsEverything() {
+        StartupGuard.State state = StartupGuard.State.parse("2 0");
+        state.loading(false);
+        state.stable();
+        assertEquals("0 0", state.encode());
+        assertFalse(next(state).paused());
+    }
+
+    @Test public void aTryThatOnlyFailedToLoadIsNotHeldAsARetry() {
+        // No network during the try: the count stays one short, but the next pause is an ordinary one.
+        StartupGuard.State state = StartupGuard.State.parse("2 0");
+        state.loading(false);
+        state.disarm();
+        state = next(state);
+        assertFalse(state.paused());
         state.loading(true);
         state = next(state);
         assertTrue(state.paused());
+        assertFalse(state.retryFailed());
+    }
+
+    @Test public void aLoadAskedForWhenNotPausedStartsTheCountAgain() {
+        StartupGuard.State state = StartupGuard.State.parse("1 0");
+        state.loading(false);
+        state = next(state);
+        assertEquals(1, state.deaths);
+        assertFalse(state.paused());
+        state.loading(true);
+        state = next(state);
+        assertTrue(state.paused());
+        assertFalse(state.retryFailed());
     }
 
     @Test public void survivingFailingOrLeavingIsNotACrash() {
@@ -63,7 +102,8 @@ public class StartupGuardTest {
     }
 
     @Test public void aDamagedFileStartsClean() {
-        for (String text : new String[]{null, "", "x", "1", "a b", "3 1 9"}) assertEquals("0 0", StartupGuard.State.parse(text).encode());
+        for (String text : new String[]{null, "", "x", "1", "a b", "3 1 9", "1 1 0", "1 1 1 1"}) assertEquals("0 0", StartupGuard.State.parse(text).encode());
+        assertEquals("1 1 1", StartupGuard.State.parse("1 1 1").encode());
         assertEquals("99 1", StartupGuard.State.parse("5000 1").encode());
         assertEquals("0 0", StartupGuard.State.parse("-4 0").encode());
     }
