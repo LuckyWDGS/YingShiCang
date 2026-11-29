@@ -13,6 +13,11 @@ public interface VodDataSource {
 
     void detailContent(String key, String id);
 
+    /** The source's own detail, never the kept copy: for a title already on screen whose lines stopped working. */
+    default void freshDetail(String key, String id) {
+        detailContent(key, id);
+    }
+
     void playerContent(VodPlayRequest request);
 
     void preloadContent(VodPlayRequest request);

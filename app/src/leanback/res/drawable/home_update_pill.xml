@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The "a newer version waits" tag: Home's 设置 shortcut and Settings' 版本更新 row. Light on the dark controls. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#F2F2F2" />
+    <corners android:radius="13dp" />
+</shape>

@@ -29,6 +29,8 @@ public class Episode implements Parcelable, Diffable<Episode> {
     private int index;
     private int number;
     private boolean selected;
+    // The address this episode had before the source's own answer replaced it (see refreshUrl).
+    private transient String staleUrl;
 
     private Episode(String name, String desc, String url) {
         this.number = Util.getNumber(name);
@@ -70,6 +72,20 @@ public class Episode implements Parcelable, Diffable<Episode> {
 
     public String getUrl() {
         return TextUtils.isEmpty(url) ? "" : url;
+    }
+
+    /**
+     * The source's fresh address takes the place of the one from the kept copy of the detail. A request
+     * already made with the old one still belongs to this episode.
+     */
+    public void refreshUrl(String fresh) {
+        if (TextUtils.isEmpty(fresh) || fresh.equals(getUrl())) return;
+        staleUrl = getUrl();
+        url = fresh;
+    }
+
+    public boolean hadUrl(String value) {
+        return staleUrl != null && staleUrl.equals(value);
     }
 
     public int getIndex() {

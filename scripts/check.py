@@ -14,7 +14,8 @@ def main():
     parser.add_argument('--with-apks', action='store_true', help='Also package TV and mobile debug APKs')
     args = parser.parse_args()
     gradle = str(ROOT / ('gradlew.bat' if os.name == 'nt' else 'gradlew'))
-    tasks = [':app:testLeanbackDebugUnitTest', ':app:compileMobileDebugJavaWithJavac']
+    # catvod's own tests (the shared HTTP client: proxies, redirects) were never part of the check until 2026-11-28.
+    tasks = [':app:testLeanbackDebugUnitTest', ':catvod:testDebugUnitTest', ':app:compileMobileDebugJavaWithJavac']
     if args.with_apks:
         tasks += [':app:assembleLeanbackDebug', ':app:assembleMobileDebug']
     commands = [[gradle, *tasks, '--console=plain', *(['--offline'] if args.offline else [])],

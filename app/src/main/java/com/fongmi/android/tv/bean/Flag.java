@@ -183,6 +183,38 @@ public class Flag implements Parcelable, Diffable<Flag> {
         return getPosition() >= 0 && getPosition() < getEpisodes().size();
     }
 
+    /**
+     * The source's own list takes the place of the one from the kept copy of the detail. An episode of the
+     * same name keeps its place in memory and its state and takes the fresh address. Adding whatever was
+     * "new" by name and address doubled the list when a drive source gave new addresses (20 episodes became
+     * 40 on a TV, 2026-11-28), and the episode asked again after a failure was still the kept one.
+     */
+    public void refreshEpisodes(List<Episode> fresh, boolean rev) {
+        if (fresh.isEmpty()) return;
+        Episode playing = position >= 0 && position < getEpisodes().size() ? getEpisodes().get(position) : null;
+        java.util.Map<String, java.util.ArrayDeque<Episode>> kept = new java.util.HashMap<>();
+        // In the source's order (the list in hand is reversed under 倒序), so the n-th of a name meets the n-th.
+        List<Episode> inOrder = new ArrayList<>(getEpisodes());
+        if (rev) java.util.Collections.reverse(inOrder);
+        for (Episode item : inOrder) kept.computeIfAbsent(item.getName(), name -> new java.util.ArrayDeque<>()).add(item);
+        List<Episode> merged = new ArrayList<>(fresh.size() + 1);
+        boolean held = false;
+        for (Episode item : fresh) {
+            java.util.ArrayDeque<Episode> same = kept.get(item.getName());
+            Episode old = same == null ? null : same.poll();
+            if (old != null) old.refreshUrl(item.getUrl());
+            if (old != null && old == playing) held = true;
+            merged.add(old != null ? old : item);
+        }
+        if (rev) java.util.Collections.reverse(merged);
+        // The episode in hand is no longer in the source's list: it stays where it was, so what plays holds.
+        if (playing != null && !held) merged.add(Math.min(position, merged.size()), playing);
+        getEpisodes().clear();
+        getEpisodes().addAll(merged);
+        if (playing == null) return;
+        for (int i = 0; i < merged.size(); i++) if (merged.get(i) == playing) position = i;
+    }
+
     public void mergeEpisodes(List<Episode> items, boolean rev) {
         for (Episode item : items) {
             if (getEpisodes().contains(item)) continue;

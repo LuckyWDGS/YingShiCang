@@ -220,6 +220,20 @@ public class OkProxySelectorTest {
     }
 
     @Test
+    public void aLocationOutsideAsciiIsFollowedNotThrown() throws Exception {
+        // As a live source sent it: a relative address in Chinese, raw in the header.
+        try (ProxyServer server = new ProxyServer("HTTP/1.1 302 Found\r\nLocation: CHC家庭影院\r\n", "HTTP/1.1 200 OK\r\n")) {
+            addRule("ott.example.com", server.proxy());
+            try (Response response = client().newCall(new Request.Builder().url("http://ott.example.com/live/index").build()).execute()) {
+                assertEquals(200, response.code());
+                assertNull(response.header(ProxyRedirectInterceptor.HIDDEN_LOCATION));
+            }
+            assertEquals(List.of("GET http://ott.example.com/live/index HTTP/1.1",
+                    "GET http://ott.example.com/live/CHC%E5%AE%B6%E5%BA%AD%E5%BD%B1%E9%99%A2 HTTP/1.1"), server.requests());
+        }
+    }
+
+    @Test
     public void followedRedirectDoesNotLeakInternalHeader() throws Exception {
         try (ProxyServer server = new ProxyServer("HTTP/1.1 302 Found\r\nLocation: http://233.1.2.3/stream\r\n", "HTTP/1.1 200 OK\r\n")) {
             addRule("ott.example.com", server.proxy());
@@ -332,7 +346,7 @@ public class OkProxySelectorTest {
                         String header;
                         while ((header = reader.readLine()) != null && !header.isEmpty()) requestHeaders.add(header);
                         headers.add(requestHeaders);
-                        socket.getOutputStream().write((reply + "Content-Length: 0\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                        socket.getOutputStream().write((reply + "Content-Length: 0\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
                         socket.getOutputStream().flush();
                     }
                 }

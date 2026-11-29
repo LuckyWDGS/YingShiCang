@@ -83,6 +83,13 @@ public class VideoViewModel extends SiteViewModel implements VodDataSource {
         });
     }
 
+    @Override
+    public void freshDetail(String key, String id) {
+        // Same generation: the title on screen is the same one, and a preload under way stays valid.
+        clearFreshDetail();
+        fetchDetail(key, id, VodConfig.getUrl(), detailGeneration, VodConfig.getDiscoveryRevision());
+    }
+
     private void startFreshDetail() {
         Runnable start = freshDetail;
         clearFreshDetail();
