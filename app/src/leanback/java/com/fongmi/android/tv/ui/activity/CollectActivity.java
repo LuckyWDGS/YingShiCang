@@ -566,6 +566,7 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
      * reached the nearest row first flashed that row (the same flash the home tabs had).
      */
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        com.fongmi.android.tv.diagnostics.ExternalControl.key(this, event);
         if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_LEFT && event.getAction() == KeyEvent.ACTION_DOWN) {
             View focused = getCurrentFocus();
             if (focused != null && !isSource(focused)) {

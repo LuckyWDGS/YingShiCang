@@ -413,6 +413,7 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        com.fongmi.android.tv.diagnostics.ExternalControl.key(this, event);
         if (KeyUtil.isMenuKey(event)) onToggle();
         if (isVisible(mBinding.control.getRoot())) setR1Callback();
         if (handleMediaSeekKey(event)) return true;

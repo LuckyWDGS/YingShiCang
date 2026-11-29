@@ -1135,6 +1135,13 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     /** The common strip never needs scrolling: every label change re-fits the controls' side padding. */
     private void setActionStrip() {
         ViewGroup row = (ViewGroup) mBinding.control.action.replay.getParent();
+        // For the log: whether a voice assistant presses these by name through accessibility instead of sending keys.
+        com.fongmi.android.tv.diagnostics.ExternalControl.services(this);
+        View[] watched = new View[row.getChildCount() + 2];
+        for (int i = 0; i < row.getChildCount(); i++) watched[i] = row.getChildAt(i);
+        watched[row.getChildCount()] = mBinding.control.action.more;
+        watched[row.getChildCount() + 1] = mBinding.video;
+        com.fongmi.android.tv.diagnostics.ExternalControl.watchClicks(watched);
         row.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             if (mStripFitPending) return;
             mStripFitPending = true;
@@ -1777,6 +1784,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        com.fongmi.android.tv.diagnostics.ExternalControl.key(this, event);
         if (isVisible(mBinding.control.action.morePanel) && moveMoreFocus(event)) return true;
         if (isFullscreen() && KeyUtil.isMenuKey(event)) onToggle();
         if (isVisible(mBinding.control.getRoot())) setR1Callback();

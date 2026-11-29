@@ -46,6 +46,13 @@ public abstract class BaseActivity extends AppCompatActivity {
         return this;
     }
 
+    /** Screens with their own key handling report the press themselves first; the same press is logged once. */
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        com.fongmi.android.tv.diagnostics.ExternalControl.key(this, event);
+        return super.dispatchKeyEvent(event);
+    }
+
     /** Mobile's wallpaper hook (the shared CrashActivity opts out); TV paints its backdrop with the theme's windowBackground. */
     protected boolean customWall() {
         return true;

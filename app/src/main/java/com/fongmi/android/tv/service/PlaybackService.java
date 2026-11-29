@@ -274,12 +274,26 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     @Override
     public MediaSession.ConnectionResult onConnect(@NonNull MediaSession session, @NonNull MediaSession.ControllerInfo controller) {
         clients.connect(controller, getPackageName());
+        if (!isAppController(controller)) com.fongmi.android.tv.diagnostics.ExternalControl.connected(controller.getPackageName());
         SessionCommands commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(COMMAND_REPEAT).build();
         return new MediaLibrarySession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(commands).build();
     }
 
     private boolean isAppController(@NonNull MediaSession.ControllerInfo controller) {
         return clients.isSelf(controller, getPackageName());
+    }
+
+    /** For the log: a player command another package asked for through the session (a voice assistant, the system), not the app's own screens. */
+    private void external(String command) {
+        MediaLibrarySession current = session;
+        MediaSession.ControllerInfo controller = current == null ? null : current.getControllerForCurrentRequest();
+        if (controller != null && !isAppController(controller)) com.fongmi.android.tv.diagnostics.ExternalControl.session(controller.getPackageName(), command);
+    }
+
+    @Override
+    public boolean onMediaButtonEvent(@NonNull MediaSession session, @NonNull MediaSession.ControllerInfo controllerInfo, @NonNull Intent intent) {
+        com.fongmi.android.tv.diagnostics.ExternalControl.button(controllerInfo.getPackageName(), androidx.core.content.IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, android.view.KeyEvent.class));
+        return MediaLibrarySession.Callback.super.onMediaButtonEvent(session, controllerInfo, intent);
     }
 
     @NonNull
@@ -432,40 +446,83 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
             }
 
             @Override
+            public void play() {
+                external("play");
+                super.play();
+            }
+
+            @Override
+            public void pause() {
+                external("pause");
+                super.pause();
+            }
+
+            @Override
+            public void setPlayWhenReady(boolean playWhenReady) {
+                external(playWhenReady ? "play" : "pause");
+                super.setPlayWhenReady(playWhenReady);
+            }
+
+            @Override
+            public void seekTo(long positionMs) {
+                external("seek");
+                super.seekTo(positionMs);
+            }
+
+            @Override
+            public void seekTo(int mediaItemIndex, long positionMs) {
+                external("seek");
+                super.seekTo(mediaItemIndex, positionMs);
+            }
+
+            @Override
+            public void setPlaybackSpeed(float speed) {
+                external("speed");
+                super.setPlaybackSpeed(speed);
+            }
+
+            @Override
             public void seekToPrevious() {
+                external("previous");
                 dispatchPrev();
             }
 
             @Override
             public void seekToPreviousMediaItem() {
+                external("previous");
                 dispatchPrev();
             }
 
             @Override
             public void seekToNext() {
+                external("next");
                 dispatchNext();
             }
 
             @Override
             public void seekToNextMediaItem() {
+                external("next");
                 dispatchNext();
             }
 
             @Override
             public void seekBack() {
+                external("rewind");
                 long target = Math.max(0, getCurrentPosition() - Constant.INTERVAL_SEEK);
-                seekTo(target);
+                super.seekTo(target);
             }
 
             @Override
             public void seekForward() {
+                external("fast_forward");
                 long duration = getDuration();
                 long target = getCurrentPosition() + Constant.INTERVAL_SEEK;
-                seekTo(duration > 0 ? Math.min(duration, target) : target);
+                super.seekTo(duration > 0 ? Math.min(duration, target) : target);
             }
 
             @Override
             public void stop() {
+                external("stop");
                 dispatchStop();
             }
 
