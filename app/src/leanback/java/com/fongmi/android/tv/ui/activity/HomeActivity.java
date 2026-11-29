@@ -188,6 +188,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
             PermissionUtil.requestFile(this, allGranted -> checkType(intent));
         } else if (Intent.ACTION_SEARCH.equals(intent.getAction())) {
             String keyword = intent.getStringExtra(SearchManager.QUERY);
+            com.fongmi.android.tv.diagnostics.ExternalControl.intent("search", keyword);
             if (!TextUtils.isEmpty(keyword)) SearchActivity.start(this, keyword);
         }
     }
@@ -749,6 +750,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        com.fongmi.android.tv.diagnostics.ExternalControl.key(this, event);
         if (KeyUtil.isActionDown(event)) cancelHistoryFocus(true);
         if (KeyUtil.isMenuKey(event)) showDialog();
         if (discovery != null && discovery.upFromCards(event)) return true;

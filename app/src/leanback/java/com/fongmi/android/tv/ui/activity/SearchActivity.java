@@ -509,6 +509,7 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
     @Override public void showDialog() { SiteDialog.create().search().show(this); }
     @Override public void onRemote() { PushActivity.start(this, 1); }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        com.fongmi.android.tv.diagnostics.ExternalControl.key(this, event);
         if (KeyUtil.isMenuKey(event)) { showDialog(); return true; }
         return super.dispatchKeyEvent(event);
     }

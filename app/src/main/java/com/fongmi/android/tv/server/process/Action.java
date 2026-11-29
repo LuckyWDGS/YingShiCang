@@ -42,6 +42,7 @@ public class Action implements Process {
     public Response doResponse(IHTTPSession session, String url, Map<String, String> files) {
         Map<String, String> params = session.getParms();
         String param = params.get("do");
+        com.fongmi.android.tv.diagnostics.ExternalControl.http(param, params.get("type"), session.getRemoteIpAddress());
         if (!TextUtils.isEmpty(param)) doJob(param, params);
         return Nano.ok();
     }
