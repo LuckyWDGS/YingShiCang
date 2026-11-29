@@ -36,6 +36,7 @@ public class VodLineFlowTest {
     private final List<String> searches = new ArrayList<>();
     private final List<String> errors = new ArrayList<>();
     private final List<String> notices = new ArrayList<>();
+    private int freshDetails;
     // As the database does once another source's history of the same title is saved.
     private boolean mergedAway;
     private final History saved = new History();
@@ -54,6 +55,7 @@ public class VodLineFlowTest {
         saved.setPosition(C.TIME_UNSET);
         VodDataSource source = new VodDataSource() {
             @Override public void detailContent(String key, String id) {}
+            @Override public void freshDetail(String key, String id) { freshDetails++; }
             @Override public void playerContent(VodPlayRequest request) { requests.add(request); }
             @Override public void preloadContent(VodPlayRequest request) {}
             @Override public void searchContent(List<Site> sites, String keyword, boolean quick) { searches.add(keyword); }
@@ -72,6 +74,13 @@ public class VodLineFlowTest {
     private static Flag line(String name, int episodes) {
         Flag flag = new Flag(name);
         for (int i = 1; i <= episodes; i++) flag.getEpisodes().add(Episode.create("第" + i + "集", name + "/" + i));
+        return flag;
+    }
+
+    /** The same line as the source answers it later: the same episode names under new addresses. */
+    private static Flag fresh(String name, int episodes) {
+        Flag flag = new Flag(name);
+        for (int i = 1; i <= episodes; i++) flag.getEpisodes().add(Episode.create("第" + i + "集", "新/" + name + "/" + i));
         return flag;
     }
 
@@ -211,7 +220,7 @@ public class VodLineFlowTest {
         open(line("UC", 24), line("嘟嘟", 20));
         assertEquals("UC/22", last().getId());
         assertTrue(searches.isEmpty());
-        controller.selectFlag(state.getFlags().get(0));
+        controller.pickFlag(state.getFlags().get(0));
         assertEquals("嘟嘟/20", last().getId());
         assertEquals(C.TIME_UNSET, saved.getPosition());
     }
@@ -341,18 +350,182 @@ public class VodLineFlowTest {
         assertEquals(1, requests.size());
         assertEquals(List.of("QA"), searches);
         // The user logs in and picks another line of that drive.
-        controller.selectFlag(state.getFlags().get(1));
+        controller.pickFlag(state.getFlags().get(1));
         assertEquals("夸克2", last().getFlag());
         addressArrives();
         controller.playbackReady();
-        // Later that line breaks for another reason: the drive's other lines get their turn again.
+        // Later that line breaks for another reason: it is retried in place, and it is the line that stays.
         for (int i = 0; i < 2; i++) {
             controller.playbackError("stalled");
             addressArrives();
         }
+        int asked = requests.size();
         controller.playbackError("stalled");
-        assertEquals("夸克3", last().getFlag());
-        assertEquals("stalled", shown());
+        assertEquals(asked, requests.size());
+        assertEquals("夸克2", state.getFlag().getFlag());
+        assertEquals("stalled" + VodPlaybackController.PICKED_LINE_HINT, shown());
+    }
+
+    @Test
+    public void aLinePickedByHandStaysWhenItsAddressFails() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24), line("线路三", 24));
+        addressArrives();
+        controller.playbackReady();
+        controller.pickFlag(state.getFlags().get(1));
+        assertEquals("线路二/5", last().getId());
+        int asked = requests.size();
+        addressFails();
+        assertEquals("no other line is asked", asked, requests.size());
+        assertEquals("线路二", state.getFlag().getFlag());
+        assertTrue(switched.isEmpty());
+        assertTrue(searches.isEmpty());
+        assertEquals("此线路暂时无法连接" + VodPlaybackController.PICKED_LINE_HINT, shown());
+        // Picking it again asks it again, once.
+        controller.pickFlag(state.getFlags().get(1));
+        assertEquals(asked + 1, requests.size());
+        assertEquals("线路二/5", last().getId());
+        controller.pickFlag(state.getFlags().get(1));
+        assertEquals("not while that answer is awaited", asked + 1, requests.size());
+    }
+
+    @Test
+    public void theNextEpisodeStaysOnThePickedLineToo() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        controller.pickFlag(state.getFlags().get(1));
+        addressArrives();
+        controller.playbackReady();
+        controller.nextEpisode(false);
+        assertEquals("线路二/6", last().getId());
+        int asked = requests.size();
+        addressFails();
+        assertEquals(asked, requests.size());
+        assertEquals("线路二", state.getFlag().getFlag());
+        assertTrue(searches.isEmpty());
+    }
+
+    @Test
+    public void aLineTheAppChoseStillHandsOverAfterAnotherWasPicked() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24), line("线路三", 24));
+        // Picked, then the user changes source by hand: the pick belonged to the lines of the other source.
+        controller.pickFlag(state.getFlags().get(1));
+        Vod other = new Vod() {
+            @Override public String getName() { return "QA"; }
+            @Override public String getId() { return ID; }
+        };
+        other.setSite(Site.get("other", "OTHER"));
+        controller.selectSource(other);
+        open(line("线路一", 24), line("线路二", 24));
+        String opened = last().getFlag();
+        addressFails();
+        org.junit.Assert.assertNotEquals("the other line of the new source is asked", opened, last().getFlag());
+        assertEquals(1, switched.size());
+    }
+
+    @Test
+    public void theSourcesFreshAddressesReplaceTheKeptOnesInsteadOfDoublingTheList() {
+        saved("线路一", "第3集");
+        openCached(line("线路一", 10), line("线路二", 10));
+        VodPlayRequest kept = last();
+        assertEquals("线路一/3", kept.getId());
+        // The source answers with the same episodes under new addresses, as a drive source does.
+        open(fresh("线路一", 12), fresh("线路二", 10));
+        Flag first = state.getFlags().get(0);
+        assertEquals("the list is the source's, not both", 12, first.getEpisodes().size());
+        assertEquals("新/线路一/3", first.getEpisodes().get(2).getUrl());
+        assertEquals(2, first.getPosition());
+        assertTrue(first.getEpisodes().get(2).isSelected());
+        // The address asked with the kept one still belongs to that episode.
+        Result result = new Result();
+        result.setUrl("http://127.0.0.1/kept");
+        controller.onPlaybackResult(new PlaybackResult<>(kept, result));
+        assertEquals(kept, state.getPlayingRequest());
+        assertEquals(1, requests.size());
+    }
+
+    @Test
+    public void aKeptAddressThatFailedIsAskedAgainWithTheFreshOne() {
+        saved("线路一", "第3集");
+        openCached(line("线路一", 10), line("线路二", 10));
+        addressFails();
+        open(fresh("线路一", 10), fresh("线路二", 10));
+        assertEquals(2, requests.size());
+        assertEquals("新/线路一/3", last().getId());
+        // Should that fail as well, the next line is asked with its fresh address too.
+        addressFails();
+        assertEquals("新/线路二/3", last().getId());
+    }
+
+    @Test
+    public void aLineTheSourceNoLongerListsGoesUnlessItIsPlaying() {
+        saved("线路二", "第3集");
+        openCached(line("线路一", 10), line("线路二", 10), line("线路三", 10));
+        addressArrives();
+        open(fresh("线路四", 10), fresh("线路三", 10));
+        List<String> names = new ArrayList<>();
+        for (Flag flag : state.getFlags()) names.add(flag.getFlag());
+        assertEquals(List.of("线路四", "线路二", "线路三"), names);
+        assertEquals("线路二", state.getFlag().getFlag());
+        assertEquals("nothing is asked again", 1, requests.size());
+    }
+
+    @Test
+    public void anOldDetailIsAskedAgainBeforeAFailureCountsAgainstTheLine() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        addressArrives();
+        controller.playbackReady();
+        // Hours later, the TV back from standby, the next episode's address no longer works.
+        now += 6 * 60 * 60_000L;
+        controller.nextEpisode(false);
+        assertEquals("线路一/6", last().getId());
+        addressArrives();
+        int asked = requests.size();
+        controller.playbackError("HTTP 404");
+        assertEquals("the source is asked for its detail, not the line twice more", 1, freshDetails);
+        assertEquals(asked, requests.size());
+        assertEquals(0, retried);
+        assertTrue(errors.isEmpty());
+        open(fresh("线路一", 24), fresh("线路二", 24));
+        assertEquals("新/线路一/6", last().getId());
+        assertEquals("线路一", state.getFlag().getFlag());
+        // The fresh address failing is an ordinary failure: retried in place, then the next line.
+        addressArrives();
+        controller.playbackError("HTTP 404");
+        addressArrives();
+        controller.playbackError("HTTP 404");
+        addressArrives();
+        controller.playbackError("HTTP 404");
+        assertEquals(1, freshDetails);
+        assertEquals("新/线路二/6", last().getId());
+    }
+
+    @Test
+    public void aRecentDetailIsNotAskedAgain() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        now += 10 * 60_000L;
+        addressFails();
+        assertEquals(0, freshDetails);
+        assertEquals("线路二", last().getFlag());
+    }
+
+    @Test
+    public void anOldDetailThatCannotBeHadLetsTheFailureCount() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        now += 2 * 60 * 60_000L;
+        addressFails();
+        assertEquals(1, freshDetails);
+        assertEquals(1, requests.size());
+        Vod empty = new Vod() {
+            @Override public String getId() { return ID; }
+        };
+        controller.onDetailResult(new VodDetailResult(key, ID, Result.vod(empty)));
+        assertEquals("线路二", last().getFlag());
+        assertEquals(1, freshDetails);
     }
 
     @Test
@@ -370,18 +543,16 @@ public class VodLineFlowTest {
     }
 
     @Test
-    public void theLineRowReportingTheAppsOwnChangeDoesNotCancelTheChangeOfSource() {
+    public void aLineTheUserPicksCancelsTheChangeOfSource() {
         saved("线路一", "第5集");
         open(line("线路一", 24), line("线路二", 24));
         addressFails();
         addressFails();
         assertEquals(List.of("QA"), searches);
-        // The TV's row reports the last automatic change of line a moment later.
-        controller.selectFlag(state.getFlag());
         assertTrue(state.isSelectFirstSource());
-        // A line the user picks does cancel it.
-        controller.selectFlag(state.getFlags().get(0));
+        controller.pickFlag(state.getFlags().get(0));
         org.junit.Assert.assertFalse(state.isSelectFirstSource());
+        assertEquals("线路一", last().getFlag());
     }
 
     @Test
@@ -726,8 +897,8 @@ public class VodLineFlowTest {
         @Override public void renderFallbackName(String name) {}
         @Override public void renderFlags(List<Flag> items) {}
         @Override public void renderEpisodes(List<Episode> items) {}
-        // As on the TV: the line row reports the app's own change of line as a pick too.
-        @Override public void renderFlagSelection(Flag item) { controller.selectFlag(item); }
+        // The TV's line row repeats this change as a selection of its own; the screen leaves that alone.
+        @Override public void renderFlagSelection(Flag item) {}
         @Override public void renderEpisodeSelection(Episode item) {}
         @Override public void renderReverseEpisodes(List<Episode> items, boolean scroll) {}
         @Override public void renderQuality(Result result, boolean visible) {}

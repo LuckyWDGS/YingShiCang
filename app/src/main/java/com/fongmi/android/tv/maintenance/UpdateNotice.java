@@ -14,6 +14,7 @@ import java.util.concurrent.CopyOnWriteArraySet;
  */
 public final class UpdateNotice {
     private static final String AVAILABLE = "ysc_update_available";
+    private static final String ANNOUNCED = "ysc_update_announced";
     private static final Set<Runnable> OBSERVERS = new CopyOnWriteArraySet<>();
 
     private UpdateNotice() {}
@@ -32,6 +33,16 @@ public final class UpdateNotice {
     public static void clear() {
         Prefers.remove(AVAILABLE);
         changed();
+    }
+
+    /**
+     * True the first time Home may say that this version is waiting; never again for the same version. The
+     * tag on 设置 stays, the line of text is said once (user 2026-11-28: the hint alone was easy to miss).
+     */
+    public static boolean announce(String version) {
+        if (version == null || version.isEmpty() || version.equals(Prefers.getString(ANNOUNCED))) return false;
+        Prefers.put(ANNOUNCED, version);
+        return true;
     }
 
     /** Runs on the main thread whenever the available version changes, until {@link #unobserve}. */

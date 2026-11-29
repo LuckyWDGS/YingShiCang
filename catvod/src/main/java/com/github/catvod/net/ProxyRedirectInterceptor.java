@@ -38,8 +38,19 @@ final class ProxyRedirectInterceptor implements Interceptor {
             if (chain.request().tag(ManualRedirect.class) == null || !isRedirect(response.code())) return response;
             String location = response.header("Location");
             if (location == null) return response;
-            return response.newBuilder().removeHeader("Location").header(HIDDEN_LOCATION, location).build();
+            return moved(response, "Location", HIDDEN_LOCATION, location);
         }
+    }
+
+    /**
+     * The same response with one header's value under another name. The value goes back exactly as the
+     * server sent it: Response.Builder.header refuses anything outside ASCII, and a live source that
+     * redirected to a relative address in Chinese took the app down from inside this interceptor
+     * (IllegalArgumentException, a Huawei device twice on 2026-11-28). OkHttp's own redirect handling
+     * accepts such a Location and escapes it when it resolves the address.
+     */
+    private static Response moved(Response response, String from, String to, String value) {
+        return response.newBuilder().headers(response.headers().newBuilder().removeAll(from).addUnsafeNonAscii(to, value).build()).build();
     }
 
     @NonNull
@@ -83,7 +94,7 @@ final class ProxyRedirectInterceptor implements Interceptor {
     private static Response restoreLocation(Response response) {
         String location = response.header(HIDDEN_LOCATION);
         if (location == null) return response;
-        return response.newBuilder().removeHeader(HIDDEN_LOCATION).header("Location", location).build();
+        return moved(response, HIDDEN_LOCATION, "Location", location);
     }
 
     private static boolean isRedirect(int code) {

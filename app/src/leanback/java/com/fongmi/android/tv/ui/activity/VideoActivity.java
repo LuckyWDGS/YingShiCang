@@ -127,6 +127,13 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private Episode mDanmakuEpisode;
     private static final long PAUSED_HIDE_MS = java.util.concurrent.TimeUnit.MINUTES.toMillis(5);
     private View mFocus2;
+    // The action-strip control that last had focus, for Up from the time bar.
+    private View mStripFocus;
+    // When the remote last moved along the line row. The row reports every change of its selection, the
+    // app's own included (a failed line handing over, the source's fresh lines arriving in another order);
+    // only a report that follows the remote is the user picking a line.
+    private long mFlagKeyAt;
+    private static final long FLAG_PICK_MS = 1500;
     // Playback position at the first press of a run of seek keys; -1 when no seek is being built.
     private long mSeekBase = -1;
     private Runnable mR1;
@@ -333,7 +340,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         // The bar gets out of the way once the next or previous episode is chosen (user 2026-10-24).
         mBinding.control.action.next.setOnClickListener(view -> { hideControl(); checkNext(); });
         mBinding.control.action.prev.setOnClickListener(view -> { hideControl(); checkPrev(); });
-        keepDownInStrip();
+        linkStripToTimeBar();
         mBinding.control.action.scale.setOnClickListener(view -> onScale());
         mBinding.control.action.speed.setOnClickListener(view -> onSpeed());
         mBinding.control.action.reset.setOnClickListener(view -> onReset());
@@ -376,7 +383,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.flag.addOnChildViewHolderSelectedListener(new OnChildViewHolderSelectedListener() {
             @Override
             public void onChildViewHolderSelected(@NonNull RecyclerView parent, @Nullable RecyclerView.ViewHolder child, int position, int subposition) {
-                if (mFlagAdapter.getItemCount() > 0) onItemClick(mFlagAdapter.get(position));
+                if (mFlagAdapter.getItemCount() > 0 && position >= 0 && position < mFlagAdapter.getItemCount()) onFlagSelected(mFlagAdapter.get(position));
             }
         });
         mBinding.episode.addOnChildViewHolderSelectedListener(new OnChildViewHolderSelectedListener() {
@@ -649,6 +656,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         int visibility = items.isEmpty() ? View.GONE : View.VISIBLE;
         mBinding.flagSection.setVisibility(visibility);
         mBinding.flag.setVisibility(visibility);
+        mFlagKeyAt = 0;
         mFlagAdapter.addAll(items);
         setR2Callback();
     }
@@ -660,6 +668,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public void renderFlagSelection(Flag item) {
+        mFlagKeyAt = 0;
         mBinding.flag.setSelectedPosition(mFlagAdapter.indexOf(item));
         notifyItemChanged(mBinding.flag, mFlagAdapter);
     }
@@ -852,7 +861,18 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void onItemClick(Flag item) {
         cancelPendingSeek();
-        mVod.selectFlag(item);
+        mVod.pickFlag(item);
+    }
+
+    /**
+     * The line row's selection changed. Following the remote (Left/Right on the row) it is the user picking
+     * that line; otherwise it is the row repeating a change the app made, a layout pass late and possibly
+     * naming a line that has since moved, and is left alone.
+     */
+    private void onFlagSelected(Flag item) {
+        if (mFlagKeyAt == 0 || android.os.SystemClock.uptimeMillis() - mFlagKeyAt > FLAG_PICK_MS) return;
+        cancelPendingSeek();
+        mVod.pickFlag(item);
     }
 
     private void setEpisodeAdapter(List<Episode> items) {
@@ -1123,22 +1143,30 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     /**
-     * Down from any control reaches the time bar. Left to spatial search, 下集 found nothing below it:
-     * the bar starts right of the position text (user 2026-10-24: the bar could not be reached).
-     * 速度/片头/片尾 keep Up/Down for their own values.
+     * Down from the action strip reaches the time bar, and Up from the bar goes back to the control it was
+     * left from (user 2026-11-28: the bar could not be picked with the remote). From 2026-10-25 Down went
+     * nowhere and only OK-pause landed on the bar. Spatial search finds nothing below 下集, the bar starting
+     * right of the position text, so every control names the bar. 片头/片尾 read Up/Down for their values
+     * first, so the bar is reached from the other controls.
      */
-    /**
-     * Down on the action strip goes nowhere (user 2026-10-25: Left/Right already seek while the bar is hidden,
-     * so the remote never needs the time bar). Each control names itself as its Down neighbour; 速度/片头/片尾
-     * still read Up/Down for their values first.
-     */
-    private void keepDownInStrip() {
+    private void linkStripToTimeBar() {
+        int bar = androidx.media3.ui.R.id.exo_progress;
         ViewGroup row = (ViewGroup) mBinding.control.action.replay.getParent();
-        for (int i = 0; i < row.getChildCount(); i++) {
-            View child = row.getChildAt(i);
-            if (child.getId() != View.NO_ID) child.setNextFocusDownId(child.getId());
-        }
-        mBinding.control.action.more.setNextFocusDownId(mBinding.control.action.more.getId());
+        for (int i = 0; i < row.getChildCount(); i++) row.getChildAt(i).setNextFocusDownId(bar);
+        mBinding.control.action.more.setNextFocusDownId(bar);
+    }
+
+    private boolean isStripControl(View view) {
+        return view != null && (view == mBinding.control.action.more || view.getParent() == mBinding.control.action.replay.getParent());
+    }
+
+    /** Up from the time bar: the strip control Down left, else 下集 or the first one showing (下集 is hidden on the last episode). */
+    private boolean handleTimeBarUp(KeyEvent event) {
+        if (event.getKeyCode() != KeyEvent.KEYCODE_DPAD_UP || event.getAction() != KeyEvent.ACTION_DOWN) return false;
+        if (!isVisible(mBinding.control.getRoot()) || getCurrentFocus() != timeBar()) return false;
+        View target = isStripControl(mStripFocus) && mStripFocus.isShown() && mStripFocus.isFocusable() ? mStripFocus : stripFocus();
+        if (target != timeBar()) target.requestFocus();
+        return true;
     }
 
     /** Side padding 12dp, shrunk 1dp at a time down to 4dp until the visible controls fit the strip's width. */
@@ -1754,6 +1782,9 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         if (isVisible(mBinding.control.getRoot())) setR1Callback();
         if (handleMediaEpisodeKey(event)) return true;
         if (handleTimeBarCenter(event)) return true;
+        if (event.getAction() == KeyEvent.ACTION_DOWN && (KeyUtil.isLeftKey(event) || KeyUtil.isRightKey(event)) && !isFullscreen() && mBinding.flag.hasFocus()) mFlagKeyAt = android.os.SystemClock.uptimeMillis();
+        if (isVisible(mBinding.control.getRoot()) && isStripControl(getCurrentFocus())) mStripFocus = getCurrentFocus();
+        if (handleTimeBarUp(event)) return true;
         int code = event.getKeyCode();
         boolean direction = code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT;
         if (isFullscreen() && isVisible(mBinding.control.getRoot()) && event.getAction() == KeyEvent.ACTION_DOWN && direction && !isControlFocus(getCurrentFocus()) && !isScrubbing()) {

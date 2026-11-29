@@ -16,6 +16,7 @@ final class NativeCrashSummary {
 
     private static final int MAX_BYTES = 2 << 20;
     private static final int MAX_FRAMES = 8;
+    private static final int MAX_ABORT = 300;
 
     private NativeCrashSummary() {
     }
@@ -66,7 +67,10 @@ final class NativeCrashSummary {
         StringBuilder text = new StringBuilder("sig=").append(signal.isEmpty() ? "?" : signal);
         if (!code.isEmpty()) text.append('/').append(code);
         if (!frames.isEmpty()) text.append(" frames=").append(String.join(";", frames));
-        if (!abort.isEmpty()) text.append(" abort=").append(abort.length() > 100 ? abort.substring(0, 100) : abort);
+        // ART's JNI abort names the Java method the native code was called from only after about 100
+        // characters (a plugin's crash read "... in call to CallObjectMethod from java.lang.Ob" and stopped).
+        String said = abort.replaceAll("\\s+", " ").trim();
+        if (!said.isEmpty()) text.append(" abort=").append(said.length() > MAX_ABORT ? said.substring(0, MAX_ABORT) : said);
         return text.toString();
     }
 

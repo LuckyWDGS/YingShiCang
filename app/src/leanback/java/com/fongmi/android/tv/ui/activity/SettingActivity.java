@@ -197,10 +197,25 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.sizeText.setText(size[Math.max(0, Math.min(size.length - 1, PlayerSetting.getSize()))]);
     }
 
+    // The arrow of the 新版本 tag on 版本更新; it moves while this screen is resumed.
+    private android.graphics.drawable.Drawable updateArrow;
+    private boolean resumed;
+
+    /** 版本更新 shows the version of this build and, while a newer one waits, the same light tag as on Home with the version in it. */
     private void setUpdateText() {
         String version = UpdateNotice.available();
-        mBinding.updateDot.setVisibility(version.isEmpty() ? View.GONE : View.VISIBLE);
-        mBinding.versionText.setText(version.isEmpty() ? BuildConfig.VERSION_NAME : "新版本 " + version);
+        boolean waiting = !version.isEmpty();
+        mBinding.versionText.setText(BuildConfig.VERSION_NAME);
+        mBinding.updateTag.setVisibility(waiting ? View.VISIBLE : View.GONE);
+        if (waiting) {
+            mBinding.updateTag.setText(getString(R.string.update_tag_version, version));
+            if (updateArrow == null) {
+                updateArrow = androidx.core.content.ContextCompat.getDrawable(this, R.drawable.ic_update_arrow_drop);
+                if (updateArrow != null) updateArrow.setBounds(0, 0, ResUtil.dp2px(14), ResUtil.dp2px(14));
+                mBinding.updateTag.setCompoundDrawablesRelative(updateArrow, null, null, null);
+            }
+        }
+        com.fongmi.android.tv.ui.custom.UpdateTag.animate(updateArrow, waiting && resumed);
         android.graphics.drawable.Drawable dot = version.isEmpty() ? null
                 : androidx.core.content.ContextCompat.getDrawable(this, R.drawable.shape_update_dot);
         if (dot != null) dot.setBounds(0, 0, ResUtil.dp2px(7), ResUtil.dp2px(7));
@@ -210,6 +225,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         UpdateNotice.observe(updateObserver);
         setUpdateText();
         setDriveText();
@@ -222,7 +238,9 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
 
     @Override
     protected void onPause() {
+        resumed = false;
         UpdateNotice.unobserve(updateObserver);
+        com.fongmi.android.tv.ui.custom.UpdateTag.animate(updateArrow, false);
         super.onPause();
     }
 

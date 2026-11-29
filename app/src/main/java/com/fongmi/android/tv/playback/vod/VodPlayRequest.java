@@ -35,7 +35,8 @@ public final class VodPlayRequest {
     }
 
     public boolean matches(String key, Flag flag, Episode episode) {
-        return Objects.equals(this.key, key) && flag != null && episode != null && Objects.equals(this.flag, flag.getFlag()) && Objects.equals(this.id, episode.getUrl());
+        return Objects.equals(this.key, key) && flag != null && episode != null && Objects.equals(this.flag, flag.getFlag())
+                && (Objects.equals(this.id, episode.getUrl()) || episode.hadUrl(this.id));
     }
 
     public boolean matches(VodPlayRequest request) {

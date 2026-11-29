@@ -79,7 +79,7 @@ public class Module {
     private String download(String name) throws IOException {
         try (Response response = OkHttp.newCall(name).execute()) {
             int code = response.code();
-            if (code >= 400 && code < 500 && code != 408 && code != 429) throw new Refused("HTTP " + code);
+            if (code >= 400 && code < 500 && code != 408 && code != 429) throw new Refused(code);
             if (!response.isSuccessful()) throw new IOException("HTTP " + code);
             if (response.body() == null) throw new IOException("JS模块响应为空");
             String content = response.body().string();
@@ -88,8 +88,18 @@ public class Module {
         }
     }
 
-    private static final class Refused extends IOException {
-        Refused(String message) { super(message); }
+    /** The address answered that the script is not there (4xx other than 408/429). */
+    public static final class Refused extends IOException {
+        private final int status;
+
+        Refused(int status) {
+            super("HTTP " + status);
+            this.status = status;
+        }
+
+        public int status() {
+            return status;
+        }
     }
 
     private ScriptCopies copies() {

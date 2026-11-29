@@ -67,7 +67,10 @@ public class JsLoader {
                 if (interrupted) Thread.currentThread().interrupt();
                 // QuickJSException carries the script's own error: its type says whether the script wants a newer host.
                 String kind = cause.getClass().getSimpleName().contains("QuickJS") ? com.fongmi.android.tv.diagnostics.JsFailure.describe(cause.getMessage()) : "";
-                DiagnosticLog.write(App.get(), "plugin_load_failed", "JS源插件初始化失败 " + cause.getClass().getSimpleName() + kind);
+                // A script address answering 4xx is named as that: the class itself is renamed in release builds, and
+                // a TV's log read "JS源插件初始化失败 d" 156 times without saying the scripts were simply gone (2026-11-28).
+                String name = cause instanceof com.fongmi.quickjs.utils.Module.Refused refused ? "Refused status=" + refused.status() : cause.getClass().getSimpleName();
+                DiagnosticLog.write(App.get(), "plugin_load_failed", "JS源插件初始化失败 " + name + kind);
                 // computeIfAbsent retains successful instances only; a later request can recover.
                 throw new IllegalStateException("JS源插件初始化失败", e);
             }

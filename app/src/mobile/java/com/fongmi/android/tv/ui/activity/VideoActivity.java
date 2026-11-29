@@ -820,7 +820,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void onItemClick(Flag item) {
-        mVod.selectFlag(item);
+        mVod.pickFlag(item);
     }
 
     @Override

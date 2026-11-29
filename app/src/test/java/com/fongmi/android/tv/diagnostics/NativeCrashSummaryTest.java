@@ -26,6 +26,17 @@ public class NativeCrashSummaryTest {
     }
 
     @Test
+    public void aJniAbortKeepsTheMethodItWasCalledFrom() throws Exception {
+        // As ART writes it: the Java method comes last, on its own line, past the first hundred characters.
+        String abort = "JNI DETECTED ERROR IN APPLICATION: obj == null\n    in call to CallObjectMethod\n    from java.lang.Object com.example.Guard.call(java.lang.Object[])";
+        byte[] tombstone = message(varintField(6, 42), field(10, message(field(2, "SIGABRT"))), field(14, abort));
+        assertEquals("sig=SIGABRT abort=JNI DETECTED ERROR IN APPLICATION: obj == null in call to CallObjectMethod from java.lang.Object com.example.Guard.call(java.lang.Object[])",
+                NativeCrashSummary.summarize(new ByteArrayInputStream(tombstone)));
+        byte[] endless = message(varintField(6, 42), field(10, message(field(2, "SIGABRT"))), field(14, "x".repeat(5000)));
+        assertEquals("sig=SIGABRT abort=".length() + 300, NativeCrashSummary.summarize(new ByteArrayInputStream(endless)).length());
+    }
+
+    @Test
     public void unreadableOrMissingTombstonesSayLittle() throws Exception {
         assertEquals("", NativeCrashSummary.summarize(null));
         assertEquals("sig=?", NativeCrashSummary.summarize(new ByteArrayInputStream(new byte[0])));

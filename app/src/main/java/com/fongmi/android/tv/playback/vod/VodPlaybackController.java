@@ -38,6 +38,24 @@ public class VodPlaybackController {
     // 第20集 failed and the next source started at 第1集).
     private Carry carry;
     private boolean pickedSource;
+    // The line the user picked by hand, by name. It is retried in place and its failure is shown; the app
+    // does not move on to another line or source from it (user 2026-11-28: picking a line and watching the
+    // app go through the others was the worst part). Kept until another line, another source or another title.
+    private String pickedLine;
+    // The request whose failure was shown on the picked line; picking that line again asks it again.
+    private VodPlayRequest keptFailure;
+    static final String PICKED_LINE_HINT = "\n已停在你选的线路，可重试或改选其他线路";
+    // When the source last answered this title's detail, on the controller's clock; -1 while only the kept copy is known.
+    private long detailAt = -1;
+    // The source's detail was asked again for the failure in hand: not twice until something plays.
+    private boolean staleAsked;
+    /**
+     * A drive line's addresses stop working some hours after the detail they came from (a Xiaomi TV,
+     * 2026-11-21 and 11-28: after 6-7 hours on standby the next episode answered 404 on every 夸克 line
+     * and playback went over to another drive). Before such a failure counts against the line, the source
+     * is asked for the detail again and the episode once more with its fresh address.
+     */
+    static final long STALE_DETAIL_MS = 60 * 60_000L;
 
     private record Carry(String key, String flag, String remarks, long position, long duration) {
     }
@@ -81,6 +99,10 @@ public class VodPlaybackController {
         settling = null;
         carried = false;
         pickedSource = false;
+        pickedLine = null;
+        keptFailure = null;
+        detailAt = -1;
+        staleAsked = false;
         state.reset();
     }
 
@@ -134,7 +156,10 @@ public class VodPlaybackController {
             return;
         }
         if (result.getList().isEmpty() || !ResourceHealth.hasPlayableEntry(result.getVod())) detailEmpty(result.hasMsg());
-        else detailLoaded(result.getVod());
+        else {
+            detailAt = clock.getAsLong();
+            detailLoaded(result.getVod());
+        }
         host.showDetailMessage(result.getMsg());
     }
 
@@ -154,7 +179,8 @@ public class VodPlaybackController {
                 replaceVodId(history, item.getId());
                 updateHistory(history, item);
             }
-            mergeFlags(item.getFlags());
+            detailAt = clock.getAsLong();
+            refreshFlags(item.getFlags());
             host.renderVodUpdate(item);
         }
         DiagnosticLog.write(App.get(), "vod_detail_fresh", "usable=" + usable + " retry=" + (failed != null || error != null));
@@ -210,11 +236,21 @@ public class VodPlaybackController {
                 deferredFailure = playback;
                 return;
             }
+            // A drive that wants a login says so whatever the age of the detail.
+            if (DriveLogins.loginNeeded(playback.request().getFlag(), playback.error()) == null && askStaleDetail()) {
+                deferredFailure = playback;
+                return;
+            }
             recordPlaybackHealth(playback.request(), health);
             preloader.clear();
             boolean login = loginNeeded(playback);
-            host.resetPlaybackForError(login ? DriveLogins.loginText(state.getLoginNeeded())
-                    : withLoginHint(health == ResourceHealth.Status.INVALID ? "此线路暂时没有可播放内容" : "此线路暂时无法连接"));
+            String text = login ? DriveLogins.loginText(state.getLoginNeeded())
+                    : withLoginHint(health == ResourceHealth.Status.INVALID ? "此线路暂时没有可播放内容" : "此线路暂时无法连接");
+            if (keepPickedLine("address")) {
+                host.resetPlaybackForError(text + PICKED_LINE_HINT);
+                return;
+            }
+            host.resetPlaybackForError(text);
             fallbackPolicy.playbackError();
             return;
         }
@@ -335,13 +371,26 @@ public class VodPlaybackController {
         host.showDetailMessage("其他片源也没有第" + Util.getNumber(wanted) + "集，改为播放" + name);
     }
 
-    public void selectFlag(Flag item) {
-        // The TV's line row reports the app's own change of line as a pick, a layout pass later. When the
-        // line had failed by then and the search for another source had begun, that late report cancelled
-        // the change of source (LDPlayer 2026-11-12, lines failing within milliseconds).
-        if (state.hasFlags() && resolveFlag(item).isSelected()) return;
+    /**
+     * The user picked this line: a click on it, or the remote moving along the TV's line row. The row's
+     * other reports never reach here: it repeats the app's own changes of line a layout pass later, and
+     * one of those, taken for a pick, cancelled the change of source under way (LDPlayer 2026-11-12).
+     * The line is asked whatever was known against it, and it is the line that stays.
+     */
+    public void pickFlag(Flag item) {
+        if (!state.hasFlags()) return;
+        Flag picked = resolveFlag(item);
+        pickedLine = picked.getFlag();
         origin = null;
         state.setSelectFirstSource(false);
+        // The line already in hand, picked again after its failure was shown: asked once more.
+        if (picked.isSelected()) {
+            boolean again = keptFailure != null && keptFailure == state.getActiveRequest();
+            keptFailure = null;
+            if (again) refresh();
+            return;
+        }
+        keptFailure = null;
         selectFlag(item, false);
     }
 
@@ -415,6 +464,69 @@ public class VodPlaybackController {
         }
     }
 
+    /**
+     * The source's own lines after a start on the kept copy: its order and its lines, each line of the
+     * same name keeping its place in memory with fresh addresses (Flag.refreshEpisodes). A line the
+     * source no longer lists goes, unless it is the one playing: left in, it was tried in turn with
+     * addresses that could not work (a TV on 2026-11-28 went through six 夸克 lines, two of them left over).
+     */
+    private void refreshFlags(List<Flag> items) {
+        if (items.isEmpty()) return;
+        if (!state.hasFlags()) {
+            DriveLogins.prefer(items);
+            state.setFlags(items);
+            host.renderFlags(state.getFlags());
+            return;
+        }
+        boolean rev = state.getHistory() != null && state.getHistory().isRevSort();
+        Flag activated = state.getFlag();
+        List<Flag> fresh = new java.util.ArrayList<>(items);
+        DriveLogins.prefer(fresh);
+        List<Flag> merged = new java.util.ArrayList<>(fresh.size() + 1);
+        boolean held = false;
+        for (Flag item : fresh) {
+            Flag target = findFlag(item);
+            if (target == null) {
+                if (rev) Collections.reverse(item.getEpisodes());
+                merged.add(item);
+                continue;
+            }
+            target.refreshEpisodes(item.getEpisodes(), rev);
+            if (target == activated) held = true;
+            merged.add(target);
+        }
+        if (!held) merged.add(Math.min(state.getFlagPosition(), merged.size()), activated);
+        state.setFlags(merged);
+        host.renderFlags(state.getFlags());
+        host.renderFlagSelection(activated);
+        host.renderEpisodes(activated.getEpisodes());
+    }
+
+    /** Whether the line in hand is the one the user picked: its failure is shown and nothing else is tried. */
+    private boolean keepPickedLine(String kind) {
+        if (pickedLine == null || !state.hasFlags() || !pickedLine.equals(state.getFlag().getFlag())) return false;
+        DiagnosticLog.write(App.get(), "vod_line_kept", "kind=" + kind + " line=" + DriveLogins.family(pickedLine) + " lines=" + state.getFlags().size());
+        keptFailure = state.getActiveRequest();
+        return true;
+    }
+
+    /**
+     * Asks the source for this title's detail again when the one in hand is old, once per failure. The
+     * failure waits for the answer exactly as one after a start on the kept copy does (freshAfterCached).
+     */
+    private boolean askStaleDetail() {
+        long now = clock.getAsLong();
+        if (staleAsked || detailAt < 0 || now - detailAt < STALE_DETAIL_MS || !state.hasFlags()) return false;
+        staleAsked = true;
+        cachedDetail = true;
+        deferredFailure = null;
+        deferredError = null;
+        DiagnosticLog.write(App.get(), "vod_detail_stale", "ageMin=" + (now - detailAt) / 60_000 + " line=" + DriveLogins.family(state.getFlag().getFlag()));
+        host.showDetailMessage("线路地址可能已过期，正在重新获取");
+        dataSource.freshDetail(host.getVodKey(), host.getVodId());
+        return true;
+    }
+
     public void selectSource(Vod item) {
         origin = null;
         switchSource(item, false);
@@ -425,6 +537,9 @@ public class VodPlaybackController {
     }
 
     private void switchSource(Vod item, boolean autoFallback) {
+        pickedLine = null;
+        detailAt = -1;
+        staleAsked = false;
         carry = carry();
         pickedSource = !autoFallback;
         state.setSelectFirstSource(false);
@@ -487,6 +602,13 @@ public class VodPlaybackController {
             return;
         }
         VodPlayRequest playing = state.getPlayingRequest();
+        // Never played and the detail is old: its addresses are the first suspect, before the same one is
+        // asked twice more. A stall in something that was playing is retried in place first.
+        if (playing != null && !playing.matches(startedRequest) && askStaleDetail()) {
+            deferredError = msg;
+            deferredRefused = sourceRefused;
+            return;
+        }
         if (retries.take(playing, clock.getAsLong(), sourceRefused ? REFUSED_RETRIES : VodRetryBudget.RETRIES)) {
             // Xiaomi TV 2026-11-14: at every episode change the plugin's first address answered 500 for
             // 3s (its local component was restarting) and the retry played; the screen said 播放中断.
@@ -494,7 +616,16 @@ public class VodPlaybackController {
             refresh();
             return;
         }
+        if (askStaleDetail()) {
+            deferredError = msg;
+            deferredRefused = sourceRefused;
+            return;
+        }
         preloader.clear();
+        if (keepPickedLine("player")) {
+            host.resetPlaybackForError(withLoginHint(msg) + PICKED_LINE_HINT);
+            return;
+        }
         host.resetPlaybackForError(withLoginHint(msg));
         // Player/decoder events do not carry a resource request token. Never use
         // an old stream's error to blacklist a newly selected resource.
@@ -513,6 +644,7 @@ public class VodPlaybackController {
         if (state.getPlayingRequest() == null) return;
         startedRequest = state.getPlayingRequest();
         origin = null;
+        staleAsked = false;
         retries.ready(clock.getAsLong());
         state.clearFailedLines();
         state.setSelectFirstSource(false);
@@ -768,13 +900,16 @@ public class VodPlaybackController {
     }
 
     private Flag entryFlag(History history) {
-        Flag entry = DriveLogins.entry(state.getFlags(), findFlag(history.getFlag()));
+        Flag saved = findFlag(history.getFlag());
+        Flag entry = DriveLogins.entry(state.getFlags(), saved);
+        // Why this line: a TV's log showed the saved drive passed over for another and could not say which rule did it.
+        String why = saved == null ? (history.getVodFlag().isEmpty() ? "first" : "gone") : entry == saved ? "saved" : "scanned";
         // The episode wanted is on another line of this source: open that one (scanned drives keep their order).
         if (wants(history) && entry.lacks(history.getVodRemarks()))
-            for (Flag flag : state.getFlags()) if (!flag.lacks(history.getVodRemarks()) && !state.needsLogin(flag)) { entry = flag; break; }
+            for (Flag flag : state.getFlags()) if (!flag.lacks(history.getVodRemarks()) && !state.needsLogin(flag)) { entry = flag; why = "episode"; break; }
         // A source tried in place of a failed one: start on a line whose drive was not just refused.
-        if (state.needsLogin(entry)) for (Flag flag : state.getFlags()) if (!state.needsLogin(flag)) { entry = flag; break; }
-        DiagnosticLog.write(App.get(), "vod_lines", "lines=" + DriveLogins.describe(state.getFlags()) + " saved=" + DriveLogins.family(history.getVodFlag()) + " open=" + DriveLogins.family(entry.getFlag()));
+        if (state.needsLogin(entry)) for (Flag flag : state.getFlags()) if (!state.needsLogin(flag)) { entry = flag; why = "login"; break; }
+        DiagnosticLog.write(App.get(), "vod_lines", "lines=" + DriveLogins.describe(state.getFlags()) + " saved=" + DriveLogins.family(history.getVodFlag()) + " open=" + DriveLogins.family(entry.getFlag()) + " why=" + why);
         return entry;
     }
 
