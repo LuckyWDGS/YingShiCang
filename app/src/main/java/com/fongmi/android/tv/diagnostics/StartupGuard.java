@@ -18,6 +18,10 @@ import java.nio.file.Files;
  * A configuration load arms the guard; staying alive 15s after the load, a failed load, or the app going
  * to the background disarms it. A process that ended while armed counts once. After two in a row the
  * configuration is no longer loaded automatically; a load the user asks for starts the count again.
+ * Asked for while loading is paused, that load is one try: a process that ends during it leaves loading
+ * paused at the very next launch. A TV on 2026-11-28 (Android 14, the same plugin crash) was paused as
+ * designed, and each 重新加载 its user picked then took two more crashes, the second from an automatic
+ * load, before the pause came back.
  * The state is a small file, written at once: a native crash runs no handler.
  */
 public final class StartupGuard {
@@ -32,21 +36,24 @@ public final class StartupGuard {
     static final class State {
         int deaths;
         boolean armed;
+        // The load in hand, or the last one, was asked for by the user while loading was paused.
+        boolean retried;
 
         static State parse(String text) {
             State state = new State();
             String[] parts = text == null ? new String[0] : text.trim().split(" ");
-            if (parts.length != 2) return state;
+            if (parts.length != 2 && !(parts.length == 3 && "1".equals(parts[2]))) return state;
             try {
                 state.deaths = Math.max(0, Math.min(99, Integer.parseInt(parts[0])));
                 state.armed = "1".equals(parts[1]);
+                state.retried = parts.length == 3;
             } catch (NumberFormatException ignored) {
             }
             return state;
         }
 
         String encode() {
-            return deaths + " " + (armed ? "1" : "0");
+            return deaths + " " + (armed ? "1" : "0") + (retried ? " 1" : "");
         }
 
         /** A new process: the one before it ended while armed, or it did not. */
@@ -59,18 +66,29 @@ public final class StartupGuard {
             return deaths >= LIMIT;
         }
 
+        /** Paused again straight after a load the user asked for: asking once more will most likely end the same way. */
+        boolean retryFailed() {
+            return retried && paused();
+        }
+
         void loading(boolean automatic) {
-            if (!automatic) deaths = 0;
+            if (!automatic) {
+                // Asked for while paused: one death short of the limit, so ending the same way pauses at once.
+                retried = paused();
+                deaths = retried ? LIMIT - 1 : 0;
+            }
             armed = true;
         }
 
         void disarm() {
             armed = false;
+            retried = false;
         }
 
         void stable() {
             deaths = 0;
             armed = false;
+            retried = false;
         }
     }
 
@@ -92,11 +110,16 @@ public final class StartupGuard {
         boolean counted = state.armed;
         state.started();
         store();
-        if (counted) DiagnosticLog.write(App.get(), "startup_guard", "ended_while_loading count=" + state.deaths + (state.paused() ? " paused" : ""));
+        if (counted) DiagnosticLog.write(App.get(), "startup_guard", "ended_while_loading count=" + state.deaths + (state.paused() ? " paused" : "") + (state.retryFailed() ? " after_retry" : ""));
     }
 
     public static synchronized boolean paused() {
         return state.paused();
+    }
+
+    /** Loading is paused because the load the user asked for after a pause ended the same way. */
+    public static synchronized boolean retryFailed() {
+        return state.retryFailed();
     }
 
     /** A configuration load begins; one the user asked for starts the count again. */

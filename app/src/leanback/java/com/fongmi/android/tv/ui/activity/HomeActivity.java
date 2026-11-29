@@ -317,12 +317,15 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         };
     }
 
-    /** Two launches in a row ended while this configuration loaded: it loads again only when asked. */
+    /**
+     * Two launches in a row ended while this configuration loaded: it loads again only when asked. When the
+     * load the user asked for ended the same way, the message says so and points at changing the configuration.
+     */
     private void showPaused() {
         if (isFinishing() || isDestroyed() || pausedDialog != null && pausedDialog.isShowing()) return;
         pausedDialog = new androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle(R.string.config_paused_title)
-                .setMessage(R.string.config_paused_after_crashes)
+                .setMessage(StartupGuard.retryFailed() ? R.string.config_paused_after_retry : R.string.config_paused_after_crashes)
                 .setNeutralButton(R.string.config_paused_change, (dialog, which) -> com.fongmi.android.tv.ui.dialog.SourceConfigDialog.showOn(this))
                 .setNegativeButton(R.string.config_paused_later, null)
                 .setPositiveButton(R.string.config_paused_reload, (dialog, which) -> VodConfig.get().init().load(getCallback()))

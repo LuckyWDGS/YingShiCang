@@ -369,6 +369,7 @@
     <string name="error_play_timeout">Timed out</string>
     <string name="config_paused_title">Configuration not loaded</string>
     <string name="config_paused_after_crashes">The app ended unexpectedly right after its last two launches, so the current configuration was not loaded. Its plugin may not work on this device. Load it again, or pick another one under Configuration.</string>
+    <string name="config_paused_after_retry">The app ended unexpectedly again right after loading this configuration, so it was not loaded this time. Its plugin most likely does not work on this device: pick another one under Configuration, or try loading it once more.</string>
     <string name="config_paused_reload">Load again</string>
     <string name="config_paused_change">Change configuration</string>
     <string name="config_paused_later">Not now</string>
