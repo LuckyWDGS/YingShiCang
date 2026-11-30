@@ -100,7 +100,8 @@ public final class PluginNoticeCompatibility {
     }
 
     static boolean isSilentNotice(String text) {
-        return text != null && (BILI_GUEST.equals(text) || AD_COUNT.matcher(text).matches() || DANMAKU_LOADED.matcher(text).matches());
+        return text != null && (BILI_GUEST.equals(text) || AD_COUNT.matcher(text).matches() || DANMAKU_LOADED.matcher(text).matches()
+                || com.fongmi.android.tv.utils.NoticeFilter.unwanted(text));
     }
 
     private static Field field(Class<?> owner, String name, Class<?> type, int modifiers)

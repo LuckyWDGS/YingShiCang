@@ -20,8 +20,15 @@ final class MissingClasses {
     }
 
     private final Map<String, Entry> entries = new LinkedHashMap<>();
+    private final long keepMs;
 
     MissingClasses(String saved) {
+        this(saved, KEEP_MS);
+    }
+
+    /** The same memory with another keeping time (JarLoader's classes whose creation ended the process). */
+    MissingClasses(String saved, long keepMs) {
+        this.keepMs = keepMs;
         if (saved == null) return;
         for (String line : saved.split("\n")) {
             String[] parts = line.split("\t");
@@ -46,7 +53,7 @@ final class MissingClasses {
         Entry entry = entries.get(api);
         if (entry == null || artifact == null || !entry.artifact().equals(artifact)) return false;
         long age = now - entry.time();
-        return age >= 0 && age < KEEP_MS;
+        return age >= 0 && age < keepMs;
     }
 
     /** True when what is kept changed. */

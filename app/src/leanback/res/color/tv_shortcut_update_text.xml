@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Label and icon of Home's 更新 shortcut: dark on its light fill, light once focus or a press turns it dark. -->
+<!-- The icon of Home's 更新 shortcut: the theme's light text colour where the other shortcuts' icons rest at
+     #B8B8B8, so the one button that is only there while a version waits is seen without a fill of its own. -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:state_focused="true" android:color="@color/tv_theme_text"/>
-    <item android:state_pressed="true" android:color="@color/tv_theme_text"/>
-    <item android:color="@color/tv_theme_primary_text"/>
+    <item android:color="@color/tv_theme_text"/>
 </selector>

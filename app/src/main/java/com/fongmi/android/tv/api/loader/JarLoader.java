@@ -84,6 +84,52 @@ public class JarLoader {
         return missing;
     }
 
+    /**
+     * Source classes whose creation ended the process. A packed plugin's classes are made by its native
+     * library (BaseSpiderGuard's constructor calls DexNative.getSpider), which aborts the whole process
+     * when it cannot make one: JNI "obj == null in call to CallObjectMethod", nothing Java can catch.
+     * A Sony TV on 2026-11-29 died that way in 39 searches out of 39 in three hours, each search reaching
+     * the same source again; seven devices since 2026-11-05 show the same abort. The class being created is
+     * in the crash trail (csp_X.new); when the process ends in a native crash with one there, the next
+     * launch leaves that class of that package out, for three days or until the package changes, and says
+     * so. The plugin is not touched: its other sources load as before.
+     */
+    private static final String LETHAL_SAVED = "plugin_lethal_classes";
+    private static final String LETHAL_MESSAGE = "此片源上次加载时让应用退出，已暂时跳过";
+    static final long LETHAL_KEEP_MS = 3L * 24 * 60 * 60 * 1000;
+    private static MissingClasses lethal;
+    private static Set<String> suspects;
+    private static final Set<String> SKIPPED_LOGGED = ConcurrentHashMap.newKeySet();
+
+    private static synchronized MissingClasses lethal() {
+        if (lethal == null) lethal = new MissingClasses(com.github.catvod.utils.Prefers.getString(LETHAL_SAVED), LETHAL_KEEP_MS);
+        return lethal;
+    }
+
+    /** Classes the last process was creating when a native crash ended it; each is bound to its package when first met. */
+    private static synchronized Set<String> suspects() {
+        if (suspects == null) {
+            suspects = ConcurrentHashMap.newKeySet();
+            try {
+                suspects.addAll(com.fongmi.android.tv.diagnostics.PluginDeaths.creating(App.get()));
+            } catch (Throwable ignored) {
+                // Without the record nothing is left out.
+            }
+        }
+        return suspects;
+    }
+
+    private boolean lethal(String jaKey, String api) {
+        MissingClasses kept = lethal();
+        long now = System.currentTimeMillis();
+        if (suspects().remove(api) && kept.remember(api, artifact(jaKey), now)) com.github.catvod.utils.Prefers.put(LETHAL_SAVED, kept.save());
+        return kept.tracks(api) && kept.known(api, artifact(jaKey), now);
+    }
+
+    /** Its creation ended the process last time, with this same package. */
+    private static final class Lethal extends RuntimeException {
+    }
+
     /** The source class itself is not in the package (not a class its start-up went looking for). */
     private static final class AbsentSpider extends RuntimeException {
         AbsentSpider(Throwable cause) { super(cause); }
@@ -370,7 +416,14 @@ public class JarLoader {
                     throw new AbsentSpider(absent);
                 }
                 present(jaKey, api);
-                spider = (Spider) type.newInstance();
+                if (lethal(jaKey, api)) throw new Lethal();
+                // In the crash trail: a packed plugin makes the class in its native library, which can end the process.
+                long making = com.fongmi.android.tv.diagnostics.CrashTrail.begin(api + com.fongmi.android.tv.diagnostics.CrashTrail.CREATING);
+                try {
+                    spider = (Spider) type.newInstance();
+                } finally {
+                    com.fongmi.android.tv.diagnostics.CrashTrail.end(making);
+                }
                 spider.siteKey = key;
                 Context context = App.get();
                 if (PythonPluginCompatibility.requiresRuntime(spider)) {
@@ -392,6 +445,13 @@ public class JarLoader {
                     deterministicFailures.putIfAbsent(spKey, MISSING_MESSAGE);
                     missingHere.add(spKey);
                     throw new IllegalStateException(MISSING_MESSAGE);
+                }
+                if (e instanceof Lethal) {
+                    deterministicFailures.putIfAbsent(spKey, LETHAL_MESSAGE);
+                    // A search leaves it out from here on, as it does a class that is not there.
+                    missingHere.add(spKey);
+                    if (SKIPPED_LOGGED.add(api)) com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_skipped", "api=" + api + " why=ended_process");
+                    throw new IllegalStateException(LETHAL_MESSAGE);
                 }
                 if (e instanceof AbsentSpider) { absent(jaKey, api); missingHere.add(spKey); }
                 if (spider != null) releaseFailed(spider);
