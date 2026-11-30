@@ -11,7 +11,7 @@
 
 面向电视和盒子遥控操作的 Android 影视播放器。兼容 TVBox 配置，内置点播、直播、投屏和局域网配置；源码同时包含适合触屏的手机版界面。
 
-**[⬇ 下载最新版](https://github.com/LuckyWDGS/YingShiCang/releases/latest)**
+**[⬇ 下载最新版](https://github.com/LuckyWDGS/YingShiCang/releases/latest)**　·　[支持作者](#支持作者)
 
 ## 最近更新
 
@@ -205,6 +205,17 @@ python scripts/check.py              # JVM 测试、手机版编译和服务端�
 - [原生播放器重编](scripts/native/README.md)
 
 各版本的改动说明写在对应 [Release](https://github.com/LuckyWDGS/YingShiCang/releases) 的正文中。
+
+## 支持作者
+
+影视仓由个人利用业余时间开发和维护，免费、开源。制作不易，如果它对你有帮助，欢迎扫码赞助，给孩子添点奶粉钱。金额随意，全凭自愿，不赞助也不影响任何功能。感谢每一位支持的朋友。
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/images/donate-alipay.jpg" alt="支付宝收款码" height="330"><br>支付宝</td>
+    <td align="center"><img src="docs/images/donate-wechat.jpg" alt="微信支付收款码" height="330"><br>微信支付</td>
+  </tr>
+</table>
 
 ## 致谢与许可
 
