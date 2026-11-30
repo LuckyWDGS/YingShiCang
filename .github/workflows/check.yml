@@ -5,13 +5,15 @@
 name: check
 
 # Pushes to main, and pull requests (which cover their branches: running on every branch push too ran each
-# PR commit twice).
+# PR commit twice). Every pull request gets a run, also one that changes documentation only: main's branch
+# protection requires this check, and with paths-ignore on the trigger such a pull request got no run at all,
+# a run started by hand did not count for it, and it could only be merged by overriding the rule (2026-11-30,
+# #22, #24, #26). The job itself now sees that only documentation changed and skips the build.
 on:
   push:
     branches: [main]
     paths-ignore: ['**/*.md', 'docs/**']
   pull_request:
-    paths-ignore: ['**/*.md', 'docs/**']
   workflow_dispatch:
 
 permissions:
@@ -26,9 +28,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
+      # Two commits: on a pull request the checkout is the merge commit, whose first parent is the base branch.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      # The same files the push trigger ignores: Markdown anywhere and everything under docs/. quotepath off:
+      # git otherwise prints a name outside ASCII (docs/开发记录.md) quoted and escaped, which matches neither.
+      - name: Documentation only?
+        id: scope
+        if: github.event_name == 'pull_request'
+        run: |
+          changed=$(git -c core.quotepath=off diff --name-only HEAD^1 HEAD)
+          echo "$changed"
+          if [ -n "$changed" ] && ! echo "$changed" | grep -qvE '(\.md$|^docs/)'; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Documentation only::No code changed, so the build and the tests are skipped."
+          fi
 
       - name: JDK 21
+        if: steps.scope.outputs.docs_only != 'true'
         uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -37,11 +56,13 @@ jobs:
       # Chaquopy builds the plugin runtime for Python 3.10 (chaquo/build.gradle) and needs a matching build Python.
       - name: Python 3.10
         id: python
+        if: steps.scope.outputs.docs_only != 'true'
         uses: actions/setup-python@v7
         with:
           python-version: '3.10'
 
       - name: Android SDK packages
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$sdkmanager" --licenses > /dev/null
@@ -53,12 +74,14 @@ jobs:
       # outside the checkout: prepare_media.py runs `git apply` in it, which inside this repository would treat
       # it as a subdirectory and skip the patch's paths.
       - name: Restore prepared Media3 source
+        if: steps.scope.outputs.docs_only != 'true'
         uses: actions/cache@v6
         with:
           path: ~/ysc-media3/media
           key: media3-${{ hashFiles('scripts/media3/sources.lock.json', 'scripts/media3/*.patch') }}
 
       - name: Prepare Media3 source
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           python scripts/prepare_media.py --destination "$HOME/ysc-media3/media"
           rm -f "$HOME/ysc-media3/androidx-media-1.11.1.zip"
@@ -68,6 +91,7 @@ jobs:
       # (scripts/sync_media3_native.py) writes. CI builds no native code (no FFmpeg headers, no .so files), so a
       # stub with that one key, the version the import writes, lets Gradle configure.
       - name: Stub native manifest
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           props="$MEDIA3_DIR/libraries/decoder_ffmpeg/src/main/resources/META-INF/androidx.media3.decoder.ffmpeg/native-dependencies.properties"
           [ -f "$props" ] && exit 0
@@ -76,9 +100,11 @@ jobs:
             'manifest.kind=ci-stub' 'android.ndk.version=30.0.16248370' > "$props"
 
       - name: Gradle
+        if: steps.scope.outputs.docs_only != 'true'
         uses: gradle/actions/setup-gradle@v6
 
       - name: Run checks
+        if: steps.scope.outputs.docs_only != 'true'
         env:
           PYTHON_BUILD: ${{ steps.python.outputs.python-path }}
         run: |
