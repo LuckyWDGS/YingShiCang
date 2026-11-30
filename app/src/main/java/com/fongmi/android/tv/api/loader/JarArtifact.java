@@ -8,25 +8,25 @@ import java.security.MessageDigest;
 import java.util.concurrent.CancellationException;
 import java.util.zip.ZipFile;
 
-/** A failed refresh must never truncate the previously initialized plugin. */
+/**
+ * A failed refresh must never truncate the previously initialized plugin. An online download wins, then the
+ * copy an online load verified within the last day. The app carries no plugin package of its own: the one
+ * it shipped until 3.6.10 (the provider's build of 2026-10-22) was bound to that build's address and
+ * checksum, the provider changes the address with every build, and so it had not been reachable since.
+ */
 public final class JarArtifact {
     public interface Fetcher { void fetch(File destination) throws IOException; }
     public interface Loader { void load(File file); }
-    public record Bundle(String sha256, Fetcher copy) {}
     private static final long TTL_MS = 24 * 60 * 60 * 1000L;
 
     private JarArtifact() {}
 
     public static void load(File target, String identity, String expectedMd5, long now, Fetcher fetcher, Loader loader) throws IOException {
-        load(target, identity, expectedMd5, now, fetcher, loader, null);
-    }
-
-    public static void load(File target, String identity, String expectedMd5, long now, Fetcher fetcher, Loader loader, Bundle bundle) throws IOException {
         checkCanceled();
         File marker = new File(target + ".verified");
         if (!expectedMd5.isEmpty() && target.isFile() && expectedMd5.equalsIgnoreCase(hash(target, "MD5"))) {
             loader.load(target);
-            if (bundle == null || !bundle.sha256().equals(hash(target, "SHA-256"))) mark(marker, target, identity, now);
+            mark(marker, target, identity, now);
             return;
         }
         IOException failure = null;
@@ -53,11 +53,7 @@ public final class JarArtifact {
                     loader.load(target);
                     return; // A fallback never renews its own age.
                 }
-                if (bundle == null || replacesOnlineVersion(marker, identity, bundle.sha256())) throw failure;
-                bundle.copy().fetch(staged);
-                checkCanceled();
-                if (!bundle.sha256().equals(hash(staged, "SHA-256"))) throw new IOException("内置源插件校验失败");
-                validate(staged, expectedMd5);
+                throw failure;
             }
             File backup = File.createTempFile("plugin-previous-", ".jar", target.getParentFile());
             boolean previous = target.isFile();
@@ -66,8 +62,7 @@ public final class JarArtifact {
                 checkCanceled();
                 Files.move(staged.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
                 loader.load(target);
-                // A packaged baseline is not a freshly downloaded/verified online update.
-                if (downloaded) mark(marker, target, identity, now);
+                mark(marker, target, identity, now);
             } catch (RuntimeException | Error | IOException e) {
                 if (previous) Files.move(backup.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
                 else Files.deleteIfExists(target.toPath());
@@ -93,13 +88,6 @@ public final class JarArtifact {
         } catch (IOException | RuntimeException e) {
             return null;
         }
-    }
-
-    private static boolean replacesOnlineVersion(File marker, String identity, String bundledHash) {
-        try {
-            String[] record = Files.readString(marker.toPath()).split("\n", 3);
-            return record.length == 3 && identity.equals(record[2]) && !bundledHash.equals(record[1]);
-        } catch (IOException e) { return false; }
     }
 
     private static void validate(File file, String md5) throws IOException {
