@@ -11,7 +11,7 @@
 
 面向电视和盒子遥控操作的 Android 影视播放器。兼容 TVBox 配置，内置点播、直播、投屏和局域网配置；源码同时包含适合触屏的手机版界面。
 
-**[⬇ 下载最新版](https://github.com/LuckyWDGS/YingShiCang/releases/latest)**　·　[支持作者](#支持作者)
+**[⬇ 下载最新版](https://github.com/LuckyWDGS/YingShiCang/releases/latest)**　·　[问题与反馈](#问题与反馈)　·　[支持作者](#支持作者)
 
 ## 最近更新
 
@@ -174,6 +174,14 @@
 
 **诊断**
 - 设置 → 日志上传与诊断 可上传脱敏的运行日志，不含账号、Cookie、播放地址和片名，便于排查问题（需自行部署接收服务，见[部署说明](docs/日志上传-阿里云OSS部署.md)）。
+
+## 问题与反馈
+
+- **使用上的疑问**（怎么配置、某个功能在哪里、某个片源播不了等）：到[讨论区的 Q&A](https://github.com/LuckyWDGS/YingShiCang/discussions/categories/q-a) 提问，别人遇到同样的问题也能查到答案。
+- **闪退或功能异常**：提交 [Issue](https://github.com/LuckyWDGS/YingShiCang/issues/new)，写明设备型号、应用版本和操作步骤。先在 设置 → 日志上传与诊断 上传一次日志，并附上该页显示的「本机设备 ID」，排查会快很多。
+- **想法和建议**：发到讨论区的 [Ideas](https://github.com/LuckyWDGS/YingShiCang/discussions/categories/ideas)。
+
+提问和提交 Issue 需要登录 GitHub 账号。
 
 ## 构建
 
