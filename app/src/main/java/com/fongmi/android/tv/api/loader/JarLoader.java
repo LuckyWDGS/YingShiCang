@@ -18,8 +18,6 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.HashMap;
@@ -291,7 +289,7 @@ public class JarLoader {
                         return;
                     }
                 }
-                fetch(key, jar, checksum(declared), file -> load(key, file), true);
+                fetch(key, jar, checksum(declared), file -> load(key, file));
             } else if (jar.startsWith("file")) {
                 load(key, Path.local(jar));
             }
@@ -308,8 +306,8 @@ public class JarLoader {
         } catch (IOException error) { throw new IllegalStateException("源插件校验信息获取失败", error); }
     }
 
-    /** An online download wins, then the verified copy, then (when allowed) the audited bundle. */
-    private void fetch(String key, String address, String md5, JarArtifact.Loader loader, boolean bundle) {
+    /** An online download wins, then the verified copy. */
+    private void fetch(String key, String address, String md5, JarArtifact.Loader loader) {
         try {
             JarArtifact.load(Path.jar(address), key, md5, System.currentTimeMillis(), destination -> {
                 try { Download.create(address, destination).verifiedTransport().timeout(15_000).maxBytes(32 * 1024 * 1024).get(); }
@@ -319,12 +317,7 @@ public class JarLoader {
                     if (e.getCause() instanceof IOException io) throw io;
                     throw e;
                 }
-            }, loader, bundle && BundledJar.matches(address, md5)
-                    ? new JarArtifact.Bundle(BundledJar.SHA256, destination -> {
-                        try (var input = App.get().getAssets().open(BundledJar.ASSET)) {
-                            Files.copy(input, destination.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                        }
-                    }) : null);
+            }, loader);
         } catch (IOException e) { throw new IllegalStateException("源插件下载失败", e); }
     }
 
@@ -354,7 +347,7 @@ public class JarLoader {
         String outcome;
         try {
             synchronized (locks.computeIfAbsent(key, k -> new Object())) {
-                fetch(key, address, checksum(declared), fetched -> { }, false);
+                fetch(key, address, checksum(declared), fetched -> { });
             }
             outcome = before.equals(JarArtifact.hash(file, "SHA-256")) ? "same" : "changed";
         } catch (Throwable e) {

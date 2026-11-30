@@ -109,51 +109,24 @@ public class JarArtifactTest {
     private String hash(File file,String algorithm)throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance(algorithm).digest(Files.readAllBytes(file.toPath())));
     }
-    private JarArtifact.Bundle bundle(File file)throws Exception {
-        return new JarArtifact.Bundle(hash(file,"SHA-256"),f->Files.copy(file.toPath(),f.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING));
+    @Test public void aCopyMatchingTheDeclaredChecksumLoadsWithoutFetchingAndCountsAsVerified()throws Exception {
+        File target=target();jar(target);AtomicInteger loads=new AtomicInteger();
+        JarArtifact.load(target,"identity",hash(target,"MD5"),100,f->fail("the copy already matches"),f->loads.incrementAndGet());
+        assertEquals(1,loads.get());
+        assertEquals(hash(target,"SHA-256"),JarArtifact.cachedHash(target,"identity",200));
     }
-    @Test public void firstOfflineInstallUsesBundleWithoutCreatingOnlineSuccessMarker()throws Exception {
-        File packaged=temp.newFile("packaged.jar");jar(packaged);AtomicInteger requests=new AtomicInteger(),loads=new AtomicInteger();
-        JarArtifact.load(target(),"identity",hash(packaged,"MD5"),100,f->{requests.incrementAndGet();throw new IOException("offline");},f->loads.incrementAndGet(),bundle(packaged));
-        assertEquals(2,requests.get());assertEquals(1,loads.get());assertArrayEquals(Files.readAllBytes(packaged.toPath()),Files.readAllBytes(target().toPath()));
-        assertFalse(new File(target()+".verified").exists());
-        JarArtifact.load(target(),"identity",hash(packaged,"MD5"),200,f->fail(),f->loads.incrementAndGet(),bundle(packaged));
-        assertEquals(2,loads.get());assertFalse(new File(target()+".verified").exists());
-    }
-    @Test public void onlineUpdateWinsAndNeverCopiesBundle()throws Exception {
-        JarArtifact.Bundle unused=new JarArtifact.Bundle("unused",f->fail("online succeeded"));
-        JarArtifact.load(target(),"identity","",100,this::jar,f->{},unused);
-        assertTrue(new File(target()+".verified").isFile());
-    }
-    @Test public void failedOnlineUpdateKeepsGoodCacheAheadOfBundle()throws Exception {
-        seed(target());String marker=Files.readString(new File(target()+".verified").toPath());
-        JarArtifact.load(target(),"identity","",200,offline(),f->{},new JarArtifact.Bundle("old",f->fail()));
-        assertEquals(marker,Files.readString(new File(target()+".verified").toPath()));
-    }
-    @Test public void expiredDifferentOnlineVersionCannotDowngradeToBundle()throws Exception {
-        seed(target());byte[] before=Files.readAllBytes(target().toPath());
-        assertThrows(IOException.class,()->JarArtifact.load(target(),"identity","",100+86400000,offline(),f->fail(),new JarArtifact.Bundle("older",f->fail())));
-        assertArrayEquals(before,Files.readAllBytes(target().toPath()));
-    }
-    @Test public void bundleCorruptionAndChangedProviderChecksumCannotLoad()throws Exception {
-        File packaged=temp.newFile("packaged.jar");jar(packaged);
-        assertThrows(IOException.class,()->JarArtifact.load(target(),"identity","",100,offline(),f->fail(),new JarArtifact.Bundle("wrong",this::jar)));
-        assertThrows(IOException.class,()->JarArtifact.load(target(),"identity","00000000000000000000000000000000",100,offline(),f->fail(),bundle(packaged)));
-        assertFalse(target().exists());
-    }
-    @Test public void canceledDownloadNeverCopiesBundle()throws Exception {
-        assertThrows(IOException.class,()->JarArtifact.load(target(),"identity","",100,f->{throw new IOException("Canceled");},f->fail(),new JarArtifact.Bundle("unused",f->fail())));
-    }
-    @Test public void failedBundleInitializationRollsBackWithoutSuccessMarker()throws Exception {
-        File packaged=temp.newFile("packaged.jar");jar(packaged);Files.writeString(target().toPath(),"old unrelated bytes");
-        assertThrows(IllegalStateException.class,()->JarArtifact.load(target(),"identity","",100,offline(),f->{throw new IllegalStateException();},bundle(packaged)));
-        assertEquals("old unrelated bytes",Files.readString(target().toPath()));assertFalse(new File(target()+".verified").exists());
-    }
-    @Test public void declaredChecksumChangeReplacesBundledArtifactOnline()throws Exception {
-        File packaged=temp.newFile("packaged.jar");jar(packaged);
-        JarArtifact.load(target(),"identity",hash(packaged,"MD5"),100,offline(),f->{},bundle(packaged));
+    @Test public void aChangedDeclaredChecksumReplacesTheCopyOnline()throws Exception {
+        File target=target();jar(target);
+        JarArtifact.load(target,"identity",hash(target,"MD5"),100,f->fail(),f->{});
         File updated=temp.newFile("updated.dex");Files.write(updated.toPath(),new byte[]{'d','e','x','\n','0','3','5',0,1,2,3});
-        JarArtifact.load(target(),"updated-identity",hash(updated,"MD5"),200,f->Files.copy(updated.toPath(),f.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING),f->{},null);
-        assertArrayEquals(Files.readAllBytes(updated.toPath()),Files.readAllBytes(target().toPath()));assertTrue(new File(target()+".verified").isFile());
+        JarArtifact.load(target,"updated-identity",hash(updated,"MD5"),200,f->Files.copy(updated.toPath(),f.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING),f->{});
+        assertArrayEquals(Files.readAllBytes(updated.toPath()),Files.readAllBytes(target.toPath()));
+        assertEquals(hash(updated,"SHA-256"),JarArtifact.cachedHash(target,"updated-identity",300));
+    }
+    @Test public void withNoAnswerAndNoVerifiedCopyNothingLoads()throws Exception {
+        // The first start of a new installation without the network: there is no packaged plugin to fall back on.
+        AtomicInteger requests=new AtomicInteger();
+        assertThrows(IOException.class,()->JarArtifact.load(target(),"identity","",100,f->{requests.incrementAndGet();throw new IOException("offline");},f->fail()));
+        assertEquals(2,requests.get());assertFalse(target().exists());
     }
 }
