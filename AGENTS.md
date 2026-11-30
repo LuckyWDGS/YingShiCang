@@ -17,7 +17,7 @@
 - A published version name is never reused (UpdateNotice.isNewer compares names); fixes go out as a new version.
 - Formal builds need the untracked `local.properties` entries (signing, log upload URL). Never commit them. Keep each release's `mapping.txt` locally under `Release/<version>/mapping` for retracing.
 - Updates come from GitHub Releases only (user 2026-11-20): the update mirror and custom manifest URLs were removed from the app, so releases from 3.6.2 on no longer read the mirror. Do not touch the VPS's services.
-- Releases are summarised for users in README "最近更新" and in the GitHub release body (### groups of • bullets).
+- Releases are summarised for users in README "最近更新" and in the GitHub release body (### groups of • bullets). README keeps the three newest versions only (user 2026-11-30): a release adds its own and takes the oldest out; the line under them points to the Releases for the rest.
 
 ## Rules in force
 
