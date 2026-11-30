@@ -115,7 +115,6 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     private boolean mInitialFocus = true;
     private boolean mResumed;
     // The icon of the 更新 shortcut, there only while a newer release waits; its arrow moves while Home is resumed.
-    private android.widget.ImageView mUpdateArrow;
     // The version the 更新 shortcut was last built for, "" for none.
     private String mUpdateShown = "";
     private final Runnable mUpdateObserver = this::updateShortcut;
@@ -379,7 +378,6 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         items.add(Func.create(R.string.home_setting));
         // Its own shortcut after 设置 while a newer release waits, gone otherwise (user 2026-11-29).
         mUpdateShown = UpdateNotice.available();
-        mUpdateArrow = null;
         if (!mUpdateShown.isEmpty()) items.add(Func.create(R.string.home_update));
         View focused = mBinding.actions.findFocus();
         Object focusTag = focused == null ? null : focused.getTag();
@@ -406,20 +404,19 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
             button.getRoot().setOnClickListener(view -> onItemClick(item));
             if (item.getResId() == R.string.home_update) {
                 // An icon only, as wide as it is tall: the user did not want a whole shortcut's width taken
-                // (2026-11-29). Light while it waits, so it is seen; focused it looks like every other one.
+                // (2026-11-29). Drawn as the others are, the same dark fill and the same line icon; only the
+                // icon is the lighter of the two greys, so it reads as the one thing waiting (2026-11-30: the
+                // white square with a filled download arrow matched nothing else in the row).
                 params.width = ResUtil.dp2px(44);
                 params.weight = 0;
                 button.text.setVisibility(View.GONE);
-                button.getRoot().setBackgroundResource(R.drawable.home_shortcut_update);
                 button.icon.setImageTintList(androidx.core.content.ContextCompat.getColorStateList(this, R.color.tv_shortcut_update_text));
                 button.getRoot().setContentDescription(getString(R.string.home_update) + "，新版本 " + mUpdateShown);
-                mUpdateArrow = button.icon;
             }
             mBinding.actions.addView(button.getRoot());
             if (Integer.valueOf(item.getResId()).equals(focusTag)) button.getRoot().requestFocus();
         }
         wireShortcutFocus();
-        animateUpdateArrow();
         if (discovery != null) discovery.shortcutsChanged();
     }
 
@@ -428,20 +425,16 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
      * appears or goes. Picking it opens the update window and the download starts by itself; Back or 取消
      * there ends it (user 2026-11-29). Before it the hint sat on 设置: a bare dot, a 新版本 corner badge, an
      * arrow bubble, a round download icon (2026-11-21), then a 新版本 tag with a moving arrow (3.6.7); the
-     * user wanted a button of its own that updates, not a pointer to Settings. The first time a version is
-     * seen, Home also says so once in the line at the bottom of the screen.
+     * user wanted a button of its own that updates, not a pointer to Settings. That button was first a light
+     * square with a dropping download arrow (3.6.8, 3.6.9) and is now drawn like its neighbours. The first
+     * time a version is seen, Home also says so once in the line at the bottom of the screen.
      */
     private void updateShortcut() {
         String version = UpdateNotice.available();
         if (!version.equals(mUpdateShown)) setFunc();
-        else animateUpdateArrow();
         // A moment later: in the first onResume the window is not attached yet, and the line would come out as a system toast.
         mBinding.actions.removeCallbacks(mAnnounceUpdate);
         if (!version.isEmpty() && mResumed) mBinding.actions.postDelayed(mAnnounceUpdate, 1500);
-    }
-
-    private void animateUpdateArrow() {
-        if (mUpdateArrow != null) com.fongmi.android.tv.ui.custom.UpdateTag.animate(mUpdateArrow.getDrawable(), mResumed);
     }
 
     private final Runnable mAnnounceUpdate = this::announceUpdate;
@@ -789,7 +782,6 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         mResumed = false;
         UpdateNotice.unobserve(mUpdateObserver);
         mBinding.actions.removeCallbacks(mAnnounceUpdate);
-        animateUpdateArrow();
         com.fongmi.android.tv.resource.SourceWarmup.pause();
         cancelHistoryFocus(false);
         super.onPause();

@@ -35,6 +35,7 @@ public class Notify {
     public static final String DEFAULT = "default";
     public static final int ID = 9527;
     private static final long NOTICE_MS = 3500;
+    private static volatile boolean droppedLogged;
     private final Runnable mHide = this::hideNotice;
     private AlertDialog mDialog;
     private Toast mToast;
@@ -74,7 +75,17 @@ public class Notify {
     }
 
     public static void show(String text) {
-        if (!TextUtils.isEmpty(text)) get().makeText(text);
+        if (TextUtils.isEmpty(text)) return;
+        // A source's own word for a failed request is not put on screen (NoticeFilter); said once in the log,
+        // so it is known that the app's road carried it.
+        if (NoticeFilter.unwanted(text)) {
+            if (!droppedLogged) {
+                droppedLogged = true;
+                DiagnosticLog.write(App.get(), "notice_dropped", "kind=request_error road=app");
+            }
+            return;
+        }
+        get().makeText(text);
     }
 
     public static void progress(Context context) {

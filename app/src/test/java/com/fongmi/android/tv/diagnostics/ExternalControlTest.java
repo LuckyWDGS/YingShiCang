@@ -30,6 +30,13 @@ public class ExternalControlTest {
     }
 
     @Test
+    public void aKeyTheSystemCouldNotNameIsNotLogged() {
+        // A Sony BRAVIA sends these from a virtual device all the time; they filled its log.
+        assertNull(ExternalControl.keyDetail("KEYCODE_UNKNOWN", false, true, "HomeActivity"));
+        assertNull(ExternalControl.keyDetail("KEYCODE_UNKNOWN", false, false, "HomeActivity"));
+    }
+
+    @Test
     public void onlyControlSearchAndPushRequestsAreLoggedAndNeverTheirWords() {
         assertEquals("via=http do=control type=pause from=lan", ExternalControl.httpDetail("control", "pause", "192.168.1.20"));
         assertEquals("via=http do=control type=next from=local", ExternalControl.httpDetail("control", "next", "127.0.0.1"));

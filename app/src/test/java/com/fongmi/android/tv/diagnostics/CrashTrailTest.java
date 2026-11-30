@@ -39,6 +39,34 @@ public class CrashTrailTest {
     }
 
     @Test
+    public void aSourceClassBeingCreatedIsNamedAmongTheCallsLeft() {
+        CrashTrail.State state = new CrashTrail.State();
+        state.screen("CollectActivity");
+        state.begin("csp_Dm84.search", 1_000);
+        state.begin("csp_ZhaozyGuard" + CrashTrail.CREATING, 9_000);
+        long done = state.begin("csp_Star" + CrashTrail.CREATING, 9_100);
+        state.end(done);
+        String left = CrashTrail.decode(stored(state.encode(9_200)));
+        assertEquals(java.util.List.of("csp_ZhaozyGuard"), CrashTrail.creating(left));
+        assertEquals(9_200, CrashTrail.writtenAt(left));
+        assertEquals("idle=0ms screen=CollectActivity calls=2 csp_Dm84.search:8200ms,csp_ZhaozyGuard.new:200ms trim=none",
+                CrashTrail.describe(left, 9_200));
+    }
+
+    @Test
+    public void nothingIsBeingCreatedInAnIdleOrUnreadableTrail() {
+        CrashTrail.State state = new CrashTrail.State();
+        state.screen("HomeActivity");
+        assertTrue(CrashTrail.creating(state.encode(1_000)).isEmpty());
+        state.begin("csp_Dm84.search", 1_000);
+        state.begin("jar.init", 1_000);
+        assertTrue(CrashTrail.creating(state.encode(1_000)).isEmpty());
+        assertTrue(CrashTrail.creating("").isEmpty());
+        assertTrue(CrashTrail.creating("at=1 screen=Home calls=1 mem=none csp_X.new@").isEmpty());
+        assertEquals(-1, CrashTrail.writtenAt("nonsense"));
+    }
+
+    @Test
     public void anIdleScreenIsStillAnAnswer() {
         CrashTrail.State state = new CrashTrail.State();
         state.screen("HomeActivity");

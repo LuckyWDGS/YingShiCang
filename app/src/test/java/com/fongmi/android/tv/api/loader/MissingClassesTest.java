@@ -61,6 +61,22 @@ public class MissingClassesTest {
     }
 
     @Test
+    public void aClassWhoseCreationEndedTheProcessIsLeftOutForThreeDaysOrUntilThePackageChanges() {
+        MissingClasses lethal = new MissingClasses("", JarLoader.LETHAL_KEEP_MS);
+        assertTrue(lethal.remember("csp_ZhaozyGuard", "aaa", 1_000));
+        MissingClasses next = new MissingClasses(lethal.save(), JarLoader.LETHAL_KEEP_MS);
+        assertTrue(next.known("csp_ZhaozyGuard", "aaa", 1_000 + 2 * DAY));
+        assertFalse(next.known("csp_ZhaozyGuard", "aaa", 1_000 + 3 * DAY));
+        // The provider's next build is asked again.
+        assertFalse(next.known("csp_ZhaozyGuard", "bbb", 2_000));
+        // The other sources of the same package are not touched.
+        assertFalse(next.tracks("csp_Dm84Guard"));
+        // The ordinary memory of missing classes keeps its month.
+        MissingClasses missing = new MissingClasses(lethal.save());
+        assertTrue(missing.known("csp_ZhaozyGuard", "aaa", 1_000 + 29 * DAY));
+    }
+
+    @Test
     public void damagedOrCrowdedSavedTextIsHarmless() {
         MissingClasses kept = new MissingClasses("csp_A\taaa\t10\nbroken\ncsp_B\tbbb\tnot-a-number\n\tccc\t5\ncsp_C\t\t5");
         assertTrue(kept.known("csp_A", "aaa", 20));

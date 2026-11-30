@@ -83,6 +83,9 @@ public final class ExternalControl {
     /** The line for a key press, or null when it is an ordinary press on the remote. */
     static String keyDetail(String code, boolean media, boolean virtual, String screen) {
         if (!media && !virtual) return null;
+        // A key the system could not name tells nothing, and a Sony BRAVIA sends them from a virtual device all
+        // the time: 984 of its 1033 lines in three hours (2026-11-29), which used up every minute's lines.
+        if (!media && "KEYCODE_UNKNOWN".equals(code)) return null;
         return "via=key key=" + keyName(code) + " dev=" + (virtual ? "virtual" : "device") + " screen=" + screen;
     }
 

@@ -76,6 +76,38 @@ public final class CrashTrail {
         return describe(left, exitTime);
     }
 
+    /** The suffix of a source class being created (JarLoader): "csp_X.new". */
+    public static final String CREATING = ".new";
+
+    /** The previous process's trail as it was last written; empty if nothing was left. */
+    static String leftRaw() {
+        return left;
+    }
+
+    /** When that trail was last written, or -1. */
+    static long writtenAt(String encoded) {
+        if (!ENCODED.matcher(encoded).matches()) return -1;
+        return Long.parseLong(encoded.split(" ")[0].substring(3));
+    }
+
+    /** The source classes whose creation was still under way in that trail. */
+    static List<String> creating(String encoded) {
+        List<String> names = new ArrayList<>();
+        if (!ENCODED.matcher(encoded).matches()) return names;
+        String[] parts = encoded.split(" ");
+        String list = parts[parts.length - 1];
+        if (parts.length < 4 || list.startsWith("mem=") || list.startsWith("calls=")) return names;
+        for (String call : list.split(",")) {
+            int split = call.lastIndexOf('@');
+            if (split <= CREATING.length() || !call.substring(0, split).endsWith(CREATING)) continue;
+            // A write cut short has no time after the name: not an entry.
+            if (!call.substring(split + 1).matches("\\d+")) continue;
+            String name = call.substring(0, split - CREATING.length());
+            if (!names.contains(name)) names.add(name);
+        }
+        return names;
+    }
+
     /** Calls still running when the previous process ended, for systems that keep no exit records. */
     static boolean leftCalls() {
         return ENCODED.matcher(left).matches() && !left.contains(" calls=0");
