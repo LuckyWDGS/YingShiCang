@@ -6,6 +6,7 @@
 **/build/
 local.properties
 log-reader.properties
+r2-mirror.properties
 *.jks
 *.keystore
 .env

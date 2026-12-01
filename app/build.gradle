@@ -9,6 +9,12 @@ def localProps = new Properties()
 if (rootProject.file('local.properties').exists()) rootProject.file('local.properties').withInputStream {
     localProps.load(it)
 }
+// The update mirror's local configuration (never committed). The build takes its public address only; the keys
+// in the same file are for service/update_mirror/r2_sync.py and never reach the app.
+def mirrorProps = new Properties()
+if (rootProject.file('r2-mirror.properties').exists()) rootProject.file('r2-mirror.properties').withReader('UTF-8') {
+    mirrorProps.load(it)
+}
 
 android {
     namespace = 'com.fongmi.android.tv'
@@ -19,9 +25,11 @@ android {
         applicationId "com.yingshicang.player"
         minSdk libs.versions.minSdk.get().toInteger()
         targetSdk libs.versions.targetSdk.get().toInteger()
-        // Publisher GitHub Releases are the only update source: check, download, verify and install.
+        // Publisher GitHub Releases: check, download, verify and install.
         versionCode providers.gradleProperty('appVersionCode').getOrElse('123').toInteger()
         versionName providers.gradleProperty('appVersionName').getOrElse('3.6.10')
+        // Optional copy of the releases asked before GitHub (UpdateMirror); empty means GitHub only.
+        buildConfigField "String", "UPDATE_MIRROR_URL", groovy.json.JsonOutput.toJson(providers.gradleProperty("updateMirrorUrl").getOrElse(mirrorProps.getProperty("r2.publicUrl", "")).trim())
         buildConfigField "String", "LOG_UPLOAD_URL", groovy.json.JsonOutput.toJson(providers.gradleProperty("logUploadUrl").getOrElse(localProps.getProperty("ysc.logUploadUrl", "")))
         javaCompileOptions {
             annotationProcessorOptions {

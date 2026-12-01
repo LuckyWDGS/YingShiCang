@@ -1,49 +1,53 @@
-# 更新镜像（VPS）
+# 更新镜像（Cloudflare R2）
 
-App 检查更新和下载安装包时先走自己的服务器，失败再回到 GitHub。版本信息仍以 GitHub 为准：
-
-- `sync.py` 每 10 分钟取一次 GitHub API 的最新正式版，原样保存为 `ysc/latest.json`；`release-manifest.json` 和 APK 必须与 GitHub 声明的大小、SHA-256 一致才发布，`latest.json` 最后替换。保留最近 2 个版本。
-- App 用 `GitHubRelease` 照常校验这份 JSON，再用 GitHub 的摘要校验清单和安装包，安装前还核对签名。镜像只提供文件，伪造不了版本。
-- 连接只信任钉住的服务器公钥（自签证书，20 年），不依赖域名、CA 或电视的系统时间。
-- 独立端口 18443，与服务器上其他站点互不影响。除了 ufw，还要在服务商面板的防火墙放行该端口（未放行时国内直连收不到握手，服务器上也看不到请求）。
-- 下载限流：每 IP 2 个、总计 10 个并发，每个连接 8 MB/s（服务器上行实测 11 MB/s 以上；3 MB/s 时每次完整下载都卡在上限），发版当天不挤占服务器其他流量。
-
-## 服务器上的文件
-
-| 路径 | 说明 |
-|---|---|
-| `/opt/ysc-update/sync.py` | 同步脚本（仅标准库） |
-| `/etc/systemd/system/ysc-update-sync.{service,timer}` | 以 `ysc-update` 系统用户运行，低优先级、内存上限 128M |
-| `/etc/nginx/sites-available/ysc-update`（链接到 `sites-enabled`） | 18443 端口独立站点，自己的证书和日志（不记录 IP）与限流 |
-| `/etc/nginx/ssl/ysc-update.{crt,key}` | 自签证书，SAN 含服务器 IP；换证书时沿用同一私钥，指纹不变 |
-| `/var/www/ysc-update/ysc/` | `latest.json` 与 `download/<tag>/` |
-| `/var/lib/ysc-update/etag` | GitHub ETag，未变化时不重复下载 |
-
-部署：`ysc-update.nginx.conf` 装为 `/etc/nginx/sites-available/ysc-update` 并链接到 `sites-enabled`，`nginx -t` 通过后 `systemctl reload nginx`，`ufw allow 18443/tcp` 并在服务商面板放行。不改动其他站点。
-
-公钥指纹（写进 App）：
-
-```bash
-openssl x509 -in /etc/nginx/ssl/ysc-update.crt -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256
-```
-
-## App 配置
-
-`ysc.updateMirrorAddress` 只在 URL 用自定义主机名（SNI）时填写服务器 IP，直接用 IP 时留空。地址和指纹不入库，写在未跟踪的 `local.properties`（或 `-PupdateMirrorUrl` / `-PupdateMirrorAddress` / `-PupdateMirrorPin`）：
+很多国内网络能连上 `api.github.com`（版本检查），却连不上 `github.com`（安装包清单和安装包）。3.6.10 之后的版本在检查更新、取清单、下载安装包时，每一步都先问发布者自己的镜像，失败再问 GitHub。镜像是一个绑定了自定义域名的 Cloudflare R2 存储桶，里面只有 GitHub Release 的原样副本：
 
 ```
-ysc.updateMirrorUrl=https://<服务器 IP>:18443/ysc/
-ysc.updateMirrorPin=<上面命令输出的 64 位十六进制>
+latest.json                          GitHub API 对最新正式版本的回答，逐字节相同
+download/<标签>/release-manifest.json
+download/<标签>/<安装包>.apk
 ```
 
-留空则只走 GitHub。换服务器、换私钥后，旧版本 App 会自动回落到 GitHub，需要发新版写入新地址/指纹。
+版本信息仍以 GitHub 为准：App 用 `GitHubRelease` 照常校验 `latest.json`，再用其中 GitHub 声明的大小和 SHA-256 校验清单和安装包，安装前还核对签名。镜像只提供文件。
+
+- 镜像回答「没有更新」时，App 会向 GitHub 再确认一次（一个 10 秒内结束的请求），所以忘记同步不会让能连 GitHub 的设备错过新版本。
+- 镜像连不上时很快让位：连接 5 秒超时，版本信息和清单各重试一次。旧 VPS 镜像停机后，3.6.1 及更早版本每次检查都要先等 45 秒。
+- 镜像下载 20 秒后平均低于 128 KB/s 时改用 GitHub；GitHub 也下不了，再回到镜像按它的速度下完。
+- 日志里：`update_download source=mirror|github … kbps=`、`update_mirror_failed release|manifest|download …`、`update_mirror_stale mirror= github=`。
+
+## 一次性设置（Cloudflare 控制台）
+
+1. 域名接入 Cloudflare（免费套餐即可）。
+2. 开通 R2，新建存储桶（位置自动，存储类别「标准」）。**这个桶是公开的**，只放安装包和更新清单，不要放日志或其他私有文件。
+3. 桶 → 设置 → 自定义域，绑定一个子域名；不要开启 `r2.dev` 公共开发 URL。
+4. R2 → 管理 API 令牌 → 创建：权限「对象读和写」，范围只限这个桶。
+5. 域名设置：安全性 → 自动程序里的 Bot Fight Mode 保持关闭（App 不是浏览器）；SSL/TLS 的最低 TLS 版本保持默认。
+
+## 本地配置
+
+把 `r2-mirror.example.properties` 复制为主目录下的 `r2-mirror.properties` 并填写（账户 ID、桶名、公开地址、两个密钥）。该文件被 Git 忽略，不要提交，也不要把密钥发到别处。
+
+- 同步脚本读全部五项；先找当前检出，再找主检出（工作树共用主目录那一份）。
+- 构建只读其中的 `r2.publicUrl`，写进 `BuildConfig.UPDATE_MIRROR_URL`；密钥不会进入 App。没有这个文件的构建（CI、他人的构建）只连 GitHub。
 
 ## 发版后
 
-GitHub 发布完成后立即同步（不等 10 分钟）：
+GitHub 上发布完成后运行：
 
 ```bash
-ssh <服务器> systemctl start ysc-update-sync.service
+python service/update_mirror/r2_sync.py
 ```
 
-查看状态：`journalctl -u ysc-update-sync.service -n 20`；下载记录：`/var/log/nginx/ysc-update.access.log`。
+它取 GitHub 最新正式版本，逐个核对并上传清单和安装包（`Release/<版本>/` 里与 GitHub 一致的文件直接用，其余从 GitHub 下载），通过公开地址确认每个文件都在，**最后**才写 `latest.json`，再通过公开地址读回核对，并清理旧版本（保留最新两个）。重复运行是安全的，已在镜像里的文件会跳过。
+
+只检查、不写入：
+
+```bash
+python service/update_mirror/r2_sync.py --check
+```
+
+依次确认密钥和桶可用、公开地址可访问、镜像与 GitHub 是否同一个版本。脚本只用 Python 标准库。
+
+## 旧 VPS 镜像（已停用）
+
+2.0.0–3.6.1 使用过一台自建服务器作镜像（钉住公钥、独立端口 18443），2026-11 服务器异常后停用。`sync.py`、`ysc-update-sync.service`、`ysc-update-sync.timer`、`ysc-update.nginx.conf` 是当时的部署文件，只留作记录；那些旧版本连不上它时会自动回落到 GitHub。

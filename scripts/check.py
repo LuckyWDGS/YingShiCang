@@ -1,4 +1,4 @@
-"""Run the repeatable local regression checks, including both service test roots."""
+"""Run the repeatable local regression checks, including the three service test roots."""
 import argparse
 import os
 from pathlib import Path
@@ -20,7 +20,8 @@ def main():
         tasks += [':app:assembleLeanbackDebug', ':app:assembleMobileDebug']
     commands = [[gradle, *tasks, '--console=plain', *(['--offline'] if args.offline else [])],
                 [sys.executable, '-m', 'unittest', 'discover', '-s', 'service', '-v'],
-                [sys.executable, '-m', 'unittest', 'discover', '-s', 'service/aliyun_fc', '-v']]
+                [sys.executable, '-m', 'unittest', 'discover', '-s', 'service/aliyun_fc', '-v'],
+                [sys.executable, '-m', 'unittest', 'discover', '-s', 'service/update_mirror', '-v']]
     failed = False
     for command in commands:
         result = subprocess.run(command, cwd=ROOT)

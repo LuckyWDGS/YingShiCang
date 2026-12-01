@@ -1,0 +1,405 @@
+#!/usr/bin/env python3
+"""Copy the latest YingShiCang GitHub Release to the update mirror (a Cloudflare R2 bucket on the publisher's domain).
+
+Run it after publishing a release on GitHub:
+
+  python service/update_mirror/r2_sync.py            copy the latest release, then check it through the public address
+  python service/update_mirror/r2_sync.py --check    read-only: the keys, the bucket and the public address
+
+GitHub stays the source of truth: latest.json holds the GitHub API answer byte for byte, every copied file must
+match the size and SHA-256 digest GitHub declares for it, and latest.json is written last, so the app never sees
+a release whose files are not there yet. Files already in Release/<version>/ are used when they match; the rest
+is downloaded from GitHub. Standard library only.
+
+Configuration: r2-mirror.properties (ignored by Git; r2-mirror.example.properties is the template) in this
+checkout or the main one. The keys are never printed.
+"""
+
+import argparse
+import datetime
+import hashlib
+import hmac
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+CONFIG = "r2-mirror.properties"
+API = "https://api.github.com/repos/LuckyWDGS/YingShiCang/releases/latest"
+WEB_ROOT = "https://github.com/LuckyWDGS/YingShiCang/releases/download/"
+KEEP = 2
+MAX_RELEASE = 1_048_576
+MAX_ASSET = 300_000_000
+MAX_TOTAL = 1_000_000_000
+TAG = re.compile(r"v?[0-9]+\.[0-9]+\.[0-9]+")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
+DIGEST = re.compile(r"sha256:([a-f0-9]{64})")
+USER_AGENT = "YingShiCang-Mirror/1"
+EMPTY_SHA = hashlib.sha256(b"").hexdigest()
+# The files of a tag never change, but a day is enough for the edge: a longer life would keep serving old bytes
+# if a file ever had to be replaced. latest.json is asked from the bucket every time.
+CACHE_FILES = "public, max-age=86400"
+CACHE_LATEST = "no-cache"
+
+
+class MirrorError(Exception):
+    pass
+
+
+def log(message):
+    print(message, flush=True)
+
+
+# ---- configuration
+
+def checkouts():
+    """This checkout, then the main one: untracked files (the keys, Release/) may exist only there."""
+    roots = [ROOT]
+    try:
+        common = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                capture_output=True, text=True, check=True).stdout.strip()
+        roots.append(pathlib.Path(common).parent)
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return list(dict.fromkeys(roots))
+
+
+def parse_properties(text):
+    """key=value lines; # comments and blank lines are skipped."""
+    values = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip()
+    return values
+
+
+def validate_config(values):
+    """The five settings, or a MirrorError naming what is missing or malformed (never a key's value)."""
+    names = {"r2.accountId": r"[0-9a-f]{32}", "r2.bucket": r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]",
+             "r2.publicUrl": r"https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?",
+             "r2.accessKeyId": r"\S+", "r2.secretAccessKey": r"\S+"}
+    missing = [name for name in names if not values.get(name)]
+    if missing:
+        raise MirrorError("配置缺少：" + "、".join(missing))
+    wrong = [name for name, pattern in names.items() if not re.fullmatch(pattern, values[name])]
+    if wrong:
+        raise MirrorError("配置格式不对：" + "、".join(wrong))
+    return {"account": values["r2.accountId"], "bucket": values["r2.bucket"],
+            "public": values["r2.publicUrl"].rstrip("/") + "/",
+            "key_id": values["r2.accessKeyId"], "secret": values["r2.secretAccessKey"]}
+
+
+def read_config():
+    for root in checkouts():
+        path = root / CONFIG
+        if path.is_file():
+            return validate_config(parse_properties(path.read_text(encoding="utf-8-sig")))
+    raise MirrorError(f"没有找到 {CONFIG}（复制 r2-mirror.example.properties 后填写）")
+
+
+# ---- the bucket (S3 API, AWS Signature Version 4)
+
+def sign(method, host, path, query, headers, payload_sha, key_id, secret, when, region="auto", service="s3"):
+    """The headers to send for one signed request: the given ones plus the date, the payload hash and Authorization."""
+    stamp = when.strftime("%Y%m%dT%H%M%SZ")
+    day = stamp[:8]
+    signed = {name.lower(): " ".join(str(value).split()) for name, value in headers.items()}
+    signed.update({"host": host, "x-amz-content-sha256": payload_sha, "x-amz-date": stamp})
+    names = sorted(signed)
+    canonical_query = "&".join(f"{urllib.parse.quote(k, safe='-_.~')}={urllib.parse.quote(str(v), safe='-_.~')}"
+                               for k, v in sorted(query.items()))
+    canonical = "\n".join([method, urllib.parse.quote(path, safe="/-_.~"), canonical_query,
+                           "".join(f"{name}:{signed[name]}\n" for name in names), ";".join(names), payload_sha])
+    scope = f"{day}/{region}/{service}/aws4_request"
+    to_sign = "\n".join(["AWS4-HMAC-SHA256", stamp, scope, hashlib.sha256(canonical.encode()).hexdigest()])
+    key = ("AWS4" + secret).encode()
+    for part in (day, region, service, "aws4_request"):
+        key = hmac.new(key, part.encode(), hashlib.sha256).digest()
+    signature = hmac.new(key, to_sign.encode(), hashlib.sha256).hexdigest()
+    signed["authorization"] = (f"AWS4-HMAC-SHA256 Credential={key_id}/{scope},"
+                               f"SignedHeaders={';'.join(names)},Signature={signature}")
+    return signed
+
+
+class Bucket:
+    def __init__(self, config):
+        self.host = config["account"] + ".r2.cloudflarestorage.com"
+        self.name = config["bucket"]
+        self.key_id = config["key_id"]
+        self.secret = config["secret"]
+
+    def call(self, method, key="", query=None, headers=None, body=None, payload_sha=EMPTY_SHA, timeout=120):
+        """The open response; an HTTP error answer is raised as urllib.error.HTTPError."""
+        query = query or {}
+        path = "/" + self.name + ("/" + key if key else "")
+        sent = sign(method, self.host, path, query, headers or {}, payload_sha, self.key_id, self.secret,
+                    datetime.datetime.now(datetime.timezone.utc))
+        del sent["host"]  # urllib writes the same Host itself
+        url = "https://" + self.host + urllib.parse.quote(path, safe="/-_.~")
+        if query:
+            url += "?" + urllib.parse.urlencode(sorted(query.items()), quote_via=urllib.parse.quote, safe="-_.~")
+        sent["User-Agent"] = USER_AGENT
+        return urllib.request.urlopen(urllib.request.Request(url, data=body, method=method, headers=sent), timeout=timeout)
+
+    def head(self, key):
+        """(size, sha256 recorded at upload or None), or None when the object is not there."""
+        try:
+            with self.call("HEAD", key) as response:
+                return int(response.headers.get("Content-Length", "-1")), response.headers.get("x-amz-meta-sha256")
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return None
+            raise
+
+    def put(self, key, body, size, sha, content_type, cache):
+        headers = {"Content-Type": content_type, "Cache-Control": cache, "x-amz-meta-sha256": sha,
+                   "Content-Length": str(size)}
+        with self.call("PUT", key, headers=headers, body=body, payload_sha=sha, timeout=300):
+            pass
+
+    def delete(self, key):
+        with self.call("DELETE", key):
+            pass
+
+    def keys(self, prefix=""):
+        found, token = [], None
+        while True:
+            query = {"list-type": "2", "prefix": prefix}
+            if token:
+                query["continuation-token"] = token
+            with self.call("GET", query=query) as response:
+                page, token = parse_listing(response.read())
+            found += page
+            if not token:
+                return found
+
+
+def parse_listing(xml):
+    """(keys, continuation token or None) of one ListObjectsV2 answer."""
+    root = ET.fromstring(xml)
+    for element in root.iter():
+        element.tag = element.tag.rsplit("}", 1)[-1]
+    keys = [item.findtext("Key") for item in root.findall("Contents")]
+    more = (root.findtext("IsTruncated") or "").lower() == "true"
+    return keys, root.findtext("NextContinuationToken") if more else None
+
+
+def explain(error):
+    """An S3 error answer in a few words: the status and the service's own code, never the request."""
+    try:
+        code = ET.fromstring(error.read()).findtext("Code")
+    except Exception:
+        code = None
+    hints = {"InvalidAccessKeyId": "访问密钥 ID 不对", "SignatureDoesNotMatch": "机密访问密钥不对",
+             "AccessDenied": "令牌没有这个桶的读写权限", "NoSuchBucket": "桶名不对，或桶不在这个账户里"}
+    return f"HTTP {error.code} {code or ''}".strip() + (f"（{hints[code]}）" if code in hints else "")
+
+
+# ---- GitHub
+
+def request(url, headers=None, timeout=60, method="GET"):
+    merged = {"User-Agent": USER_AGENT}
+    merged.update(headers or {})
+    return urllib.request.urlopen(urllib.request.Request(url, headers=merged, method=method), timeout=timeout)
+
+
+def fetch_release():
+    with request(API, {"Accept": "application/vnd.github+json"}) as response:
+        raw = response.read(MAX_RELEASE + 1)
+    if len(raw) > MAX_RELEASE:
+        raise MirrorError("GitHub 的版本信息过大")
+    return raw
+
+
+def assets_of(release):
+    """(tag, [(name, url, size, sha256)]) of the files the app reads: the package list and the packages."""
+    if release.get("draft") or release.get("prerelease"):
+        raise MirrorError("GitHub 最新版本不是正式发布的版本")
+    tag = release.get("tag_name", "")
+    if not TAG.fullmatch(tag):
+        raise MirrorError("发布标签不是有效的版本号")
+    wanted, total = [], 0
+    for asset in release.get("assets", []):
+        name = asset.get("name", "")
+        if name != "release-manifest.json" and not name.endswith(".apk"):
+            continue
+        if not NAME.fullmatch(name) or ".." in name:
+            raise MirrorError("附件名称无效")
+        if asset.get("state") != "uploaded":
+            raise MirrorError("附件还没有上传完成：" + name)
+        url = asset.get("browser_download_url", "")
+        if url != WEB_ROOT + tag + "/" + name:
+            raise MirrorError("附件地址不属于这个版本：" + name)
+        size = asset.get("size")
+        if not isinstance(size, int) or size <= 0 or size > MAX_ASSET:
+            raise MirrorError("附件大小无效：" + name)
+        digest = DIGEST.fullmatch(str(asset.get("digest", "")).lower())
+        if not digest:
+            raise MirrorError("GitHub 没有给出附件的 SHA-256：" + name)
+        total += size
+        wanted.append((name, url, size, digest.group(1)))
+    if total > MAX_TOTAL:
+        raise MirrorError("这个版本太大，不复制")
+    if not any(name == "release-manifest.json" for name, *_ in wanted):
+        raise MirrorError("这个版本没有 release-manifest.json")
+    return tag, wanted
+
+
+def verified(path, size, sha):
+    if not path.is_file() or path.stat().st_size != size:
+        return False
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest() == sha
+
+
+def local_copy(tag, name, size, sha):
+    """The file as built here (Release/<version>/), when it is the one GitHub published."""
+    for root in checkouts():
+        path = root / "Release" / tag.lstrip("v") / name
+        if verified(path, size, sha):
+            return path
+    return None
+
+
+def download(url, path, size, sha):
+    with request(url, timeout=120) as response, open(path, "wb") as out:
+        received = 0
+        while True:
+            block = response.read(1 << 20)
+            if not block:
+                break
+            received += len(block)
+            if received > size:
+                raise MirrorError("附件比 GitHub 声明的大：" + path.name)
+            out.write(block)
+    if not verified(path, size, sha):
+        raise MirrorError("附件大小或 SHA-256 与 GitHub 声明的不符：" + path.name)
+
+
+# ---- the mirror
+
+def object_key(tag, name):
+    return f"download/{tag}/{name}"
+
+
+def version_of(tag):
+    return tuple(int(part) for part in tag.lstrip("v").split("."))
+
+
+def stale_keys(keys, current, keep=KEEP):
+    """The copies to remove: files of every tag but the newest `keep` and the one just published."""
+    tags = {}
+    for key in keys:
+        parts = key.split("/")
+        if len(parts) == 3 and parts[0] == "download" and TAG.fullmatch(parts[1]):
+            tags.setdefault(parts[1], []).append(key)
+    kept = set(sorted(tags, key=version_of, reverse=True)[:keep]) | {current}
+    return sorted(key for tag, found in tags.items() if tag not in kept for key in found)
+
+
+def public_size(url):
+    """The size the public address reports for a file, or None when it is not there."""
+    try:
+        with request(url, timeout=30, method="HEAD") as response:
+            return int(response.headers.get("Content-Length", "-1"))
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+
+
+def public_latest(config):
+    """(bytes, tag) of the latest.json the public address serves now; (None, None) when the mirror is empty."""
+    try:
+        with request(config["public"] + "latest.json", timeout=30) as response:
+            raw = response.read(MAX_RELEASE + 1)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None, None
+        raise
+    try:
+        return raw, json.loads(raw).get("tag_name")
+    except ValueError:
+        raise MirrorError("公开地址上的 latest.json 不是有效的版本信息")
+
+
+def sync(config):
+    bucket = Bucket(config)
+    raw = fetch_release()
+    tag, wanted = assets_of(json.loads(raw))
+    log(f"GitHub 最新版本 {tag}，{len(wanted)} 个文件")
+    with tempfile.TemporaryDirectory(prefix="ysc-mirror-") as scratch:
+        for name, url, size, sha in wanted:
+            key = object_key(tag, name)
+            if bucket.head(key) == (size, sha):
+                log(f"  已在镜像中  {name}")
+                continue
+            path = local_copy(tag, name, size, sha)
+            if path is None:
+                log(f"  从 GitHub 下载  {name}（{size / 1048576:.1f} MB）")
+                path = pathlib.Path(scratch) / name
+                download(url, path, size, sha)
+            log(f"  上传  {name}（{size / 1048576:.1f} MB）")
+            kind = "application/json" if name.endswith(".json") else "application/vnd.android.package-archive"
+            with open(path, "rb") as body:
+                bucket.put(key, body, size, sha, kind, CACHE_FILES)
+            if bucket.head(key) != (size, sha):
+                raise MirrorError("上传后核对不上：" + name)
+    for name, _, size, _ in wanted:
+        seen = public_size(config["public"] + object_key(tag, name))
+        if seen != size:
+            raise MirrorError(f"公开地址上的 {name} 不对（应为 {size} 字节，实际 {seen}）；latest.json 未更新")
+    # Last: from here on the app is told about this release.
+    bucket.put("latest.json", raw, len(raw), hashlib.sha256(raw).hexdigest(), "application/json", CACHE_LATEST)
+    served, _ = public_latest(config)
+    if served != raw:
+        raise MirrorError("公开地址上的 latest.json 与刚上传的不一致")
+    for key in stale_keys(bucket.keys("download/"), tag):
+        bucket.delete(key)
+        log(f"  已清理旧版本  {key}")
+    log(f"镜像已更新到 {tag}，公开地址核对通过")
+
+
+def check(config):
+    bucket = Bucket(config)
+    keys = bucket.keys()
+    tags = sorted({key.split("/")[1] for key in keys if key.startswith("download/") and key.count("/") == 2},
+                  key=lambda tag: version_of(tag) if TAG.fullmatch(tag) else (0,))
+    log(f"密钥和桶可用：{len(keys)} 个文件" + (f"，版本 {'、'.join(tags)}" if tags else ""))
+    _, served = public_latest(config)
+    log("公开地址可访问：" + (f"当前提供 {served}" if served else "镜像里还没有 latest.json"))
+    tag, _ = assets_of(json.loads(fetch_release()))
+    log(f"GitHub 最新版本 {tag}：" + ("镜像已是最新" if served == tag else "镜像需要同步"))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="把 GitHub 最新正式版本复制到更新镜像（Cloudflare R2）")
+    parser.add_argument("--check", action="store_true", help="只检查密钥、桶和公开地址，不写入任何内容")
+    args = parser.parse_args(argv)
+    try:
+        config = read_config()
+        (check if args.check else sync)(config)
+        return 0
+    except MirrorError as error:
+        log(f"失败：{error}")
+    except urllib.error.HTTPError as error:
+        log(f"失败：{explain(error)}")
+    except (urllib.error.URLError, OSError) as error:
+        log(f"失败：网络错误 {type(error).__name__}: {getattr(error, 'reason', error)}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

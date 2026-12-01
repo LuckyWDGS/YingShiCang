@@ -28,7 +28,9 @@ import okhttp3.Call;
 import okhttp3.Response;
 
 /**
- * Checks GitHub Releases and installs the verified package; GitHub is the only update source (user 2026-11-20).
+ * Checks GitHub Releases and installs the verified package. Every step (the release, its package list, the
+ * package) asks the publisher's copy of the release first when the build has one (UpdateMirror, user 2026-11-30)
+ * and GitHub when that fails; a build without one asks GitHub only.
  * The launch check only records a newer version: Home then shows its 更新 shortcut and Settings' 版本更新 the
  * version. The update window opens when the user picks 版本更新 (force()), where 下载并安装 starts the
  * download, or Home's 更新 (downloadNow()), where the download starts by itself as soon as the package is known
@@ -37,6 +39,9 @@ import okhttp3.Response;
  */
 public class Updater implements UpdateListener {
     private static final AtomicReference<Updater> ACTIVE = new AtomicReference<>();
+    // A mirror copy slower than this after the first seconds gives way to GitHub (user 2026-10-25: a TV on a
+    // poor route to the mirror crawled at 68 KB/s and never fell back, since the mirror kept sending).
+    static final long MIRROR_PROBE_MS = 20_000, MIRROR_MIN_BYTES_PER_SECOND = 128 * 1024;
     private final AtomicBoolean downloading = new AtomicBoolean();
     private boolean waitingPermission, installerOpened, checkFailed;
     // Read on the check thread; a manual request may adopt a running launch check.
@@ -131,13 +136,17 @@ public class Updater implements UpdateListener {
         if (canceled) current.cancel();
     }
 
-    /** Small metadata fetches retry after a dropped connection, reset or timeout (twice). */
+    /** Small metadata fetches retry after a dropped connection, reset or timeout (twice, or as given). */
     private String fetch(String url, int cap) throws IOException {
+        return fetch(url, cap, 2);
+    }
+
+    private String fetch(String url, int cap, int retries) throws IOException {
         for (int attempt = 0; ; attempt++) {
             try (Response response = UpdateHttp.execute(url, this::track, attempt > 0)) {
                 return MaintenanceHttp.text(response, cap);
             } catch (IOException error) {
-                if (canceled || attempt >= 2 || !UpdateHttp.transientFailure(error)) throw error;
+                if (canceled || attempt >= retries || !UpdateHttp.transientFailure(error)) throw error;
                 DiagnosticLog.write(App.get(), "update_fetch_retry", NetTrace.reason(error) + " attempt=" + (attempt + 1));
                 checking("网络较慢，正在第 " + (attempt + 1) + " 次重试…");
                 try {
@@ -150,8 +159,47 @@ public class Updater implements UpdateListener {
         }
     }
 
+    /**
+     * The publisher's mirror first (one retry), then GitHub; both answers are GitHub's own release data.
+     * The mirror is filled by hand after each release, so "nothing newer" from it is confirmed with GitHub in
+     * one short request: a mirror behind GitHub had answered 当前已是最新版本 while a newer release was out
+     * (user 2026-11-01). GitHub unreachable keeps the mirror's answer.
+     */
+    private GitHubRelease latestRelease() throws IOException {
+        if (UpdateMirror.enabled()) try {
+            GitHubRelease mirrored = GitHubRelease.parse(fetch(UpdateMirror.latestUrl(), GitHubRelease.MAX_RELEASE_BYTES, 1));
+            if (UpdateNotice.isNewer(mirrored.versionName())) return mirrored;
+            try (Response response = UpdateHttp.quick(GitHubRelease.API_URL, this::track)) {
+                GitHubRelease latest = GitHubRelease.parse(MaintenanceHttp.text(response, GitHubRelease.MAX_RELEASE_BYTES));
+                if (UpdateNotice.newer(latest.versionName(), mirrored.versionName())) {
+                    DiagnosticLog.write(App.get(), "update_mirror_stale", "mirror=" + mirrored.versionName() + " github=" + latest.versionName());
+                    return latest;
+                }
+            } catch (IOException error) {
+                if (canceled) throw error;
+            }
+            return mirrored;
+        } catch (IOException error) {
+            if (canceled) throw error;
+            DiagnosticLog.write(App.get(), "update_mirror_failed", "release " + NetTrace.reason(error));
+            checking("正在改用 GitHub 获取版本信息…");
+        }
+        return GitHubRelease.parse(fetch(GitHubRelease.API_URL, GitHubRelease.MAX_RELEASE_BYTES));
+    }
+
+    /** The package list from the mirror, else GitHub; select() checks it against GitHub's declared size and SHA-256. */
     private UpdateManifest selectPackage(GitHubRelease current) throws IOException {
-        String json = fetch(current.manifestUrl(), GitHubRelease.MAX_MANIFEST_BYTES);
+        String copy = UpdateMirror.assetUrl(current.manifestUrl());
+        if (copy != null) try {
+            return select(current, fetch(copy, GitHubRelease.MAX_MANIFEST_BYTES, 1));
+        } catch (IOException error) {
+            if (canceled) throw error;
+            DiagnosticLog.write(App.get(), "update_mirror_failed", "manifest " + NetTrace.reason(error));
+        }
+        return select(current, fetch(current.manifestUrl(), GitHubRelease.MAX_MANIFEST_BYTES));
+    }
+
+    private static UpdateManifest select(GitHubRelease current, String json) throws IOException {
         return current.select(json, BuildConfig.APPLICATION_ID, BuildConfig.FLAVOR, Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS);
     }
 
@@ -162,7 +210,7 @@ public class Updater implements UpdateListener {
             if (expired != null) for (File item : expired)
                 if (System.currentTimeMillis() - item.lastModified() > 86_400_000L) item.delete();
             checking("正在获取版本信息…");
-            GitHubRelease latest = GitHubRelease.parse(fetch(GitHubRelease.API_URL, GitHubRelease.MAX_RELEASE_BYTES));
+            GitHubRelease latest = latestRelease();
             if (!UpdateNotice.isNewer(latest.versionName())) {
                 UpdateNotice.clear();
                 result("当前已是最新版本（本机 " + BuildConfig.VERSION_NAME + "）", false);
@@ -194,7 +242,8 @@ public class Updater implements UpdateListener {
             try {
                 manifest = selectPackage(current);
             } catch (Exception error) {
-                // api.github.com is often reachable where github.com downloads are not (mainland China).
+                // api.github.com is often reachable where github.com downloads are not (mainland China); here the
+                // mirror, when the build has one, has failed as well.
                 DiagnosticLog.write(App.get(), "update_manifest_failed", NetTrace.reason(error));
                 if (!canceled) offerManual(current.versionName(), current.notes());
                 return;
@@ -334,7 +383,7 @@ public class Updater implements UpdateListener {
             } catch (Exception error) {
                 DiagnosticLog.write(App.get(), "update_manifest_failed", NetTrace.reason(error));
                 if (!canceled) App.post(() -> {
-                    if (host() != null && dialog != null) dialog.setManual("仍无法连接 GitHub 下载服务器：" + reason(error));
+                    if (host() != null && dialog != null) dialog.setManual("仍无法连接下载服务器：" + reason(error));
                 });
             } finally {
                 if (!started) downloading.set(false);
@@ -351,7 +400,28 @@ public class Updater implements UpdateListener {
                 throw new IOException("安装空间不足，请清理空间后重试");
             file = File.createTempFile("ysc-update-" + manifest.versionCode + "-", ".apk", directory);
             transfer = file;
-            fetchPackage(manifest.url, file);
+            String copy = UpdateMirror.assetUrl(manifest.url);
+            boolean slowMirror = false;
+            if (copy != null) try {
+                fetchPackage(copy, file, Source.MIRROR);
+            } catch (Exception error) {
+                if (canceled) throw error;
+                // Unreachable, partial, mismatching or crawling mirror copy: GitHub's own file is the fallback.
+                slowMirror = error instanceof MirrorTooSlow;
+                DiagnosticLog.write(App.get(), "update_mirror_failed", "download " + (error instanceof MirrorTooSlow slow
+                        ? "slow kbps=" + slow.kbps : NetTrace.reason(error)));
+                resetProgress();
+                copy = null;
+            }
+            if (copy == null) try {
+                fetchPackage(manifest.url, file, Source.GITHUB);
+            } catch (Exception error) {
+                // A slow mirror still beats an unreachable GitHub (mainland networks): finish it at its own pace.
+                if (canceled || !slowMirror) throw error;
+                DiagnosticLog.write(App.get(), "update_github_failed", "after_slow_mirror " + NetTrace.reason(error));
+                resetProgress();
+                fetchPackage(UpdateMirror.assetUrl(manifest.url), file, Source.MIRROR_UNGUARDED);
+            }
             File verified = file;
             App.post(() -> {
                 shade.cancel();
@@ -374,8 +444,40 @@ public class Updater implements UpdateListener {
         }
     }
 
+    private enum Source {
+        MIRROR("mirror"), MIRROR_UNGUARDED("mirror"), GITHUB("github");
+
+        final String label;
+
+        Source(String label) {
+            this.label = label;
+        }
+    }
+
+    private void resetProgress() {
+        App.post(() -> {
+            if (host() == null) return;
+            if (dialog != null) dialog.setProgress(0, 0, manifest.size);
+            shade.progress(0, 0, manifest.size);
+        });
+    }
+
+    private static final class MirrorTooSlow extends IOException {
+        final long kbps;
+
+        MirrorTooSlow(long kbps) {
+            super("更新镜像速度过慢");
+            this.kbps = kbps;
+        }
+    }
+
+    /** True when a mirror download has run long enough to judge and averages below the GitHub fallback speed. */
+    static boolean mirrorTooSlow(long elapsedMs, long bytes) {
+        return elapsedMs >= MIRROR_PROBE_MS && bytes * 1000 < MIRROR_MIN_BYTES_PER_SECOND * elapsedMs;
+    }
+
     /** Downloads into file (replacing earlier bytes) and verifies it against the manifest. */
-    private void fetchPackage(String url, File file) throws Exception {
+    private void fetchPackage(String url, File file, Source source) throws Exception {
         long total = 0;
         int progress = -1;
         long start = android.os.SystemClock.elapsedRealtime();
@@ -389,6 +491,8 @@ public class Updater implements UpdateListener {
                 while ((n = in.read(bytes)) != -1) {
                     if (canceled) throw new InterruptedIOException("已取消");
                     total += n;
+                    long elapsed = android.os.SystemClock.elapsedRealtime() - start;
+                    if (source == Source.MIRROR && mirrorTooSlow(elapsed, total)) throw new MirrorTooSlow(kbps(total, elapsed));
                     if (total > manifest.size) throw new IOException("安装包超过发布大小");
                     out.write(bytes, 0, n);
                     int next = (int) (total * 100 / manifest.size);
@@ -406,7 +510,8 @@ public class Updater implements UpdateListener {
             }
         }
         long ms = android.os.SystemClock.elapsedRealtime() - start;
-        DiagnosticLog.write(App.get(), "update_download", "source=github bytes=" + total + " ms=" + ms + " kbps=" + kbps(total, ms));
+        DiagnosticLog.write(App.get(), "update_download", "source=" + source.label
+                + " bytes=" + total + " ms=" + ms + " kbps=" + kbps(total, ms));
         if (canceled) throw new InterruptedIOException("已取消");
         App.post(() -> {
             if (host() == null) return;

@@ -44,7 +44,9 @@ Debug 仅用于测试。Release 从 `YSC_KEYSTORE/YSC_KEY_ALIAS/YSC_STORE_PASSWO
 .\gradlew.bat :app:assembleLeanbackRelease "-PappVersionCode=123" "-PappVersionName=3.6.10"
 ```
 
-应用只从 [GitHub 最新正式 Release](https://github.com/LuckyWDGS/YingShiCang/releases/latest) 检查更新（2026-11-20 起），使用 Release 正文作为更新说明；检查、取清单和下载安装包都只连 GitHub 官方主机，版本、清单和安装包按 GitHub 声明的大小和 SHA-256 校验。更新镜像和自定义更新清单已从 App 移除，`local.properties` 里的 `ysc.updateMirror*` 不再被构建读取；`service/update_mirror` 只留作记录，新版本不再访问它。
+应用从 [GitHub 最新正式 Release](https://github.com/LuckyWDGS/YingShiCang/releases/latest) 检查更新，使用 Release 正文作为更新说明。构建带有更新镜像地址时（3.6.10 之后的版本），检查、取清单和下载安装包每一步都先问镜像，失败再问 GitHub 官方主机；没有镜像地址的构建只连 GitHub，3.6.2–3.6.10 也只连 GitHub。镜像里放的是 GitHub 自己的版本信息和附件（见[更新镜像](../service/update_mirror/README.md)），所以版本、清单和安装包仍按 GitHub 声明的大小和 SHA-256 校验，安装前核对签名。
+
+镜像地址取自未跟踪的 `r2-mirror.properties` 里的 `r2.publicUrl`（模板 `r2-mirror.example.properties`），或构建时加 `-PupdateMirrorUrl=...`（优先）；同一文件里的密钥只给同步脚本用，不会进入 App。**正式构建前确认主目录有这个文件**，否则打出的包只连 GitHub。自定义更新清单已从 App 移除，`local.properties` 里的 `ysc.updateMirror*`（已停用的旧 VPS 镜像）不再被构建读取。
 
 启动时只在后台检查一次：有新版本时主页快捷按钮一行的末尾（「设置」后面）多出一个只有下载箭头图标的浅色小按钮，没有新版本时不显示；点它弹出更新窗口并自动开始下载，按返回或「取消」即停止（3.6.7 是「设置」按钮后面的「新版本」标签，3.6.8 起改为这个独立图标）。第一次发现该版本时屏幕底部提示一次「发现新版本 X，按主页的「更新」即可更新」。设置页仍直接停在「关于与更新」并聚焦「版本更新」，这一行显示当前版本和带新版本号的标签，点它检查并弹出同一个更新窗口，需要再按「下载并安装」。只有 Release 声明的 `ysc-min-version` 高于本机版本时，启动才直接弹出更新窗口。
 
@@ -64,6 +66,7 @@ GitHub 发版流程：
 1. 新建草稿 Release，标签使用与 APK `versionName` 对应的 `v版本号`，例如 `v3.6.10`，不要添加 alpha 等后缀。Release 正文填写本版更新内容，App 直接使用正文显示更新说明。
 2. 上传上述两个 APK 和 **release-manifest.json**。不能只上传 APK，也不能上传旧单包格式的清单。清单读取附件的实际文件名，不要求固定 APK 名称。
 3. 等全部附件上传完成后，发布为正式版本，并标记 **Latest**。不要勾选预发布。已发布附件保持不变；修复安装包时递增版本重新发版。
+4. 发布后立即把这个版本复制到更新镜像：`python service/update_mirror/r2_sync.py`。它核对每个文件与 GitHub 声明的大小和 SHA-256，最后才更新 `latest.json`，并通过公开地址再核对一遍；看到「镜像已更新到 vX，公开地址核对通过」才算完成。漏掉这一步时，能连上 GitHub 的设备仍会发现新版本（App 会向 GitHub 再确认一次），连不上 GitHub 的设备则一直看不到。
 
 **普通版本与重要版本**：从 3.6.2 起，普通版本启动时不弹窗，只在主页显示更新提示（3.6.2–3.6.6 是「设置」后的下载图标，3.6.7 是「新版本」标签，3.6.8 起是独立的更新图标按钮），设置里的「版本更新」也显示新版本，用户随时手动更新；3.6.1 及以前的版本仍按旧规则在启动时提示一次（选择「暂不更新」后该版本不再提示）。需要强制更新时，在 Release 正文任意位置加入 GitHub 不显示的隐藏标记：
 
@@ -80,7 +83,7 @@ GitHub 发版流程：
 
 应用内更新从 1.0.7 起提供（更早的版本需手动安装一次新版）。设备按支持的 ABI 顺序选择附件；发现更高 `versionCode` 才提示更新。用户确认后显示下载进度，核验 APK 的版本、包名、大小、SHA-256、系统要求及当前签名，再由 Android 系统确认安装。Android 8 及以上首次更新可能需要允许此应用安装未知来源，返回应用后继续。
 
-`scripts/publish_manifest.py`（自定义服务的单包版本清单）只对 3.6.1 及以前填了自定义更新地址的设备有用；3.6.2 起 App 不再支持自定义更新地址，只读 GitHub Releases。
+`scripts/publish_manifest.py`（自定义服务的单包版本清单）只对 3.6.1 及以前填了自定义更新地址的设备有用；3.6.2 起 App 不再支持自定义更新地址，只读 GitHub Releases 和发布者自己的更新镜像。
 
 ## 本地日志／升级闭环测试
 

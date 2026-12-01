@@ -13,8 +13,9 @@ import okhttp3.Request;
 import okhttp3.Response;
 
 /**
- * Update-only transport, limited to GitHub's own release hosts (user 2026-11-20: updates come from GitHub only;
- * the publisher's mirror and custom manifests were dropped). Source plugins and log uploads keep their own clients.
+ * Update-only transport: GitHub's own release hosts, and the publisher's copy of the release (UpdateMirror) when
+ * the build has one. Nothing else is asked; custom manifests were dropped on 2026-11-20. Source plugins and log
+ * uploads keep their own clients.
  */
 public final class UpdateHttp {
     private static final int MAX_REDIRECTS = 5;
@@ -23,23 +24,40 @@ public final class UpdateHttp {
             "release-assets.githubusercontent.com", "objects.githubusercontent.com");
 
     private static final class Clients {
-        private static final OkHttpClient METADATA = client(120, 30);
+        private static final OkHttpClient METADATA = client(15, 120, 30);
         // github.com sometimes resets HTTP/2 streams on mainland networks; retries use HTTP/1.1.
         private static final OkHttpClient METADATA_HTTP1 = METADATA.newBuilder().protocols(List.of(Protocol.HTTP_1_1)).build();
-        private static final OkHttpClient DOWNLOAD = client(600, 60);
+        // A second opinion nobody should wait long for (the mirror already answered).
+        private static final OkHttpClient QUICK = client(5, 10, 8);
+        private static final OkHttpClient DOWNLOAD = client(15, 600, 60);
+    }
+
+    /**
+     * Short deadlines for the mirror, so one that cannot be reached gives way to GitHub quickly: the dead mirror
+     * of 3.6.1 and earlier held every check for 45 seconds (four attempts of 11) before GitHub was asked.
+     */
+    private static final class MirrorClients {
+        private static final OkHttpClient METADATA = client(5, 15, 10);
+        private static final OkHttpClient DOWNLOAD = client(5, 1800, 60);
     }
 
     private UpdateHttp() {}
 
-    private static OkHttpClient client(int callSeconds, int readSeconds) {
-        return new OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS)
+    private static OkHttpClient client(int connectSeconds, int callSeconds, int readSeconds) {
+        return new OkHttpClient.Builder().connectTimeout(connectSeconds, TimeUnit.SECONDS)
                 .readTimeout(readSeconds, TimeUnit.SECONDS).callTimeout(callSeconds, TimeUnit.SECONDS)
                 .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build();
     }
 
     /** The caller owns the final response. Every redirect response is closed here. */
     public static Response execute(String url, Consumer<Call> onCall, boolean http1) throws IOException {
+        if (UpdateMirror.owns(url)) return mirror(MirrorClients.METADATA, url, onCall);
         return fetch(http1 ? Clients.METADATA_HTTP1 : Clients.METADATA, url, onCall);
+    }
+
+    /** One short GitHub request: connected within 5 seconds and answered within 10, or it fails. */
+    public static Response quick(String url, Consumer<Call> onCall) throws IOException {
+        return fetch(Clients.QUICK, url, onCall);
     }
 
     /** Dropped connections, resets and timeouts; the plain IOExceptions raised here for HTTP/API answers are final. */
@@ -49,7 +67,19 @@ public final class UpdateHttp {
 
     /** APK downloads have a longer deadline without changing metadata or log-upload deadlines. */
     public static Response download(String url, Consumer<Call> onCall) throws IOException {
+        if (UpdateMirror.owns(url)) return mirror(MirrorClients.DOWNLOAD, url, onCall);
         return fetch(Clients.DOWNLOAD, url, onCall);
+    }
+
+    /** The mirror serves plain files and never redirects; anything but 2xx makes the caller fall back to GitHub. */
+    private static Response mirror(OkHttpClient client, String url, Consumer<Call> onCall) throws IOException {
+        Call call = client.newCall(new Request.Builder().url(url).header("User-Agent", USER_AGENT).build());
+        if (onCall != null) onCall.accept(call);
+        Response response = call.execute();
+        if (response.isSuccessful()) return response;
+        int code = response.code();
+        response.close();
+        throw new IOException("更新镜像暂不可用（HTTP " + code + "）");
     }
 
     private static Response fetch(OkHttpClient client, String url, Consumer<Call> onCall) throws IOException {
