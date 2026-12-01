@@ -20,7 +20,7 @@ public class UpdateHttpTest {
     }
 
     @Test public void refusesEveryNonGithubServer() {
-        // Updates come from GitHub only (user 2026-11-20): no mirror, no custom manifest host.
+        // GitHub's road takes GitHub's hosts only (no custom manifest host); the mirror has its own, UpdateMirror.owns.
         for (String url : new String[]{"https://updates.example:8443/version.json", "https://203.0.113.5:18443/ysc/latest.json",
                 "https://cdn.example/app.apk"})
             assertThrows(IOException.class, () -> UpdateHttp.validate(url));
