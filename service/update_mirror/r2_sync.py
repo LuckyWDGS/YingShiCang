@@ -25,6 +25,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -55,6 +56,27 @@ class MirrorError(Exception):
 
 def log(message):
     print(message, flush=True)
+
+
+def retrying(call, what, tries=4, pause=2):
+    """The answer of call(), asked again after a network failure or a 5xx/429 answer.
+
+    The publisher's own line drops connections now and then (2026-11-30: three requests to api.github.com in a
+    row cut off inside the TLS handshake, then one that worked). Other HTTP answers are final.
+    """
+    for attempt in range(1, tries + 1):
+        try:
+            return call()
+        except urllib.error.HTTPError as error:
+            if attempt == tries or error.code < 500 and error.code != 429:
+                raise
+            failure = f"HTTP {error.code}"
+        except (urllib.error.URLError, OSError) as error:
+            if attempt == tries:
+                raise
+            failure = type(error).__name__
+        log(f"  {what}失败（{failure}），{pause * attempt} 秒后第 {attempt} 次重试")
+        time.sleep(pause * attempt)
 
 
 # ---- configuration
@@ -152,23 +174,36 @@ class Bucket:
 
     def head(self, key):
         """(size, sha256 recorded at upload or None), or None when the object is not there."""
-        try:
-            with self.call("HEAD", key) as response:
-                return int(response.headers.get("Content-Length", "-1")), response.headers.get("x-amz-meta-sha256")
-        except urllib.error.HTTPError as error:
-            if error.code == 404:
-                return None
-            raise
+        def ask():
+            try:
+                with self.call("HEAD", key) as response:
+                    return int(response.headers.get("Content-Length", "-1")), response.headers.get("x-amz-meta-sha256")
+            except urllib.error.HTTPError as error:
+                if error.code == 404:
+                    return None
+                raise
+        return retrying(ask, "读取镜像文件信息")
 
-    def put(self, key, body, size, sha, content_type, cache):
+    def put(self, key, source, size, sha, content_type, cache):
+        """source: the bytes, or the path of the file (opened again for every attempt)."""
         headers = {"Content-Type": content_type, "Cache-Control": cache, "x-amz-meta-sha256": sha,
                    "Content-Length": str(size)}
-        with self.call("PUT", key, headers=headers, body=body, payload_sha=sha, timeout=300):
-            pass
+
+        def send():
+            body = source if isinstance(source, bytes) else open(source, "rb")
+            try:
+                with self.call("PUT", key, headers=headers, body=body, payload_sha=sha, timeout=300):
+                    pass
+            finally:
+                if not isinstance(source, bytes):
+                    body.close()
+        retrying(send, "上传")
 
     def delete(self, key):
-        with self.call("DELETE", key):
-            pass
+        def remove():
+            with self.call("DELETE", key):
+                pass
+        retrying(remove, "清理")
 
     def keys(self, prefix=""):
         found, token = [], None
@@ -176,8 +211,10 @@ class Bucket:
             query = {"list-type": "2", "prefix": prefix}
             if token:
                 query["continuation-token"] = token
-            with self.call("GET", query=query) as response:
-                page, token = parse_listing(response.read())
+            def page_of(query=query):
+                with self.call("GET", query=query) as response:
+                    return parse_listing(response.read())
+            page, token = retrying(page_of, "列出镜像文件")
             found += page
             if not token:
                 return found
@@ -213,8 +250,10 @@ def request(url, headers=None, timeout=60, method="GET"):
 
 
 def fetch_release():
-    with request(API, {"Accept": "application/vnd.github+json"}) as response:
-        raw = response.read(MAX_RELEASE + 1)
+    def ask():
+        with request(API, {"Accept": "application/vnd.github+json"}) as response:
+            return response.read(MAX_RELEASE + 1)
+    raw = retrying(ask, "读取 GitHub 版本信息")
     if len(raw) > MAX_RELEASE:
         raise MirrorError("GitHub 的版本信息过大")
     return raw
@@ -274,16 +313,18 @@ def local_copy(tag, name, size, sha):
 
 
 def download(url, path, size, sha):
-    with request(url, timeout=120) as response, open(path, "wb") as out:
-        received = 0
-        while True:
-            block = response.read(1 << 20)
-            if not block:
-                break
-            received += len(block)
-            if received > size:
-                raise MirrorError("附件比 GitHub 声明的大：" + path.name)
-            out.write(block)
+    def fetch():
+        with request(url, timeout=120) as response, open(path, "wb") as out:
+            received = 0
+            while True:
+                block = response.read(1 << 20)
+                if not block:
+                    break
+                received += len(block)
+                if received > size:
+                    raise MirrorError("附件比 GitHub 声明的大：" + path.name)
+                out.write(block)
+    retrying(fetch, "下载")
     if not verified(path, size, sha):
         raise MirrorError("附件大小或 SHA-256 与 GitHub 声明的不符：" + path.name)
 
@@ -311,24 +352,30 @@ def stale_keys(keys, current, keep=KEEP):
 
 def public_size(url):
     """The size the public address reports for a file, or None when it is not there."""
-    try:
-        with request(url, timeout=30, method="HEAD") as response:
-            return int(response.headers.get("Content-Length", "-1"))
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return None
-        raise
+    def ask():
+        try:
+            with request(url, timeout=30, method="HEAD") as response:
+                return int(response.headers.get("Content-Length", "-1"))
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return None
+            raise
+    return retrying(ask, "核对公开地址")
 
 
 def public_latest(config):
     """(bytes, tag) of the latest.json the public address serves now; (None, None) when the mirror is empty."""
-    try:
-        with request(config["public"] + "latest.json", timeout=30) as response:
-            raw = response.read(MAX_RELEASE + 1)
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return None, None
-        raise
+    def ask():
+        try:
+            with request(config["public"] + "latest.json", timeout=30) as response:
+                return response.read(MAX_RELEASE + 1)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return None
+            raise
+    raw = retrying(ask, "读取公开地址")
+    if raw is None:
+        return None, None
     try:
         return raw, json.loads(raw).get("tag_name")
     except ValueError:
@@ -353,8 +400,7 @@ def sync(config):
                 download(url, path, size, sha)
             log(f"  上传  {name}（{size / 1048576:.1f} MB）")
             kind = "application/json" if name.endswith(".json") else "application/vnd.android.package-archive"
-            with open(path, "rb") as body:
-                bucket.put(key, body, size, sha, kind, CACHE_FILES)
+            bucket.put(key, path, size, sha, kind, CACHE_FILES)
             if bucket.head(key) != (size, sha):
                 raise MirrorError("上传后核对不上：" + name)
     for name, _, size, _ in wanted:

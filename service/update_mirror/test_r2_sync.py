@@ -1,6 +1,7 @@
 import datetime
 import hashlib
 import unittest
+import urllib.error
 
 import r2_sync
 
@@ -43,6 +44,46 @@ class SignatureTest(unittest.TestCase):
                             "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", when, region="us-east-1")
         self.assertTrue(sent["authorization"].endswith(
             "Signature=34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"))
+
+
+class RetryTest(unittest.TestCase):
+    def setUp(self):
+        self.sleep, self.log = r2_sync.time.sleep, r2_sync.log
+        self.waits = []
+        r2_sync.time.sleep = self.waits.append
+        r2_sync.log = lambda message: None
+
+    def tearDown(self):
+        r2_sync.time.sleep, r2_sync.log = self.sleep, self.log
+
+    def failing(self, errors, answer="done"):
+        left = list(errors)
+
+        def call():
+            if left:
+                raise left.pop(0)
+            return answer
+        return call
+
+    def http(self, code):
+        return urllib.error.HTTPError("https://example.invalid/", code, "x", None, None)
+
+    def test_asks_again_after_a_dropped_connection_and_a_server_error(self):
+        call = self.failing([urllib.error.URLError("EOF occurred in violation of protocol"), self.http(503), OSError(2, "x")])
+        self.assertEqual("done", r2_sync.retrying(call, "x"))
+        self.assertEqual([2, 4, 6], self.waits)
+
+    def test_gives_up_after_the_last_attempt(self):
+        with self.assertRaises(urllib.error.URLError):
+            r2_sync.retrying(self.failing([urllib.error.URLError("x")] * 4), "x")
+        self.assertEqual(3, len(self.waits))
+
+    def test_an_answer_such_as_403_or_404_is_final(self):
+        for code in (400, 403, 404):
+            with self.assertRaises(urllib.error.HTTPError):
+                r2_sync.retrying(self.failing([self.http(code)]), "x")
+        self.assertEqual([], self.waits)
+        self.assertEqual("done", r2_sync.retrying(self.failing([self.http(429)]), "x"))
 
 
 class ConfigTest(unittest.TestCase):
