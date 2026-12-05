@@ -16,12 +16,13 @@ App 的「设置 → 日志上传与诊断 → 上传日志」会把本机诊断
 - Android 7 及以下：随机生成并保存在应用数据里，清除数据或重装后会换一个新 ID（旧系统的 ANDROID_ID 在克隆盒子镜像上可能重复，不能用）。
 - 1.1.0 及更早版本不发送设备 ID，上传会落在 `logs/unknown/`。
 
-## 存储结构（永久保存）
+## 存储结构（保留 180 天）
 
 ```
 logs/<设备ID>/device.json                                  该设备最近一次上传的设备信息
 logs/<设备ID>/<UTC日期>/<App版本>_<报告编号>.log             诊断日志
 logs/<设备ID>/<UTC日期>/<App版本>_<报告编号>.device.json     本次上传时的设备信息
+logs/_daily/<UTC日期>/<报告编号>                            空文件，每存下一批日志写一个，用来数当天的上传次数
 ```
 
 - `.log`：环形诊断日志（最多 10 MB），写入时已去掉 URL、Cookie、Token、密码。包括播放器解码器/帧率/缓冲统计、源加载失败、插件初始化失败、崩溃（异常 + 前 12 帧堆栈）、进程退出原因；3.3.1 起还有闪退前所在的界面和仍在执行的插件调用（`crash_context`，只记插件接口名）。
@@ -30,27 +31,43 @@ logs/<设备ID>/<UTC日期>/<App版本>_<报告编号>.device.json     本次上
 - 不含账号、Cookie、播放地址、片名、IP 定位。
 - 报告编号 = 上传批次 UUID。同一批次重试不会重复写入；不同内容冒用同一编号会被拒绝（409）。
 
-日志**不设置生命周期删除规则，永久保留**。OSS 上传（公网流入）流量免费，费用只有存储容量和请求次数；若以后想省钱又不删，可加一条生命周期规则：前缀 `logs/`，30 天后转「低频访问」或「归档」（只转存储类型，不删除）。
+日志**保留 180 天**（2026-12-05 起；此前不设删除规则，永久保留）：由 Bucket 的生命周期规则删除，见下面「一次性部署」第 1 步。排查问题用的都是最近几周的日志，接收地址又是公开的，永久保留只会让存储量一直涨。OSS 上传（公网流入）流量免费，费用只有存储容量和请求次数。
+
+## 每日上限
+
+接收地址写在公开的安装包里，无需认证，每次最多 10 MB。为了不被刷量，函数在存下一批日志前先数当天（UTC）已有的上传：
+
+- 同一台设备每天最多 20 批（环境变量 `DEVICE_DAILY_LIMIT`），所有设备合计每天最多 200 批（`DAILY_LIMIT`，即一天最多约 2 GB）；设为 `0` 表示不限。目前的实际用量是每天几批。
+- 超过后函数回答 HTTP 429，App 提示「日志服务器未接受这批日志（HTTP 429 Daily limit reached），日志已保留」，日志留在设备上，第二天可以再传。已经存下的批次重试时照常确认，不会被拒绝。
+- 计数靠列出对象，函数角色需要 `oss:ListObjects`（第 2 步的策略）。没有这个权限或列举失败时，函数照旧接收、不设上限，所以先更新代码、后补权限也不会影响上传。
 
 ## 一次性部署（在阿里云控制台操作）
 
 1. **Bucket**（已创建 `ying-shi-cang`，华北2 北京）
    - 读写权限保持「私有」，「阻止公共访问」保持开启。
-   - 不要添加删除型生命周期规则。
+   - 生命周期规则（Bucket → 数据管理 → 生命周期 → 创建规则；控制台菜单的叫法可能略有出入）：按前缀匹配，前缀 `logs/`；按最后修改时间，180 天后删除对象。规则只对 `logs/` 下的对象生效，设备长期不再上传时它的 `device.json` 也会在 180 天后删除。
 
 2. **RAM 角色**（访问控制 RAM → 角色 → 创建角色）
    - 可信实体：阿里云服务 → 函数计算（`fc.aliyuncs.com`）。
    - 名称例如 `ysc-log-receiver`。
-   - 新建自定义权限策略并授权给该角色（只允许 `logs/` 下的对象；`oss:GetObject` 用于重试时 HeadObject 核对已存在的批次）：
+   - 新建自定义权限策略并授权给该角色（只允许 `logs/` 下的对象；`oss:GetObject` 用于重试时 HeadObject 核对已存在的批次；`oss:ListObjects` 用于数当天的上传次数，只能列 `logs/` 前缀）：
 
      ```json
      {
        "Version": "1",
-       "Statement": [{
-         "Effect": "Allow",
-         "Action": ["oss:PutObject", "oss:GetObject"],
-         "Resource": ["acs:oss:*:*:ying-shi-cang/logs/*"]
-       }]
+       "Statement": [
+         {
+           "Effect": "Allow",
+           "Action": ["oss:PutObject", "oss:GetObject"],
+           "Resource": ["acs:oss:*:*:ying-shi-cang/logs/*"]
+         },
+         {
+           "Effect": "Allow",
+           "Action": "oss:ListObjects",
+           "Resource": "acs:oss:*:*:ying-shi-cang",
+           "Condition": {"StringLike": {"oss:Prefix": "logs/*"}}
+         }
+       ]
      }
      ```
 
@@ -63,6 +80,7 @@ logs/<设备ID>/<UTC日期>/<App版本>_<报告编号>.device.json     本次上
    - 环境变量：
      - `OSS_BUCKET` = `ying-shi-cang`
      - `OSS_ENDPOINT` = `https://oss-cn-beijing-internal.aliyuncs.com`（同地域内网，免流量费）
+     - 可选 `DEVICE_DAILY_LIMIT`、`DAILY_LIMIT`：每日上限，不设时为 20 和 200（见上面「每日上限」）。
    - 并发/实例上限：设置最大实例数 3，防止被刷时费用失控。
 
 4. **HTTP 触发器**
@@ -117,6 +135,10 @@ python scripts/fetch_logs.py report <报告编号>        # 找到并下载
 ```bash
 cd service/aliyun_fc && python -m unittest -v test_index
 ```
+
+## 费用告警
+
+每日上限和 180 天保留期把最坏情况限制在大约 360 GB，但仍建议在阿里云设一条费用提醒，异常时能第一时间知道：在控制台的费用中心新建一条预算或费用预警（菜单的叫法可能略有出入），范围选对象存储 OSS 和函数计算 FC，按月，金额填一个明显高于平时账单的数（例如 20 元），接近和达到时用短信或邮件提醒。
 
 ## 可选加固
 
