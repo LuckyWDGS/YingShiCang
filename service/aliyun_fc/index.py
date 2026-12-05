@@ -6,11 +6,19 @@ X-Device-Info (base64url JSON). This function verifies the checksum, writes the
 batch to OSS without overwriting a different batch, and returns the receipt the
 app requires before it clears local logs.
 
-Layout (kept permanently; one folder per device):
+Layout (one folder per device; how long objects are kept is the bucket's lifecycle rule, not this code):
   logs/<device id>/device.json                         latest device profile
   logs/<device id>/<UTC date>/<version>_<batch>.log     sanitized diagnostic log
   logs/<device id>/<UTC date>/<version>_<batch>.device.json
+  logs/_daily/<UTC date>/<batch>                        empty; one per stored batch, counted for the daily limit
 Uploads without a device ID (apps older than 1.1.1) go under logs/unknown/.
+
+Daily limits (user 2026-12-05): the address is in a public package and takes 10 MB a request from anyone,
+so a day's uploads are counted before a new batch is stored: DEVICE_DAILY_LIMIT per device folder and
+DAILY_LIMIT over all of them, per UTC day. Over either, the answer is HTTP 429 and the app keeps its log
+for another day. A batch already stored is still confirmed, so a retry of it is never refused. Counting
+lists objects: when the role may not list (oss:ListObjects not yet granted) or the listing fails, the
+upload is taken as before, without a limit.
 
 No AccessKey lives here or in the app: the function uses the temporary
 credentials of the RAM role bound to it (context.credentials).
@@ -19,6 +27,8 @@ Environment:
   OSS_BUCKET    bucket name, e.g. ying-shi-cang
   OSS_ENDPOINT  same-region internal endpoint, e.g. https://oss-cn-hangzhou-internal.aliyuncs.com
   UPLOAD_TOKEN  optional; when set, requests must send "Authorization: Bearer <token>"
+  DEVICE_DAILY_LIMIT  optional; batches one device may store per UTC day (default 20, 0 = no limit)
+  DAILY_LIMIT         optional; batches all devices together may store per UTC day (default 200, 0 = no limit)
 """
 import base64
 import datetime
@@ -30,6 +40,8 @@ import re
 
 CAP = 10_000_000
 DEVICE_CAP = 8192
+DEVICE_DAILY_LIMIT = 20
+DAILY_LIMIT = 200
 BATCH = re.compile(r"[a-f0-9-]{36}")
 DIGEST = re.compile(r"[a-f0-9]{64}")
 VERSION = re.compile(r"[0-9A-Za-z._+-]{1,40}")
@@ -72,7 +84,21 @@ def _ascii(value, limit=64):
     return re.sub(r"[^ -~]", "?", str(value or ""))[:limit]
 
 
-def receive(event, bucket, token="", now=None):
+def _count(bucket, prefix, suffix, limit):
+    """Objects under `prefix` ending in `suffix`, counted up to `limit`; 0 when the bucket cannot be listed."""
+    try:
+        return bucket.count(prefix, suffix, limit)
+    except Exception:
+        return 0
+
+
+def _over_limit(bucket, folder, day, device_limit, daily_limit):
+    if device_limit > 0 and _count(bucket, f"{folder}/{day}/", ".log", device_limit) >= device_limit:
+        return True
+    return daily_limit > 0 and _count(bucket, f"logs/_daily/{day}/", "", daily_limit) >= daily_limit
+
+
+def receive(event, bucket, token="", now=None, device_limit=DEVICE_DAILY_LIMIT, daily_limit=DAILY_LIMIT):
     """Validate one upload and persist it through `bucket` (an oss2.Bucket-like object)."""
     method = ((event.get("requestContext") or {}).get("http") or {}).get("method", "POST")
     if method != "POST":
@@ -103,10 +129,23 @@ def receive(event, bucket, token="", now=None):
     if device is not None:
         meta["x-oss-meta-model"] = _ascii(f"{device.get('brand', '')} {device.get('model', '')}".strip())
         meta["x-oss-meta-android"] = _ascii(device.get("android", ""))
-    if not bucket.put_if_absent(key, data, dict(meta, **{"Content-Type": "text/plain; charset=utf-8"})):
+    if _over_limit(bucket, folder, now.date().isoformat(), device_limit, daily_limit):
+        # A batch stored before the limit was reached is still confirmed: the app clears its log on that answer.
         existing = bucket.meta(key)
-        if existing.get("x-oss-meta-sha256") != digest or existing.get("x-oss-meta-bytes") != str(len(data)):
-            raise Rejected(409, "Batch identity conflict")
+        if existing is None:
+            raise Rejected(429, "Daily limit reached")
+        stored = False
+    else:
+        stored = bucket.put_if_absent(key, data, dict(meta, **{"Content-Type": "text/plain; charset=utf-8"}))
+        existing = None if stored else bucket.meta(key)
+    if not stored and (existing is None or existing.get("x-oss-meta-sha256") != digest
+                       or existing.get("x-oss-meta-bytes") != str(len(data))):
+        raise Rejected(409, "Batch identity conflict")
+    if stored:
+        try:
+            bucket.put(f"logs/_daily/{now.date().isoformat()}/{batch}", b"", {"Content-Type": "application/octet-stream"})
+        except Exception:
+            pass  # The log is stored; a day's count one short is not worth refusing it for.
     if device is not None:
         info = json.dumps({"deviceId": device_id or "unknown", "batchId": batch, "appVersion": version,
                            "uploadedAt": now.isoformat(timespec="seconds"), "logKey": key, "device": device},
@@ -139,7 +178,20 @@ class OssBucket:
             raise
 
     def meta(self, key):
-        return {k.lower(): v for k, v in self._bucket.head_object(key).headers.items()}
+        """The object's headers in lower case, or None when there is no such object."""
+        try:
+            return {k.lower(): v for k, v in self._bucket.head_object(key).headers.items()}
+        except self._oss2.exceptions.NotFound:
+            return None
+
+    def count(self, prefix, suffix, limit):
+        found = 0
+        for item in self._oss2.ObjectIterator(self._bucket, prefix=prefix, max_keys=1000):
+            if item.key.endswith(suffix):
+                found += 1
+                if found >= limit:
+                    break
+        return found
 
     def put(self, key, data, headers):
         self._bucket.put_object(key, data, headers=headers)
@@ -150,13 +202,22 @@ def _response(status, value):
             "body": json.dumps(value)}
 
 
+def _limit(name, default):
+    try:
+        return max(0, int(os.environ.get(name, "")))
+    except ValueError:
+        return default
+
+
 def handler(event, context):
     try:
         request = json.loads(event)
     except Exception:
         return _response(400, {"error": "Invalid request"})
     try:
-        return _response(200, receive(request, OssBucket(context), os.environ.get("UPLOAD_TOKEN", "")))
+        return _response(200, receive(request, OssBucket(context), os.environ.get("UPLOAD_TOKEN", ""),
+                                      device_limit=_limit("DEVICE_DAILY_LIMIT", DEVICE_DAILY_LIMIT),
+                                      daily_limit=_limit("DAILY_LIMIT", DAILY_LIMIT)))
     except Rejected as error:
         return _response(error.status, {"error": str(error)})
     except Exception:

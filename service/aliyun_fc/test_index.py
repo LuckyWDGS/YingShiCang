@@ -8,6 +8,7 @@ import uuid
 from index import CAP, Rejected, receive
 
 NOW = datetime.datetime(2026, 10, 20, 8, 30, tzinfo=datetime.timezone.utc)
+DEVICE = {"brand": "Xiaomi", "model": "MiBOX4", "android": "9 (SDK 28)"}
 
 
 class FakeBucket:
@@ -21,7 +22,10 @@ class FakeBucket:
         return True
 
     def meta(self, key):
-        return self.objects[key][1]
+        return self.objects[key][1] if key in self.objects else None
+
+    def count(self, prefix, suffix, limit):
+        return min(limit, sum(1 for key in self.objects if key.startswith(prefix) and key.endswith(suffix)))
 
     def put(self, key, data, headers):
         self.objects[key] = (data, headers)
@@ -72,7 +76,7 @@ class ReceiveTests(unittest.TestCase):
         receive(event(data, device_id="BBBB-0002"), self.bucket, now=NOW)
         receive(event(data), self.bucket, now=NOW)
         folders = sorted({key.split("/")[1] for key in self.bucket.objects})
-        self.assertEqual(folders, ["AAAA-0001", "BBBB-0002", "unknown"])
+        self.assertEqual(folders, ["AAAA-0001", "BBBB-0002", "_daily", "unknown"])
 
     def test_plain_text_body_accepted(self):
         data = b"event\n"
@@ -110,6 +114,66 @@ class ReceiveTests(unittest.TestCase):
             receive(event(data), self.bucket, token="secret", now=NOW)
         self.assertEqual(caught.exception.status, 401)
         self.assertTrue(receive(event(data, auth="Bearer secret"), self.bucket, token="secret", now=NOW)["persisted"])
+
+
+class DailyLimitTests(unittest.TestCase):
+    def setUp(self):
+        self.bucket = FakeBucket()
+
+    def upload(self, data, device_id="AAAA-0001", batch=None, now=NOW, **limits):
+        return receive(event(data, batch=batch, device=DEVICE, device_id=device_id), self.bucket, now=now, **limits)
+
+    def test_a_device_is_refused_past_its_daily_limit_and_other_devices_are_not(self):
+        for index in range(3):
+            self.upload(b"batch %d\n" % index, device_limit=3)
+        before = dict(self.bucket.objects)
+        with self.assertRaises(Rejected) as caught:
+            self.upload(b"one too many\n", device_limit=3)
+        self.assertEqual((caught.exception.status, str(caught.exception)), (429, "Daily limit reached"))
+        self.assertEqual(self.bucket.objects, before)
+        self.assertTrue(self.upload(b"another device\n", device_id="BBBB-0002", device_limit=3)["persisted"])
+
+    def test_the_limit_is_per_utc_day(self):
+        for index in range(3):
+            self.upload(b"batch %d\n" % index, device_limit=3)
+        tomorrow = NOW + datetime.timedelta(days=1)
+        self.assertTrue(self.upload(b"next day\n", now=tomorrow, device_limit=3)["persisted"])
+
+    def test_all_devices_together_are_refused_past_the_daily_limit(self):
+        for index in range(4):
+            self.upload(b"batch %d\n" % index, device_id="AAAA-000%d" % index, daily_limit=4)
+        with self.assertRaises(Rejected) as caught:
+            self.upload(b"a fifth device\n", device_id="CCCC-0005", daily_limit=4)
+        self.assertEqual(caught.exception.status, 429)
+        self.assertFalse(any(key.startswith("logs/CCCC-0005/") for key in self.bucket.objects))
+
+    def test_a_batch_stored_before_the_limit_is_still_confirmed(self):
+        batch = str(uuid.uuid4())
+        first = self.upload(b"kept\n", batch=batch, device_limit=1)
+        self.assertEqual(self.upload(b"kept\n", batch=batch, device_limit=1), first)
+        with self.assertRaises(Rejected) as caught:
+            self.upload(b"other content\n", batch=batch, device_limit=1)
+        self.assertEqual(caught.exception.status, 409)
+
+    def test_a_retry_is_counted_once(self):
+        batch = str(uuid.uuid4())
+        for _ in range(3):
+            self.upload(b"same\n", batch=batch, device_limit=2)
+        self.assertEqual(sum(1 for key in self.bucket.objects if key.startswith("logs/_daily/")), 1)
+        self.assertTrue(self.upload(b"second batch\n", device_limit=2)["persisted"])
+
+    def test_zero_switches_a_limit_off(self):
+        for index in range(5):
+            self.upload(b"batch %d\n" % index, device_limit=0, daily_limit=0)
+        self.assertEqual(sum(1 for key in self.bucket.objects if key.endswith(".log")), 5)
+
+    def test_a_bucket_that_cannot_be_listed_takes_uploads_as_before(self):
+        class Unlistable(FakeBucket):
+            def count(self, prefix, suffix, limit):
+                raise PermissionError("AccessDenied")
+        self.bucket = Unlistable()
+        for index in range(3):
+            self.assertTrue(self.upload(b"batch %d\n" % index, device_limit=1, daily_limit=1)["persisted"])
 
 
 if __name__ == "__main__":
