@@ -1,6 +1,6 @@
 # 更新镜像（Cloudflare R2）
 
-很多国内网络能连上 `api.github.com`（版本检查），却连不上 `github.com`（安装包清单和安装包）。3.6.10 之后的版本在检查更新、取清单、下载安装包时，每一步都先问发布者自己的镜像，失败再问 GitHub。镜像是一个绑定了自定义域名的 Cloudflare R2 存储桶，里面只有 GitHub Release 的原样副本：
+很多国内网络能连上 `api.github.com`（版本检查），却连不上 `github.com`（安装包清单和安装包）。3.6.11 起，App 在检查更新、取清单、下载安装包时，每一步都先问发布者自己的镜像，失败再问 GitHub。镜像是一个绑定了自定义域名的 Cloudflare R2 存储桶，里面只有 GitHub Release 的原样副本：
 
 ```
 latest.json                          GitHub API 对最新正式版本的回答，逐字节相同
