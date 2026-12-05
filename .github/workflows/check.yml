@@ -111,23 +111,17 @@ jobs:
           printf '%s\n' '# CI stub: no native libraries (see .github/workflows/check.yml).' \
             'manifest.kind=ci-stub' 'android.ndk.version=30.0.16248370' > "$props"
 
-      # TEMPORARY (this branch only, removed before review): the cloud session that writes this change cannot
-      # download the Media3 source, so the build files of the prepared tree are printed into the job log.
-      - name: TEMP collect Media3 build files
-        if: steps.scope.outputs.docs_only != 'true'
-        run: |
-          cd "$MEDIA3_DIR"
-          find . \( -name build -o -name .gradle -o -name .git -o -name jniLibs \) -prune -o -type f \
-            \( -name '*.kts' -o -name '*.gradle' -o -name '*.toml' -o -name '*.properties' -o -name '*.bat' \
-               -o -name 'proguard-rules.txt' -o -path './build-logic*' -o -name 'AndroidManifest.xml' \) -print \
-            | grep -v -E '/src/(test|androidTest)/' > "$RUNNER_TEMP/files.txt"
-          tar czf "$RUNNER_TEMP/media3-build-files.tgz" -T "$RUNNER_TEMP/files.txt"
-          ls -la "$RUNNER_TEMP/media3-build-files.tgz"; wc -l "$RUNNER_TEMP/files.txt"
-          echo "B64BEGIN"; base64 -w 100 "$RUNNER_TEMP/media3-build-files.tgz"; echo "B64END"
-
       - name: Gradle
         if: steps.scope.outputs.docs_only != 'true'
         uses: gradle/actions/setup-gradle@v6
+
+      # TEMPORARY (this branch only, removed before review): what the released TV package depends on, to
+      # compare before and after Media3 comes in prebuilt.
+      - name: TEMP dependency list
+        if: steps.scope.outputs.docs_only != 'true'
+        run: |
+          ./gradlew :app:dependencies --configuration leanbackReleaseRuntimeClasspath --console=plain > "$RUNNER_TEMP/deps.txt"
+          echo "DEPSBEGIN"; cat "$RUNNER_TEMP/deps.txt"; echo "DEPSEND"
 
       - name: Run checks
         if: steps.scope.outputs.docs_only != 'true'
