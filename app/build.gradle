@@ -101,6 +101,11 @@ android {
         exclude group: 'com.android.support'
         resolutionStrategy {
             force libs.okhttp
+            // Whatever version of a Media3 module another library names, the one built here is used, as it
+            // was while Media3 was built from source inside this build.
+            eachDependency {
+                if (requested.group == 'androidx.media3') useVersion(libs.versions.media3.get())
+            }
         }
     }
 
@@ -133,16 +138,7 @@ dependencies {
     implementation project(':quickjs')
     implementation libs.appcompat
     implementation libs.lifecycle.service
-    implementation "androidx.media3:media3-common:1.11.1"
-    implementation "androidx.media3:media3-exoplayer:1.11.1"
-    implementation "androidx.media3:media3-exoplayer-dash:1.11.1"
-    implementation "androidx.media3:media3-exoplayer-hls:1.11.1"
-    implementation "androidx.media3:media3-datasource-okhttp:1.11.1"
-    implementation "androidx.media3:media3-session:1.11.1"
-    implementation "androidx.media3:media3-ui:1.11.1"
-    implementation "androidx.media3:media3-ui-danmaku:1.11.1"
-    implementation "androidx.media3:media3-effect:1.11.1"
-    implementation "androidx.media3:media3-mpvplayer:1.11.1"
+    implementation libs.bundles.media3
     implementation libs.palette
     implementation libs.recyclerview
     implementation libs.room.runtime
