@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Home's source title: the same white 2dp focus box as the shortcuts, nothing when not focused. -->
-<selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:state_focused="true"><shape><solid android:color="@color/tv_theme_selected"/><corners android:radius="8dp"/><stroke android:width="2dp" android:color="@color/tv_theme_focus_border"/></shape></item>
-    <item><shape><solid android:color="@android:color/transparent"/><corners android:radius="8dp"/></shape></item>
-</selector>
