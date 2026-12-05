@@ -161,7 +161,7 @@ dependencies {
     implementation libs.materialdesigncolors
     implementation libs.nanohttpd
     implementation libs.newpipeextractor
-    implementation 'org.jsoup:jsoup:1.22.2'
+    implementation 'org.jsoup:jsoup:1.24.1'
     implementation libs.permissionx
     implementation libs.simple.xml
     implementation libs.textdrawable
