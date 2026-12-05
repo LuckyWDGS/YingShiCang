@@ -20,6 +20,7 @@ import datetime
 import hashlib
 import hmac
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -42,6 +43,8 @@ MAX_TOTAL = 1_000_000_000
 TAG = re.compile(r"v?[0-9]+\.[0-9]+\.[0-9]+")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
 DIGEST = re.compile(r"sha256:([a-f0-9]{64})")
+# Visible ASCII without spaces: what may follow "Bearer " in a header.
+TOKEN = re.compile(r"[!-~]{8,512}")
 USER_AGENT = "YingShiCang-Mirror/1"
 EMPTY_SHA = hashlib.sha256(b"").hexdigest()
 # The files of a tag never change, but a day is enough for the edge: a longer life would keep serving old bytes
@@ -249,11 +252,62 @@ def request(url, headers=None, timeout=60, method="GET"):
     return urllib.request.urlopen(urllib.request.Request(url, headers=merged, method=method), timeout=timeout)
 
 
-def fetch_release():
-    def ask():
-        with request(API, {"Accept": "application/vnd.github+json"}) as response:
-            return response.read(MAX_RELEASE + 1)
-    raw = retrying(ask, "读取 GitHub 版本信息")
+def github_token(environ=None, run=subprocess.run):
+    """A GitHub token this machine has, or None: GH_TOKEN, GITHUB_TOKEN, else the one the GitHub CLI is signed in with.
+
+    Requests without one share an hourly allowance with everything else that leaves through the same address,
+    and the publisher's machine had none left (2026-12-05: --check ended in HTTP 403 twice while gh, signed in,
+    was answered). The token is sent to api.github.com only and is never printed.
+    """
+    environ = os.environ if environ is None else environ
+    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+        value = environ.get(name, "").strip()
+        if TOKEN.fullmatch(value):
+            return value
+    try:
+        done = run(["gh", "auth", "token", "--hostname", "github.com"], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    value = done.stdout.strip() if done.returncode == 0 else ""
+    return value if TOKEN.fullmatch(value) else None
+
+
+class ApiOnly(urllib.request.HTTPRedirectHandler):
+    """A request that carries the token is not followed anywhere but api.github.com (urllib resends its headers)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith("https://api.github.com/"):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def ask_github(token=None):
+    """The bytes of GitHub's answer for the latest release, asked with the token when there is one."""
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    opener = urllib.request.build_opener(ApiOnly)
+    with opener.open(urllib.request.Request(API, headers=headers), timeout=60) as response:
+        return response.read(MAX_RELEASE + 1)
+
+
+def fetch_release(token=None):
+    token = token or github_token()
+    try:
+        try:
+            raw = retrying(lambda: ask_github(token), "读取 GitHub 版本信息")
+        except urllib.error.HTTPError as error:
+            if not token or error.code not in (401, 403):
+                raise
+            # A token that has expired or may not read this repository: the release is public, ask without it.
+            log(f"  GitHub 没有接受这台机器的令牌（HTTP {error.code}），改为不带令牌读取")
+            token = None
+            raw = retrying(ask_github, "读取 GitHub 版本信息")
+    except urllib.error.HTTPError as error:
+        if error.code in (403, 429) and error.headers.get("x-ratelimit-remaining") == "0":
+            raise MirrorError(f"GitHub 的请求额度用完了（HTTP {error.code}，"
+                              + ("带令牌" if token else "未带令牌：登录 gh 或设置 GH_TOKEN 后再试") + "）")
+        raise
     if len(raw) > MAX_RELEASE:
         raise MirrorError("GitHub 的版本信息过大")
     return raw

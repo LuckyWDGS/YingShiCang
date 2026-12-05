@@ -1,5 +1,8 @@
 import datetime
+import email.message
 import hashlib
+import subprocess
+import types
 import unittest
 import urllib.error
 
@@ -128,6 +131,96 @@ class ReleaseTest(unittest.TestCase):
                     release(assets=[manifest, asset(tag, "a.apk", browser_download_url="https://evil.example/a.apk")])):
             with self.assertRaises(r2_sync.MirrorError):
                 r2_sync.assets_of(bad)
+
+
+class TokenTest(unittest.TestCase):
+    TOKEN = "ghp_" + "a1B2" * 9
+
+    def setUp(self):
+        self.ask, self.sleep, self.log, self.found = r2_sync.ask_github, r2_sync.time.sleep, r2_sync.log, r2_sync.github_token
+        self.lines, self.asked = [], []
+        r2_sync.time.sleep = lambda seconds: None
+        r2_sync.log = self.lines.append
+        r2_sync.github_token = lambda: None
+
+    def tearDown(self):
+        r2_sync.ask_github, r2_sync.time.sleep, r2_sync.log, r2_sync.github_token = self.ask, self.sleep, self.log, self.found
+
+    @staticmethod
+    def gh(code, out):
+        return lambda *args, **kwargs: types.SimpleNamespace(returncode=code, stdout=out)
+
+    @staticmethod
+    def refusal(code, remaining=None):
+        headers = email.message.Message()
+        if remaining is not None:
+            headers["x-ratelimit-remaining"] = remaining
+        return urllib.error.HTTPError(r2_sync.API, code, "refused", headers, None)
+
+    def answers(self, *answers):
+        left = list(answers)
+
+        def ask(token=None):
+            self.asked.append(token)
+            answer = left.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        r2_sync.ask_github = ask
+
+    def test_takes_the_environment_first_then_the_github_cli(self):
+        def no_gh(*args, **kwargs):
+            raise AssertionError("gh is not asked when the environment has a token")
+        self.assertEqual(self.TOKEN, self.found({"GH_TOKEN": self.TOKEN, "GITHUB_TOKEN": "other-token"}, no_gh))
+        self.assertEqual(self.TOKEN, self.found({"GITHUB_TOKEN": " " + self.TOKEN + "\n"}, no_gh))
+        self.assertEqual(self.TOKEN, self.found({}, self.gh(0, self.TOKEN + "\n")))
+
+    def test_no_token_when_gh_is_missing_signed_out_or_slow(self):
+        def missing(*args, **kwargs):
+            raise FileNotFoundError("gh")
+
+        def slow(*args, **kwargs):
+            raise subprocess.TimeoutExpired("gh", 15)
+        self.assertIsNone(self.found({}, missing))
+        self.assertIsNone(self.found({}, slow))
+        self.assertIsNone(self.found({}, self.gh(1, "")))
+        self.assertIsNone(self.found({"GH_TOKEN": ""}, self.gh(0, "")))
+
+    def test_what_could_not_stand_in_a_header_is_not_a_token(self):
+        for value in ("two words here", self.TOKEN + "\r\nX-Other: 1", "short", "令牌令牌令牌令牌令牌"):
+            self.assertIsNone(self.found({"GH_TOKEN": value}, self.gh(0, value)), value)
+
+    def test_the_release_is_asked_with_the_token(self):
+        self.answers(b"{}")
+        self.assertEqual(b"{}", r2_sync.fetch_release(self.TOKEN))
+        self.assertEqual([self.TOKEN], self.asked)
+
+    def test_a_refused_token_is_left_out_and_never_shown(self):
+        self.answers(self.refusal(401), b"{}")
+        self.assertEqual(b"{}", r2_sync.fetch_release(self.TOKEN))
+        self.assertEqual([self.TOKEN, None], self.asked)
+        self.assertIn("HTTP 401", self.lines[0])
+        self.assertNotIn(self.TOKEN, "".join(self.lines))
+
+    def test_a_spent_allowance_says_so_and_names_the_token(self):
+        self.answers(self.refusal(403, "0"))
+        with self.assertRaises(r2_sync.MirrorError) as raised:
+            r2_sync.fetch_release()
+        self.assertEqual([None], self.asked)
+        self.assertIn("额度用完", str(raised.exception))
+        self.assertIn("GH_TOKEN", str(raised.exception))
+
+    def test_another_refusal_stays_what_it_was(self):
+        self.answers(self.refusal(403))
+        with self.assertRaises(urllib.error.HTTPError):
+            r2_sync.fetch_release()
+
+    def test_a_token_is_not_carried_to_another_host(self):
+        request = r2_sync.urllib.request.Request(r2_sync.API, headers={"Authorization": "Bearer " + self.TOKEN})
+        follow = r2_sync.ApiOnly().redirect_request
+        self.assertIsNone(follow(request, None, 302, "Found", {}, "https://example.invalid/latest"))
+        self.assertIsNone(follow(request, None, 302, "Found", {}, "http://api.github.com/repos/x/y/releases/latest"))
+        self.assertIsNotNone(follow(request, None, 301, "Moved", {}, "https://api.github.com/repositories/1/releases/latest"))
 
 
 class MirrorTest(unittest.TestCase):

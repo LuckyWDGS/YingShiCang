@@ -50,6 +50,8 @@ python service/update_mirror/r2_sync.py --check
 
 依次确认密钥和桶可用、公开地址可访问、镜像与 GitHub 是否同一个版本。脚本只用 Python 标准库。
 
+读取 GitHub 版本信息时，本机有 GitHub 令牌就带上：环境变量 `GH_TOKEN`、`GITHUB_TOKEN`，或已登录的 GitHub CLI（`gh auth token`）。不带令牌的请求和同一出口地址上的其他请求共用每小时的额度，用完后 GitHub 回答 HTTP 403。令牌只发给 `api.github.com`，不会打印；被拒绝（401、403）时自动改为不带令牌再问一次。下载附件不带令牌。
+
 ## 旧 VPS 镜像（已停用）
 
 2.0.0–3.6.1 使用过一台自建服务器作镜像（钉住公钥、独立端口 18443），2026-11 服务器异常后停用。`sync.py`、`ysc-update-sync.service`、`ysc-update-sync.timer`、`ysc-update.nginx.conf` 是当时的部署文件，只留作记录；那些旧版本连不上它时会自动回落到 GitHub。
