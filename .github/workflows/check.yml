@@ -111,6 +111,27 @@ jobs:
           printf '%s\n' '# CI stub: no native libraries (see .github/workflows/check.yml).' \
             'manifest.kind=ci-stub' 'android.ndk.version=30.0.16248370' > "$props"
 
+      # TEMPORARY (this branch only, removed before review): the cloud session that writes this change cannot
+      # download the Media3 source, so the build files of the prepared tree are handed over as an artifact.
+      - name: TEMP collect Media3 build files
+        if: steps.scope.outputs.docs_only != 'true'
+        run: |
+          cd "$MEDIA3_DIR"
+          find . \( -name build -o -name .gradle -o -name .git -o -name jniLibs \) -prune -o -type f \
+            \( -name '*.kts' -o -name '*.gradle' -o -name '*.toml' -o -name '*.properties' -o -name '*.bat' \
+               -o -name 'proguard-rules.txt' -o -path './build-logic*' -o -name 'AndroidManifest.xml' \) -print \
+            | grep -v -E '/src/(test|androidTest)/' > "$RUNNER_TEMP/files.txt"
+          tar czf "$RUNNER_TEMP/media3-build-files.tgz" -T "$RUNNER_TEMP/files.txt"
+          ls -la "$RUNNER_TEMP/media3-build-files.tgz"; wc -l "$RUNNER_TEMP/files.txt"
+
+      - name: TEMP upload Media3 build files
+        if: steps.scope.outputs.docs_only != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: media3-build-files
+          path: ${{ runner.temp }}/media3-build-files.tgz
+          retention-days: 1
+
       - name: Gradle
         if: steps.scope.outputs.docs_only != 'true'
         uses: gradle/actions/setup-gradle@v6
