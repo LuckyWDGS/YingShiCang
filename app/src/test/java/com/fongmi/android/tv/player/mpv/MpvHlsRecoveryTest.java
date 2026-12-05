@@ -71,4 +71,58 @@ public class MpvHlsRecoveryTest {
         assertFalse(recovery.allow(null, "custom:index.m3u8"));
         assertTrue(recovery.allow("application/vnd.apple.mpegurl", "custom:opaque"));
     }
+
+    private static final String REFUSAL = "Not detecting m3u8/hls with non standard extension and non standard mime type\n";
+
+    @Test
+    public void ffmpegRefusingAPlaylistAllowsOneRecoveryOfAnOpaqueAddress() {
+        MpvHlsRecovery recovery = new MpvHlsRecovery();
+        assertFalse(recovery.refused());
+        assertTrue(recovery.onLog(MpvHlsRecovery.MPV_LOG_LEVEL_ERROR, REFUSAL));
+        assertTrue(recovery.refused());
+        assertTrue(recovery.allow(null, "https://cdn.example/163189/fhzx"));
+        assertFalse(recovery.allow(null, "https://cdn.example/163189/fhzx"));
+    }
+
+    @Test
+    public void ffmpegsRefusalOutweighsADeclaredFormatThatIsNotHls() {
+        for (String mime : new String[]{"video/mp4", "application/octet-stream", "text/plain"}) {
+            MpvHlsRecovery recovery = new MpvHlsRecovery();
+            recovery.onLog(MpvHlsRecovery.MPV_LOG_LEVEL_ERROR, REFUSAL);
+            assertTrue(mime, recovery.allow(mime, "https://cloud.example/download/opaque-id"));
+        }
+    }
+
+    @Test
+    public void aRefusalIsForgottenForTheNextMedia() {
+        MpvHlsRecovery recovery = new MpvHlsRecovery();
+        recovery.onLog(MpvHlsRecovery.MPV_LOG_LEVEL_ERROR, REFUSAL);
+        recovery.reset();
+        assertFalse(recovery.refused());
+        assertFalse(recovery.allow(null, "https://cloud.example/download/opaque-id"));
+    }
+
+    @Test
+    public void aFileAlreadyOpenedAsHlsIsNotOpenedAgain() {
+        MpvHlsRecovery recovery = new MpvHlsRecovery();
+        recovery.onLog(MpvHlsRecovery.MPV_LOG_LEVEL_ERROR, REFUSAL);
+        assertFalse(recovery.allow(MimeTypes.APPLICATION_M3U8, "https://media.example/opaque"));
+    }
+
+    @Test
+    public void otherLogLinesAreNotARefusal() {
+        MpvHlsRecovery recovery = new MpvHlsRecovery();
+        assertFalse(recovery.onLog(MpvHlsRecovery.MPV_LOG_LEVEL_ERROR, null));
+        assertFalse(recovery.onLog(MpvHlsRecovery.MPV_LOG_LEVEL_ERROR, ""));
+        assertFalse(recovery.onLog(MpvHlsRecovery.MPV_LOG_LEVEL_ERROR, "Failed to recognize file format."));
+        assertFalse(recovery.onLog(MpvHlsRecovery.MPV_LOG_LEVEL_ERROR, "mime type is not rfc8216 compliant"));
+        assertFalse(recovery.onLog(MpvHlsRecovery.MPV_LOG_LEVEL_ERROR, "tcp: Connection to tcp://media.example:443 failed: Connection refused"));
+        // The same words below error level (a script or a verbose trace repeating them) do not count.
+        assertFalse(recovery.onLog(30, REFUSAL));
+        assertFalse(recovery.onLog(50, REFUSAL));
+        assertFalse(recovery.refused());
+        assertFalse(recovery.allow(null, "https://cloud.example/download/opaque-id"));
+        // A fatal message counts as an error does.
+        assertTrue(recovery.onLog(10, REFUSAL));
+    }
 }

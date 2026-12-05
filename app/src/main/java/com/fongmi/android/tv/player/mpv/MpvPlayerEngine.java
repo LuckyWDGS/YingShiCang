@@ -9,6 +9,7 @@ import androidx.media3.mpvplayer.MpvPlayer;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.bean.Sub;
+import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.player.effect.PlayerEffect;
 import com.fongmi.android.tv.player.engine.PlayerEngine;
 import com.fongmi.android.tv.player.media.MediaItemFactory;
@@ -34,8 +35,9 @@ public class MpvPlayerEngine implements PlayerEngine, Player.Listener, MPVLib.Lo
         this.effect = new MpvPlayerEffect(player);
         this.player.setAudioOutputListener(effect::applyAudioEffect);
         this.player.addListener(this);
-        // MPV's log is global; only an engine drawing with gpu-next listens for its frame failures.
-        if (gpuNext) MPVLib.addLogObserver(this);
+        // MPV's log is global. Every engine listens for FFmpeg refusing an HLS playlist; only one drawing with
+        // gpu-next looks for frame failures.
+        MPVLib.addLogObserver(this);
     }
 
     @Override
@@ -51,7 +53,8 @@ public class MpvPlayerEngine implements PlayerEngine, Player.Listener, MPVLib.Lo
     /** MPV's log thread. */
     @Override
     public void logMessage(String prefix, int level, String text) {
-        if (!renderFailures.onLog(prefix, level, text, System.currentTimeMillis())) return;
+        if (hlsRecovery.onLog(level, text)) return;
+        if (!gpuNext || !renderFailures.onLog(prefix, level, text, System.currentTimeMillis())) return;
         Runnable handler = renderFailureHandler;
         if (handler != null) App.post(handler);
     }
@@ -82,7 +85,7 @@ public class MpvPlayerEngine implements PlayerEngine, Player.Listener, MPVLib.Lo
 
     @Override
     public void release() {
-        if (gpuNext) MPVLib.removeLogObserver(this);
+        MPVLib.removeLogObserver(this);
         renderFailureHandler = null;
         player.removeListener(this);
         player.setAudioOutputListener(null);
@@ -147,12 +150,15 @@ public class MpvPlayerEngine implements PlayerEngine, Player.Listener, MPVLib.Lo
         return switch (e.errorCode) {
             case PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED, PlaybackException.ERROR_CODE_DECODING_FAILED -> ErrorAction.DECODE;
             case PlaybackException.ERROR_CODE_IO_UNSPECIFIED -> retryHls();
+            // MPV can also end such a file as an unknown format; without FFmpeg's word that stays an error.
+            case PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> hlsRecovery.refused() ? retryHls() : ErrorAction.FATAL;
             default -> ErrorAction.FATAL;
         };
     }
 
     private ErrorAction retryHls() {
         if (spec == null || !hlsRecovery.allow(spec.getFormat(), spec.getUrl())) return ErrorAction.FATAL;
+        DiagnosticLog.write(App.get(), "mpv_hls_retry", "why=" + (hlsRecovery.refused() ? "probe_refused" : "declared"));
         spec.setFormat(MimeTypes.APPLICATION_M3U8);
         startInternal(player.getCurrentPosition());
         return ErrorAction.RECOVERED;
