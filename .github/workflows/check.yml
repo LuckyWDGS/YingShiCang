@@ -1,5 +1,6 @@
 # Runs the same checks as `python scripts/check.py` on every push and pull request:
-# TV (leanback) JVM unit tests, the mobile Java compile, and both Python service test roots.
+# TV (leanback) JVM unit tests, catvod's tests, the mobile Java compile, the three Python service test roots and
+# the release script's tests.
 # Needs no secrets: no signing, no release, no device. Native MPV/FFmpeg libraries are not built here
 # (scripts/native/README.md), so APK packaging and playback are not covered.
 name: check
@@ -44,6 +45,17 @@ jobs:
           if [ -n "$changed" ] && ! echo "$changed" | grep -qvE '(\.md$|^docs/)'; then
             echo "docs_only=true" >> "$GITHUB_OUTPUT"
             echo "::notice title=Documentation only::No code changed, so the build and the tests are skipped."
+          fi
+
+      # Also for a documentation-only pull request, which is how this file usually grows: Codex reads the first
+      # 32 KiB of AGENTS.md and drops the rest without saying so (scripts/check.py has the same check).
+      - name: AGENTS.md within what Codex reads
+        run: |
+          size=$(wc -c < AGENTS.md)
+          echo "AGENTS.md: $size bytes"
+          if [ "$size" -gt 32768 ]; then
+            echo "::error title=AGENTS.md too long::$size bytes, over the 32768 Codex reads. Move history to docs/开发记录.md."
+            exit 1
           fi
 
       - name: JDK 21

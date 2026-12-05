@@ -11,15 +11,17 @@
 python scripts/check.py --with-apks
 ```
 
-统一入口会运行 JVM 回归（TV 应用和 catvod 模块）、mobile 编译，以及 `service` 和 `service/aliyun_fc` 两组 Python 测试。加 `--offline` 可只用已缓存的 Gradle 依赖；不加 `--with-apks` 时不打包 APK。也可分别执行：
+统一入口会运行 JVM 回归（TV 应用和 catvod 模块）、mobile 编译，`service`、`service/aliyun_fc`、`service/update_mirror` 三组服务端测试和 `scripts` 里发版脚本的测试，并核对 `AGENTS.md` 没有超过 32 KiB（Codex 只读前 32 KiB，超出的部分不提示直接丢掉）。加 `--offline` 可只用已缓存的 Gradle 依赖；不加 `--with-apks` 时不打包 APK。也可分别执行：
 
 ```powershell
 .\gradlew.bat :app:testLeanbackDebugUnitTest :app:assembleLeanbackDebug :app:assembleMobileDebug --console=plain
 python -m unittest discover -s service -v
 python -m unittest discover -s service/aliyun_fc -v
+python -m unittest discover -s service/update_mirror -v
+python -m unittest discover -s scripts -v
 ```
 
-**GitHub 自动检查（CI）**：[.github/workflows/check.yml](../.github/workflows/check.yml) 在推送到 `main` 和每个拉取请求（PR）时，于 GitHub 的 Ubuntu 机器上装 JDK 21、Python 3.10、Android platform 37 和 build-tools 36.0.0，用 `prepare_media.py` 准备 Media3 源码（放在检出目录之外，并缓存）。只经过 `prepare_media.py`、没导入原生库的 Media3 目录缺少 `decoder_ffmpeg` 的 `native-dependencies.properties`，Gradle 无法完成配置；CI 会写一个只含 `android.ndk.version` 的占位文件代替，然后运行 `python scripts/check.py`。失败时，Gradle 的「What went wrong」和失败的测试会写进检查注释，不登录也能看到。只改 `.md` 或 `docs/` 时不运行；也可在 GitHub 的 Actions 页手动运行。它不用任何密钥，不签名、不打包 APK、不编译 MPV/FFmpeg 原生库，也不碰设备，所以播放和界面仍要在雷电上实测。失败时测试报告作为 `test-reports` 附件保留 7 天。
+**GitHub 自动检查（CI）**：[.github/workflows/check.yml](../.github/workflows/check.yml) 在推送到 `main` 和每个拉取请求（PR）时，于 GitHub 的 Ubuntu 机器上装 JDK 21、Python 3.10、Android platform 37 和 build-tools 36.0.0，用 `prepare_media.py` 准备 Media3 源码（放在检出目录之外，并缓存）。只经过 `prepare_media.py`、没导入原生库的 Media3 目录缺少 `decoder_ffmpeg` 的 `native-dependencies.properties`，Gradle 无法完成配置；CI 会写一个只含 `android.ndk.version` 的占位文件代替，然后运行 `python scripts/check.py`。失败时，Gradle 的「What went wrong」和失败的测试会写进检查注释，不登录也能看到。只改 `.md` 或 `docs/` 的 PR 也会有一次检查（`main` 要求它通过），但只核对 `AGENTS.md` 的大小，跳过构建和测试；直接推到 `main` 的纯文档提交不运行。也可在 GitHub 的 Actions 页手动运行。它不用任何密钥，不签名、不打包 APK、不编译 MPV/FFmpeg 原生库，也不碰设备，所以播放和界面仍要在雷电上实测。失败时测试报告作为 `test-reports` 附件保留 7 天。
 
 输出在 `app/build/outputs/apk/{leanback,mobile}/debug/`。两个 UI 构建目前使用相同包名，不应同机同时安装；切换测试安装覆盖前保存所需测试数据。
 
@@ -40,15 +42,32 @@ python scripts/ui.py
 
 Debug 仅用于测试。Release 从 `YSC_KEYSTORE/YSC_KEY_ALIAS/YSC_STORE_PASSWORD/YSC_KEY_PASSWORD` 环境变量或 `ysc.*` 本地配置读取签名；配置缺失时不能将未签名包当正式版本发布。
 
+发版用 `scripts/release.py`（2026-12-05 起），版本号取自 `app/build.gradle`，先在那里和 README「最近更新」、`AGENTS.md` 里改成新版本并提交：
+
+```powershell
+python scripts/release.py check      # 只检查：签名、日志接收地址、更新镜像地址、文档里的版本号、版本是否已发布
+python scripts/release.py build      # 检查后构建正式包，产物放进 Release/<版本>/
+python scripts/release.py publish    # 把 Release/<版本>/ 发布到 GitHub，再同步更新镜像
+```
+
+- `check` 和 `build` 缺任何一项都会列出来并停下，不会像以前那样悄悄打出一个只连 GitHub、或没有日志接收地址的包。签名、两个地址取自本检出或主检出里未跟踪的 `local.properties` 和 `r2-mirror.properties`（工作树里没有这两个文件时用主检出的），通过环境变量和 `-P` 交给 Gradle，不会打印。
+- `build` 构建完会在两个安装包的代码里找更新镜像地址和日志接收地址，找不到就报错；然后把安装包按发布文件名复制到主检出的 `Release/<版本>/`，把 `mapping.txt` 存到 `Release/<版本>/mapping/`，再运行下面的清单生成器核对签名并生成 `release-manifest.json`。
+- `build` 和 `publish` 之间在雷电上安装验证，把更新说明写到 `Release/<版本>/RELEASE_NOTES.md`，打标签 `v<版本>` 并推送。
+- `publish` 先核对安装包与清单一致、更新说明里保留了 `ysc-min-version` 和 `ysc-important` 两行、远端已有标签、这个版本还没发布过，要求输入版本号确认，然后创建 GitHub Release（标记 Latest）并运行 `r2_sync.py`。
+
+下面是脚本替你执行的各个步骤，需要单独做某一步或排查问题时参考。只构建：
+
 ```powershell
 .\gradlew.bat :app:assembleLeanbackRelease "-PappVersionCode=124" "-PappVersionName=3.6.11"
 ```
+
+**安装包里的原生库是压缩存放的**（2026-12-05 起，`app/build.gradle` 的 `useLegacyPackaging`）。3.6.11 的 arm64 包 99 MB 里有 74.6 MB 是未压缩的原生库（MPV、FFmpeg、Python、迅雷等），压缩后约 33 MB，下载量大约减半；代价是系统安装时要把它们解压出来，装好后比原来多占约 30 MB 存储，安装也稍慢。这个改动只按 3.6.11 的包估算过，**还没有实际构建和安装验证**：下次发版前先在雷电上做一次全新安装和一次覆盖升级，并在存储紧张的盒子上试装。要对比旧方式，构建时加 `-PstoredNativeLibs`。
 
 应用从 [GitHub 最新正式 Release](https://github.com/LuckyWDGS/YingShiCang/releases/latest) 检查更新，使用 Release 正文作为更新说明。构建带有更新镜像地址时（3.6.11 起），检查、取清单和下载安装包每一步都先问镜像，失败再问 GitHub 官方主机；没有镜像地址的构建只连 GitHub，3.6.2–3.6.10 也只连 GitHub。镜像里放的是 GitHub 自己的版本信息和附件（见[更新镜像](../service/update_mirror/README.md)），所以版本、清单和安装包仍按 GitHub 声明的大小和 SHA-256 校验，安装前核对签名。
 
 镜像地址取自未跟踪的 `r2-mirror.properties` 里的 `r2.publicUrl`（模板 `r2-mirror.example.properties`），或构建时加 `-PupdateMirrorUrl=...`（优先）；同一文件里的密钥只给同步脚本用，不会进入 App。**正式构建前确认主目录有这个文件**，否则打出的包只连 GitHub。自定义更新清单已从 App 移除，`local.properties` 里的 `ysc.updateMirror*`（已停用的旧 VPS 镜像）不再被构建读取。
 
-启动时只在后台检查一次：有新版本时主页快捷按钮一行的末尾（「设置」后面）多出一个只有下载箭头图标的浅色小按钮，没有新版本时不显示；点它弹出更新窗口并自动开始下载，按返回或「取消」即停止（3.6.7 是「设置」按钮后面的「新版本」标签，3.6.8 起改为这个独立图标）。第一次发现该版本时屏幕底部提示一次「发现新版本 X，按主页的「更新」即可更新」。设置页仍直接停在「关于与更新」并聚焦「版本更新」，这一行显示当前版本和带新版本号的标签，点它检查并弹出同一个更新窗口，需要再按「下载并安装」。只有 Release 声明的 `ysc-min-version` 高于本机版本时，启动才直接弹出更新窗口。
+启动时只在后台检查一次：有新版本时主页快捷按钮一行的末尾（「设置」后面）多出一个只有图标的更新按钮（圆环里一个向上的箭头，底色和焦点框与其他快捷按钮相同），没有新版本时不显示；点它弹出更新窗口并自动开始下载，按返回或「取消」即停止（3.6.7 是「设置」按钮后面的「新版本」标签，3.6.8 起改为独立图标，3.6.10 起是现在的样式）。第一次发现该版本时屏幕底部提示一次「发现新版本 X，按主页的「更新」即可更新」。设置页仍直接停在「关于与更新」并聚焦「版本更新」，这一行显示当前版本和带新版本号的标签，点它检查并弹出同一个更新窗口，需要再按「下载并安装」。只有 Release 声明的 `ysc-min-version` 高于本机版本时，启动才直接弹出更新窗口。
 
 以上命令对应当前本地源码 3.6.11 / code124；以后每次发版继续递增 `versionCode` 和 `versionName`，沿用相同正式签名。Gradle 构建不会生成 GitHub 聚合清单；将已签名的两个 TV APK 放进新的发布目录，再运行生成器：
 
