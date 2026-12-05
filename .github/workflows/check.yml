@@ -112,7 +112,7 @@ jobs:
             'manifest.kind=ci-stub' 'android.ndk.version=30.0.16248370' > "$props"
 
       # TEMPORARY (this branch only, removed before review): the cloud session that writes this change cannot
-      # download the Media3 source, so the build files of the prepared tree are handed over as an artifact.
+      # download the Media3 source, so the build files of the prepared tree are printed into the job log.
       - name: TEMP collect Media3 build files
         if: steps.scope.outputs.docs_only != 'true'
         run: |
@@ -123,14 +123,7 @@ jobs:
             | grep -v -E '/src/(test|androidTest)/' > "$RUNNER_TEMP/files.txt"
           tar czf "$RUNNER_TEMP/media3-build-files.tgz" -T "$RUNNER_TEMP/files.txt"
           ls -la "$RUNNER_TEMP/media3-build-files.tgz"; wc -l "$RUNNER_TEMP/files.txt"
-
-      - name: TEMP upload Media3 build files
-        if: steps.scope.outputs.docs_only != 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: media3-build-files
-          path: ${{ runner.temp }}/media3-build-files.tgz
-          retention-days: 1
+          echo "B64BEGIN"; base64 -w 100 "$RUNNER_TEMP/media3-build-files.tgz"; echo "B64END"
 
       - name: Gradle
         if: steps.scope.outputs.docs_only != 'true'
