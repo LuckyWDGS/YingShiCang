@@ -1,9 +1,4 @@
 pluginManagement {
-    def props = new Properties()
-    def propsFile = file('local.properties')
-    if (propsFile.exists()) propsFile.withInputStream { props.load(it) }
-    def dir = System.getenv('MEDIA3_DIR') ?: props.getProperty('media3.dir', '.dependencies/media')
-    includeBuild("${dir}/build-logic-settings")
     repositories {
         gradlePluginPortal()
         mavenCentral()
@@ -11,23 +6,31 @@ pluginManagement {
     }
 }
 plugins {
-    id 'gradlebuild.media3-settings-logic'
     id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+// Media3 with the FongMi overlay and the native libraries comes in as packages, built apart from this build by
+// scripts/build_media3.py with Media3's own Gradle. Until 2026-12 the Media3 source was part of this build, which
+// held the Android Gradle Plugin and Gradle here at the versions Media3's build logic needs.
+def props = new Properties()
+def propsFile = file('local.properties')
+if (propsFile.exists()) propsFile.withInputStream { props.load(it) }
+def media3Repo = file(System.getenv('MEDIA3_REPO') ?: props.getProperty('media3.repo', '.dependencies/media3-repo'))
+if (!new File(media3Repo, 'ysc-media3.json').isFile()) {
+    throw new GradleException("No Media3 packages in ${media3Repo}: run `python scripts/build_media3.py` (docs/build.md).")
 }
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        exclusiveContent {
+            forRepository { maven { url = media3Repo.toURI() } }
+            filter { includeGroup 'androidx.media3' }
+        }
         mavenCentral()
         google()
         flatDir { dirs "$rootDir/app/libs" }
         maven { url = "https://jitpack.io" }
     }
 }
-def props = new Properties()
-def propsFile = file('local.properties')
-if (propsFile.exists()) propsFile.withInputStream { props.load(it) }
-def media3Dir = System.getenv('MEDIA3_DIR') ?: props.getProperty('media3.dir', '.dependencies/media')
-includeMedia3.execute(file(media3Dir))
 include ':app'
 include ':catvod'
 include ':chaquo'

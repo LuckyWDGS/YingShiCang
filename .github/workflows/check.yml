@@ -2,7 +2,8 @@
 # TV (leanback) JVM unit tests, catvod's tests, the mobile Java compile, the three Python service test roots and
 # the release script's tests.
 # Needs no secrets: no signing, no release, no device. Native MPV/FFmpeg libraries are not built here
-# (scripts/native/README.md), so APK packaging and playback are not covered.
+# (scripts/native/README.md), so the Media3 packages it builds hold none, and APK packaging and playback are
+# not covered.
 name: check
 
 # Pushes to main, and pull requests (which cover their branches: running on every branch push too ran each
@@ -101,7 +102,7 @@ jobs:
 
       # decoder_ffmpeg/build.gradle.kts reads android.ndk.version from this file, which only the native import
       # (scripts/sync_media3_native.py) writes. CI builds no native code (no FFmpeg headers, no .so files), so a
-      # stub with that one key, the version the import writes, lets Gradle configure.
+      # stub with that one key, the version the import writes, lets Media3's Gradle configure.
       - name: Stub native manifest
         if: steps.scope.outputs.docs_only != 'true'
         run: |
@@ -115,6 +116,24 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         uses: gradle/actions/setup-gradle@v6
 
+      # The app reads Media3 as packages, built from the prepared tree by Media3's own Gradle
+      # (scripts/build_media3.py). They are kept between runs; --check says whether they still match the tree
+      # and the recipe, and only then is the build (several minutes) skipped.
+      - name: Restore Media3 packages
+        if: steps.scope.outputs.docs_only != 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/ysc-media3/repo
+          key: media3-repo-${{ hashFiles('scripts/media3/**', 'scripts/build_media3.py') }}
+
+      - name: Build Media3 packages
+        if: steps.scope.outputs.docs_only != 'true'
+        run: |
+          set -o pipefail
+          export MEDIA3_REPO="$HOME/ysc-media3/repo"
+          echo "MEDIA3_REPO=$MEDIA3_REPO" >> "$GITHUB_ENV"
+          python scripts/build_media3.py --check || python scripts/build_media3.py 2>&1 | tee "$RUNNER_TEMP/check.log"
+
       - name: Run checks
         if: steps.scope.outputs.docs_only != 'true'
         env:
@@ -122,6 +141,37 @@ jobs:
         run: |
           set -o pipefail
           python scripts/check.py 2>&1 | tee "$RUNNER_TEMP/check.log"
+
+      # TEMPORARY (this branch only, removed before review): the release build, signed with a key made here and
+      # thrown away, from this change and from the base branch, to compare what the two packages hold.
+      - name: TEMP release build comparison
+        if: steps.scope.outputs.docs_only != 'true'
+        env:
+          PYTHON_BUILD: ${{ steps.python.outputs.python-path }}
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/temp.jks" -storepass temp-pass -keypass temp-pass -alias temp \
+            -keyalg RSA -keysize 2048 -validity 2 -dname "CN=temporary CI key"
+          export YSC_KEYSTORE="$RUNNER_TEMP/temp.jks" YSC_KEY_ALIAS=temp YSC_STORE_PASSWORD=temp-pass YSC_KEY_PASSWORD=temp-pass
+          aapt2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          describe() {
+            apk="$1/app/build/outputs/apk/leanback/release/leanback-arm64_v8a.apk"
+            map="$1/app/build/outputs/mapping/leanbackRelease/mapping.txt"
+            "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" > "$RUNNER_TEMP/$2.manifest"
+            grep -E '^[^ #].* -> .*:$' "$map" | sed 's/ -> .*//' | sort > "$RUNNER_TEMP/$2.classes"
+            grep -E '^    ' "$map" | grep -v '^    #' | sed -E 's/^ +([0-9]+:[0-9]+:)?//; s/(:[0-9]+)*  *-> .*$//' | sort -u > "$RUNNER_TEMP/$2.members"
+            wc -l "$RUNNER_TEMP/$2.manifest" "$RUNNER_TEMP/$2.classes" "$RUNNER_TEMP/$2.members"
+            sha256sum "$RUNNER_TEMP/$2.manifest" "$RUNNER_TEMP/$2.classes" "$RUNNER_TEMP/$2.members"
+          }
+          ./gradlew :app:assembleLeanbackRelease --console=plain -q
+          git worktree add "$RUNNER_TEMP/base" HEAD^1
+          (cd "$RUNNER_TEMP/base" && ./gradlew :app:assembleLeanbackRelease --console=plain -q)
+          echo "CMPBEGIN"
+          describe . head; describe "$RUNNER_TEMP/base" base
+          for kind in manifest classes members; do
+            echo "== $kind"; diff "$RUNNER_TEMP/base.$kind" "$RUNNER_TEMP/head.$kind" | head -80 || true
+          done
+          echo "CMPEND"
+          ./gradlew -p scripts/engine-benchmark assembleDebug --console=plain -q
 
       # Job logs need repository access to read; an annotation is public with the check run, so the reason a
       # check failed can be read without signing in (one annotation: GitHub keeps at most 10 errors per step).

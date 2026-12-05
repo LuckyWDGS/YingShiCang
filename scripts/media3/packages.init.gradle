@@ -1,0 +1,83 @@
+// Applied to the prepared Media3 tree by scripts/build_media3.py (gradlew --init-script), never to this project's
+// own build. It adds two tasks to that build without changing a file of it: each wanted module, and every module
+// those depend on, is packed as its release AAR and described (one line for each thing it needs: "api" when users
+// of the module compile against it too, "runtime" otherwise), into the directory given as -Dysc.out. build_media3.py turns that into the Maven repository the app reads.
+//
+// Media3's own publication (media3.publish) is not used: it stops on every dependency the FongMi overlay added
+// (smbj, juniversalchardet, brotli: "is not on the JAR or AAR list"), and the FFmpeg decoder module has none.
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import org.gradle.api.artifacts.ExternalModuleDependency
+import org.gradle.api.artifacts.ProjectDependency
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+
+def wanted = (System.getProperty('ysc.modules') ?: '').tokenize(',')
+def out = System.getProperty('ysc.out')
+
+gradle.projectsEvaluated { build ->
+    // The script reaches the builds Media3 includes for its own build logic too.
+    if (build.parent != null || build.rootProject.name != 'androidx.media3') return
+    if (wanted.isEmpty() || !out) throw new GradleException('packages.init.gradle needs -Dysc.modules and -Dysc.out')
+    def root = build.rootProject
+    def outDir = new File(out)
+
+    def modules = new LinkedHashSet<String>()
+    def queue = new ArrayDeque<String>(wanted.collect { ':' + it })
+    while (!queue.isEmpty()) {
+        def path = queue.poll()
+        if (!modules.add(path)) continue
+        def project = root.findProject(path)
+        if (project == null) throw new GradleException("Media3 has no module ${path}")
+        ['api', 'implementation'].each { name ->
+            project.configurations.findByName(name)?.dependencies?.withType(ProjectDependency)?.each { queue.add(it.path) }
+        }
+    }
+
+    def described = modules.collect { path ->
+        def project = root.project(path)
+        def api = project.configurations.getByName('api').dependencies
+        def apiProjects = api.withType(ProjectDependency).collect { it.path } as Set
+        def apiModules = api.withType(ExternalModuleDependency).collect { "${it.group}:${it.name}".toString() } as Set
+        // What a module keeps out below one of its dependencies (common, under Guava) goes into the description too.
+        def excluded = [:]
+        ['api', 'implementation', 'runtimeOnly'].each { configuration ->
+            project.configurations.getByName(configuration).dependencies.withType(ExternalModuleDependency).each {
+                def rules = it.excludeRules.collect { rule -> " -${rule.group ?: '*'}:${rule.module ?: '*'}".toString() }
+                if (rules) excluded["${it.group}:${it.name}".toString()] = rules.join('')
+            }
+        }
+        def runtime = project.configurations.named('releaseRuntimeClasspath')
+        def aar = project.tasks.named('bundleReleaseAar')
+        def name = project.name
+        project.tasks.register('yscDescribe') {
+            dependsOn(aar)
+            doLast {
+                def lines = new TreeSet<String>()
+                runtime.get().incoming.resolutionResult.root.dependencies.each { dependency ->
+                    if (!(dependency instanceof ResolvedDependencyResult) || dependency.constraint) return
+                    def id = dependency.selected.id
+                    if (id instanceof ProjectComponentIdentifier) {
+                        lines.add((apiProjects.contains(id.projectPath) ? 'api' : 'runtime') + ' project ' + id.projectPath)
+                    } else if (id instanceof ModuleComponentIdentifier) {
+                        def key = "${id.group}:${id.module}".toString()
+                        def scope = apiModules.contains(key) ? 'api' : 'runtime'
+                        lines.add("${scope} module ${key}:${id.version}${excluded[key] ?: ''}".toString())
+                    }
+                }
+                outDir.mkdirs()
+                new File(outDir, name + '.txt').setText(lines.join('\n') + '\n', 'UTF-8')
+                Files.copy(aar.get().archiveFile.get().asFile.toPath(), new File(outDir, name + '.aar').toPath(),
+                        StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+    }
+
+    root.tasks.register('yscMedia3Packages') {
+        dependsOn(described)
+        doLast {
+            new File(outDir, 'modules.txt').setText(modules.collect { it.substring(1) }.join('\n') + '\n', 'UTF-8')
+        }
+    }
+}

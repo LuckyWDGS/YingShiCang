@@ -1,0 +1,198 @@
+import json
+import pathlib
+import re
+import tempfile
+import unittest
+import xml.etree.ElementTree as ElementTree
+
+import build_media3
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+MAVEN = {'m': 'http://maven.apache.org/POM/4.0.0'}
+CATALOG = '[versions]\nreleaseVersion = "1.11.1"\n'
+LOCK = {'files': {'libraries/common/Format.java': 'ignored', 'libraries/gone/Missing.java': 'ignored'}}
+
+
+def tree(root, native=True):
+    """A stand-in for a prepared Media3 directory."""
+    media3 = pathlib.Path(root) / 'media'
+    (media3 / 'gradle').mkdir(parents=True)
+    (media3 / 'gradle/libs.versions.toml').write_text(CATALOG, encoding='utf-8')
+    (media3 / 'libraries/common').mkdir(parents=True)
+    (media3 / 'libraries/common/Format.java').write_text('class Format {}', encoding='utf-8')
+    manifest = media3 / build_media3.NATIVE_MANIFEST
+    manifest.parent.mkdir(parents=True)
+    if native:
+        manifest.write_text('manifest.kind=decoder-ffmpeg-consumer\n', encoding='utf-8')
+        library = media3 / 'libraries/mpvplayer/src/main/jniLibs/arm64-v8a/libmpv.so'
+        library.parent.mkdir(parents=True)
+        library.write_bytes(b'mpv')
+    else:
+        manifest.write_text('manifest.kind=ci-stub\nandroid.ndk.version=30.0.16248370\n', encoding='utf-8')
+    return media3
+
+
+def packed(root, descriptions):
+    folder = pathlib.Path(root) / 'packed'
+    folder.mkdir()
+    for module, text in descriptions.items():
+        (folder / f'{module}.txt').write_text(text, encoding='utf-8')
+        (folder / f'{module}.aar').write_bytes(module.encode())
+    (folder / 'modules.txt').write_text('\n'.join(descriptions) + '\n', encoding='utf-8')
+    return folder
+
+
+class DescriptionTests(unittest.TestCase):
+    def test_modules_are_named_as_media3_publishes_them(self):
+        self.assertEqual(build_media3.artifact_id('lib-exoplayer-hls'), 'media3-exoplayer-hls')
+        with self.assertRaises(build_media3.BuildError):
+            build_media3.artifact_id('test-utils')
+
+    def test_a_description_becomes_dependencies(self):
+        text = ('api project :lib-common\nruntime project :lib-exoplayer\n'
+                'api module com.google.guava:guava:33.3.1-android -com.google.code.findbugs:jsr305 -org.checkerframework:*\n'
+                'runtime module org.brotli:dec:0.1.2\n')
+        self.assertEqual(build_media3.parse_description(text), [
+            ('androidx.media3', 'media3-common', None, 'compile', []),
+            ('androidx.media3', 'media3-exoplayer', None, 'runtime', []),
+            ('com.google.guava', 'guava', '33.3.1-android', 'compile',
+             [('com.google.code.findbugs', 'jsr305'), ('org.checkerframework', '*')]),
+            ('org.brotli', 'dec', '0.1.2', 'runtime', [])])
+
+    def test_a_line_that_is_not_understood_stops_the_build(self):
+        for line in ('compile module a:b:1', 'api module a:b', 'api module a:b:1 c:d', 'api module a:b:1 -c', 'api'):
+            with self.assertRaises(build_media3.BuildError, msg=line):
+                build_media3.parse_description(line)
+
+    def test_the_pom_carries_scope_version_and_exclusions(self):
+        dependencies = build_media3.parse_description(
+            'api project :lib-common\nruntime module com.google.guava:guava:33.3.1-android -org.checkerframework:checker-qual\n')
+        project = ElementTree.fromstring(build_media3.pom('media3-ui', '1.11.1-ysc', dependencies))
+        self.assertEqual(project.findtext('m:packaging', namespaces=MAVEN), 'aar')
+        found = [[item.findtext(f'm:{name}', namespaces=MAVEN) for name in ('groupId', 'artifactId', 'version', 'scope')]
+                 for item in project.iterfind('m:dependencies/m:dependency', MAVEN)]
+        self.assertEqual(found, [['androidx.media3', 'media3-common', '1.11.1-ysc', 'compile'],
+                                 ['com.google.guava', 'guava', '33.3.1-android', 'runtime']])
+        excluded = project.find('m:dependencies/m:dependency[2]/m:exclusions/m:exclusion', MAVEN)
+        self.assertEqual(excluded.findtext('m:artifactId', namespaces=MAVEN), 'checker-qual')
+
+
+class RepositoryTests(unittest.TestCase):
+    def setUp(self):
+        self.modules = build_media3.MODULES
+        build_media3.MODULES = ['lib-ui']
+        self.addCleanup(setattr, build_media3, 'MODULES', self.modules)
+
+    def test_packed_modules_are_laid_out_as_a_maven_repository(self):
+        with tempfile.TemporaryDirectory() as work:
+            source = packed(work, {'lib-ui': 'api project :lib-common\n', 'lib-common': ''})
+            repo = pathlib.Path(work) / 'repo'
+            names = build_media3.assemble(source, repo, {'version': '1.11.1-ysc'})
+            self.assertEqual(names, ['media3-common', 'media3-ui'])
+            folder = repo / 'androidx/media3/media3-ui/1.11.1-ysc'
+            self.assertEqual((folder / 'media3-ui-1.11.1-ysc.aar').read_bytes(), b'lib-ui')
+            self.assertIn('<artifactId>media3-common</artifactId>', (folder / 'media3-ui-1.11.1-ysc.pom').read_text())
+            self.assertEqual(build_media3.read_marker(repo), {'version': '1.11.1-ysc', 'packages': names})
+
+    def test_a_wanted_module_that_was_not_packed_stops_the_build(self):
+        with tempfile.TemporaryDirectory() as work:
+            with self.assertRaises(build_media3.BuildError):
+                build_media3.assemble(packed(work, {'lib-common': ''}), pathlib.Path(work) / 'repo', {'version': '1'})
+
+    def test_a_dependency_that_was_not_packed_stops_the_build(self):
+        with tempfile.TemporaryDirectory() as work:
+            with self.assertRaises(build_media3.BuildError):
+                build_media3.assemble(packed(work, {'lib-ui': 'api project :lib-common\n'}), pathlib.Path(work) / 'repo',
+                                      {'version': '1'})
+
+
+class FreshnessTests(unittest.TestCase):
+    def state(self, media3):
+        return {'version': build_media3.release_version(media3), 'sourceSha256': build_media3.source_state(media3, LOCK),
+                'recipeSha256': 'recipe', 'modules': ['lib-ui'], 'native': build_media3.native_state(media3)}
+
+    def test_the_tree_is_found_as_given_then_environment_then_local_properties(self):
+        root = pathlib.Path('/project')
+        local = {'media3.dir': '/local/media', 'media3.repo': 'local-repo'}
+        self.assertEqual(build_media3.locations(environ={}, local={}, root=root),
+                         (root / '.dependencies/media', root / '.dependencies/media3-repo'))
+        self.assertEqual(build_media3.locations(environ={}, local=local, root=root),
+                         (pathlib.Path('/local/media'), root / 'local-repo'))
+        environ = {'MEDIA3_DIR': '/env/media', 'MEDIA3_REPO': '/env/repo'}
+        self.assertEqual(build_media3.locations(environ=environ, local=local, root=root),
+                         (pathlib.Path('/env/media'), pathlib.Path('/env/repo')))
+        self.assertEqual(build_media3.locations('/given/media', '', environ, local, root),
+                         (pathlib.Path('/given/media'), pathlib.Path('/env/repo')))
+
+    def test_a_repository_built_from_this_tree_is_fresh(self):
+        with tempfile.TemporaryDirectory() as work:
+            media3 = tree(work)
+            built = json.loads(json.dumps(self.state(media3)))
+            self.assertEqual(build_media3.stale_reasons(built, self.state(media3), '1.11.1-ysc'), [])
+            self.assertEqual(len(build_media3.stale_reasons(None, self.state(media3), '1.11.1-ysc')), 1)
+
+    def test_each_change_after_the_build_is_named(self):
+        with tempfile.TemporaryDirectory() as work:
+            media3 = tree(work)
+            built = self.state(media3)
+            self.assertIn('1.12.0-ysc', build_media3.stale_reasons(built, built, '1.12.0-ysc')[0])
+            (media3 / 'libraries/common/Format.java').write_text('class Format { int id; }', encoding='utf-8')
+            self.assertEqual(build_media3.stale_reasons(built, self.state(media3), '1.11.1-ysc'), ['Media3 源码变了'])
+            built = self.state(media3)
+            (media3 / 'libraries/mpvplayer/src/main/jniLibs/arm64-v8a/libmpv.so').write_bytes(b'newer mpv')
+            self.assertIn('原生库变了', build_media3.stale_reasons(built, self.state(media3), '1.11.1-ysc')[0])
+            self.assertIn('打包方式变了', build_media3.stale_reasons(built, dict(built, recipeSha256='other'), '1.11.1-ysc')[0])
+            self.assertIn('打包方式变了', build_media3.stale_reasons(built, dict(built, modules=['lib-common']), '1.11.1-ysc')[0])
+
+    def test_a_tree_without_native_libraries_says_so(self):
+        with tempfile.TemporaryDirectory() as work:
+            self.assertEqual(build_media3.native_state(tree(work, native=False)), {'kind': 'ci-stub', 'files': {}})
+        with tempfile.TemporaryDirectory() as work:
+            state = build_media3.native_state(tree(work))
+            self.assertEqual(state['kind'], 'decoder-ffmpeg-consumer')
+            self.assertEqual(list(state['files']), ['libraries/mpvplayer/src/main/jniLibs/arm64-v8a/libmpv.so'])
+
+    def test_a_release_needs_fresh_packages_with_native_libraries(self):
+        with tempfile.TemporaryDirectory() as work:
+            repo = pathlib.Path(work) / 'repo'
+            repo.mkdir()
+            self.assertIn('不是准备好的 Media3 目录', build_media3.release_problems(pathlib.Path(work) / 'none', repo)[0])
+            media3 = tree(work)
+            self.assertIn('python scripts/build_media3.py', build_media3.release_problems(media3, repo)[0])
+            (repo / build_media3.MARKER).write_text(json.dumps(build_media3.fingerprint(media3)), encoding='utf-8')
+            self.assertEqual(build_media3.release_problems(media3, repo), [])
+        with tempfile.TemporaryDirectory() as work:
+            media3, repo = tree(work, native=False), pathlib.Path(work) / 'repo'
+            repo.mkdir()
+            (repo / build_media3.MARKER).write_text(json.dumps(build_media3.fingerprint(media3)), encoding='utf-8')
+            self.assertIn('没有导入原生库', build_media3.release_problems(media3, repo)[0])
+
+
+class ProjectTests(unittest.TestCase):
+    def test_the_app_and_the_benchmark_ask_for_the_version_built_here(self):
+        wanted = build_media3.wanted_version()
+        self.assertTrue(wanted.endswith(build_media3.SUFFIX))
+        benchmark = (ROOT / 'scripts/engine-benchmark/build.gradle').read_text(encoding='utf-8')
+        self.assertEqual(set(re.findall(r"androidx\.media3:media3-[a-z-]+:([^']+)'", benchmark)), {wanted})
+
+    def test_every_module_the_app_names_is_packed(self):
+        catalog = (ROOT / 'gradle/libs.versions.toml').read_text(encoding='utf-8')
+        named = set(re.findall(r'group = "androidx\.media3", name = "(media3-[a-z-]+)"', catalog))
+        self.assertTrue(named)
+        self.assertLessEqual(named, {build_media3.artifact_id(module) for module in build_media3.MODULES})
+
+    def test_media3_is_built_by_its_own_wrapper_with_the_recipe(self):
+        with tempfile.TemporaryDirectory() as work:
+            media3 = pathlib.Path(work)
+            with self.assertRaises(build_media3.BuildError):
+                build_media3.gradle_command(media3, media3 / 'packed')
+            for name in ('gradlew', 'gradlew.bat'):
+                (media3 / name).write_text('', encoding='utf-8')
+            command = build_media3.gradle_command(media3, media3 / 'packed')
+            self.assertIn(str(build_media3.INIT_SCRIPT), command)
+            self.assertIn('-Dysc.modules=' + ','.join(build_media3.MODULES), command)
+            self.assertIn('yscMedia3Packages', command)
+
+
+if __name__ == '__main__':
+    unittest.main()

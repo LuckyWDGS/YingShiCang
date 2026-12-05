@@ -1,14 +1,20 @@
 pluginManagement {
-    def props = new Properties()
-    file('../../local.properties').withInputStream { props.load(it) }
-    includeBuild((System.getenv('MEDIA3_DIR') ?: props.getProperty('media3.dir')) + '/build-logic-settings')
     repositories { gradlePluginPortal(); mavenCentral(); google() }
 }
-plugins { id 'gradlebuild.media3-settings-logic' }
-dependencyResolutionManagement {
-    repositories { mavenCentral(); google() }
-}
+// The same Media3 packages as the product (scripts/build_media3.py; ../../settings.gradle).
 def props = new Properties()
-file('../../local.properties').withInputStream { props.load(it) }
-includeMedia3.execute(file(System.getenv('MEDIA3_DIR') ?: props.getProperty('media3.dir')))
+def propsFile = file('../../local.properties')
+if (propsFile.exists()) propsFile.withInputStream { props.load(it) }
+def named = new File(System.getenv('MEDIA3_REPO') ?: props.getProperty('media3.repo', '.dependencies/media3-repo'))
+def media3Repo = named.isAbsolute() ? named : new File(file('../..'), named.path)
+dependencyResolutionManagement {
+    repositories {
+        exclusiveContent {
+            forRepository { maven { url = media3Repo.toURI() } }
+            filter { includeGroup 'androidx.media3' }
+        }
+        mavenCentral()
+        google()
+    }
+}
 rootProject.name = 'EngineBenchmark'
