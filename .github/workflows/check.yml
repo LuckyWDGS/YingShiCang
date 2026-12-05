@@ -152,17 +152,25 @@ jobs:
           keytool -genkeypair -keystore "$RUNNER_TEMP/temp.jks" -storepass temp-pass -keypass temp-pass -alias temp \
             -keyalg RSA -keysize 2048 -validity 2 -dname "CN=temporary CI key"
           export YSC_KEYSTORE="$RUNNER_TEMP/temp.jks" YSC_KEY_ALIAS=temp YSC_STORE_PASSWORD=temp-pass YSC_KEY_PASSWORD=temp-pass
-          list() {
-            for apk in "$1"/app/build/outputs/apk/leanback/release/*.apk; do
-              echo "APK $(basename "$apk") $(stat -c %s "$apk")"
-              unzip -lv "$apk" | awk 'NR>3 && NF==8 {print $1, $7, $8}' | sort -k3
-            done
+          aapt2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          describe() {
+            apk="$1/app/build/outputs/apk/leanback/release/leanback-arm64_v8a.apk"
+            map="$1/app/build/outputs/mapping/leanbackRelease/mapping.txt"
+            "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" > "$RUNNER_TEMP/$2.manifest"
+            grep -E '^[^ #].* -> .*:$' "$map" | sed 's/ -> .*//' | sort > "$RUNNER_TEMP/$2.classes"
+            grep -E '^    ' "$map" | grep -v '^    #' | sed -E 's/^ +([0-9]+:[0-9]+:)?//; s/(:[0-9]+)*  *-> .*$//' | sort -u > "$RUNNER_TEMP/$2.members"
+            wc -l "$RUNNER_TEMP/$2.manifest" "$RUNNER_TEMP/$2.classes" "$RUNNER_TEMP/$2.members"
+            sha256sum "$RUNNER_TEMP/$2.manifest" "$RUNNER_TEMP/$2.classes" "$RUNNER_TEMP/$2.members"
           }
           ./gradlew :app:assembleLeanbackRelease --console=plain -q
-          echo "APKHEADBEGIN"; list .; echo "APKHEADEND"
           git worktree add "$RUNNER_TEMP/base" HEAD^1
           (cd "$RUNNER_TEMP/base" && ./gradlew :app:assembleLeanbackRelease --console=plain -q)
-          echo "APKBASEBEGIN"; list "$RUNNER_TEMP/base"; echo "APKBASEEND"
+          echo "CMPBEGIN"
+          describe . head; describe "$RUNNER_TEMP/base" base
+          for kind in manifest classes members; do
+            echo "== $kind"; diff "$RUNNER_TEMP/base.$kind" "$RUNNER_TEMP/head.$kind" | head -80 || true
+          done
+          echo "CMPEND"
           ./gradlew -p scripts/engine-benchmark assembleDebug --console=plain -q
 
       # Job logs need repository access to read; an annotation is public with the check run, so the reason a
