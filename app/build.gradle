@@ -64,6 +64,14 @@ android {
         resources {
             excludes += ["org/bouncycastle/pqc/legacy/picnic/*.properties"]
         }
+        // Native libraries are compressed inside the package and unpacked by the system at installation
+        // (user 2026-12-05). Stored uncompressed, as AGP does by default from minSdk 23, they were 74.6 MB of
+        // 3.6.11's 99 MB arm64 package; deflated they are about 33 MB, so the download is roughly half. The
+        // price is storage: the device keeps the smaller package and the unpacked libraries, about 30 MB
+        // more than before. -PstoredNativeLibs builds the old way for comparison.
+        jniLibs {
+            useLegacyPackaging = !project.hasProperty('storedNativeLibs')
+        }
     }
 
     signingConfigs {
