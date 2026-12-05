@@ -120,4 +120,4 @@ Each rule is a user decision or a fixed regression; `docs/开发记录.md` has t
 ## Open
 
 - What is not yet verified, not explained or not looked into (a TV, a mainland line for the update mirror, a real plugin abort, the danmaku search, playback that is fast one time and slow the next, the Python warm-up) is listed at the top of `docs/开发记录.md` under "Open". Read it before calling something verified; add to it there, not here.
-- Two decisions stand among them: MPV's certificate list (`app/src/main/assets/cacert.pem`, Mozilla's of 2026-02-11) is left as it is, and jsoup stays in 1.24 (1.24.1, user 2026-12-05; 1.25 changes what selectors return). The reasons are in that list.
+- Two decisions stand among them: MPV's certificate list (`app/src/main/assets/cacert.pem`, Mozilla's of 2026-02-11) is left as it is, and jsoup stays in 1.24 (1.24.1, user 2026-12-05; 1.25 changes what selectors return; only a debug package's plugins run on the app's jsoup, a published one renames it). The reasons are in that list.
