@@ -34,7 +34,7 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
     private final List<Episode> mItems;
     private final int maxWidth;
     private int columnCount = EpisodeGridView.DEFAULT_COLUMN_COUNT;
-    private EpisodeRanges ranges = EpisodeRanges.of(0, columnCount);
+    private EpisodeRanges ranges = EpisodeRanges.of(0);
     private int range;
     private int nextFocusDown;
     private int nextFocusUp;
@@ -47,18 +47,18 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
         maxWidth = ResUtil.getScreenWidth() - ResUtil.dp2px(48);
     }
 
-    /** Shows the line, opened on the range of the playing episode. Set the column count first: a range is five rows. */
+    /** Shows the line, opened on the range of the playing episode. */
     public void addAll(List<Episode> items) {
         mAll.clear();
         mAll.addAll(items);
-        ranges = EpisodeRanges.of(mAll.size(), columnCount);
+        ranges = EpisodeRanges.of(mAll.size());
         range = getPlayingRange();
         showItems();
     }
 
     public void clear() {
         mAll.clear();
-        ranges = EpisodeRanges.of(0, columnCount);
+        ranges = EpisodeRanges.of(0);
         range = 0;
         showItems();
     }

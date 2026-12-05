@@ -2,25 +2,24 @@ package com.fongmi.android.tv.ui.episode;
 
 /**
  * How a line's episodes are cut into ranges (1-30, 31-60 …) and how many columns their labels need
- * (user 2026-11-29). A range is five rows of the grid, so a range never starts in the middle of a row;
- * past twelve ranges a range doubles until twelve are enough. A line of up to two screens of the grid
- * (eight rows: 48 episodes in six columns, 16 files in two) has no ranges: the row of ranges takes one of
- * the four rows on screen, and on LDPlayer 12 files came out as 1-10 and 11-12.
+ * (user 2026-11-29). The rule counts episodes, not rows of the grid (user 2026-12-05): a range was five
+ * rows, so 30 long-named episodes in two columns came out as 1-10, 11-20 and 21-30, and "只有30集那种不需要分集".
+ * A line of up to fifty episodes has no ranges, whatever its columns; a longer one has ranges of thirty,
+ * doubled until twelve are enough.
  * Labels count places in the list as it is shown, so a reversed list reads 395-366.
  */
 public record EpisodeRanges(int count, int size) {
 
-    static final int ROWS = 5;
+    // A line of up to this many episodes is shown whole: an ordinary series is not cut up.
+    static final int WHOLE = 50;
+    static final int SIZE = 30;
     static final int MAX_RANGES = 12;
-    // Rows of a line that is still shown whole: two screens of four rows.
-    static final int WHOLE_ROWS = 8;
     // Three columns went (user 2026-11-29): a long label was cut there and had to be focused to be read.
     private static final int[] COLUMNS = {6, 4, 2};
 
-    public static EpisodeRanges of(int count, int columns) {
-        columns = Math.max(1, columns);
-        if (count <= columns * WHOLE_ROWS) return new EpisodeRanges(Math.max(0, count), Math.max(1, count));
-        int size = columns * ROWS;
+    public static EpisodeRanges of(int count) {
+        if (count <= WHOLE) return new EpisodeRanges(Math.max(0, count), Math.max(1, count));
+        int size = SIZE;
         while (ranges(count, size) > MAX_RANGES) size *= 2;
         return new EpisodeRanges(count, size);
     }
