@@ -1,4 +1,5 @@
-"""Run the repeatable local regression checks, including the three service test roots."""
+"""Run the repeatable local regression checks: Gradle, the three service test roots, the release script's tests,
+and the size of AGENTS.md."""
 import argparse
 import os
 from pathlib import Path
@@ -6,6 +7,17 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+# Codex reads the first 32 KiB of AGENTS.md and drops the rest without saying so (project_doc_max_bytes). On
+# 2026-12-05 the file was 38.9 KB and the cut fell inside the device-safety rules. History and evidence belong
+# in docs/开发记录.md.
+AGENTS_LIMIT = 32 * 1024
+
+
+def agents_fits():
+    size = (ROOT / 'AGENTS.md').stat().st_size
+    if size > AGENTS_LIMIT:
+        print(f'AGENTS.md is {size} bytes, over the {AGENTS_LIMIT} Codex reads: move history to docs/开发记录.md')
+    return size <= AGENTS_LIMIT
 
 
 def main():
@@ -21,8 +33,9 @@ def main():
     commands = [[gradle, *tasks, '--console=plain', *(['--offline'] if args.offline else [])],
                 [sys.executable, '-m', 'unittest', 'discover', '-s', 'service', '-v'],
                 [sys.executable, '-m', 'unittest', 'discover', '-s', 'service/aliyun_fc', '-v'],
-                [sys.executable, '-m', 'unittest', 'discover', '-s', 'service/update_mirror', '-v']]
-    failed = False
+                [sys.executable, '-m', 'unittest', 'discover', '-s', 'service/update_mirror', '-v'],
+                [sys.executable, '-m', 'unittest', 'discover', '-s', 'scripts', '-v']]
+    failed = not agents_fits()
     for command in commands:
         result = subprocess.run(command, cwd=ROOT)
         failed |= result.returncode != 0

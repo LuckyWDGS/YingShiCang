@@ -110,7 +110,7 @@
 | --- | --- |
 | `app` | 应用本体；`leanback` 为电视版，`mobile` 为手机版，`main` 为共用代码 |
 | `catvod` / `quickjs` / `chaquo` | Java、JavaScript、Python 站源插件的运行环境 |
-| `scripts` | 依赖准备、统一检查、模拟器验证、发版清单生成 |
+| `scripts` | 依赖准备、统一检查、模拟器验证、发版脚本和清单生成 |
 | `service` | 日志接收服务；更新镜像的同步脚本（把 GitHub Release 复制到 Cloudflare R2） |
 | `docs` | 构建、发版与部署文档 |
 
