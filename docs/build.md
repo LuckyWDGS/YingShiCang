@@ -91,4 +91,4 @@ GitHub 发版流程：
 python service/receiver.py --storage .codex/session/server-data --artifacts .codex/session/releases
 ```
 
-模拟器调试包的日志接口可配置 `http://10.0.2.2:8765/logs`；正式日志接口要求 HTTPS。应用更新在所有构建中只连 GitHub 官方主机，不能用本地接收器测试；要测更新流程，用低于最新正式版的版本号打调试包（例如 `-PappVersionName=3.6.0 -PappVersionCode=113`），它会把 GitHub 上的最新版当作新版本。该接收器是本地验收服务：云端部署需要 HTTPS 入口、短期上传凭据或服务端配对、限流、访问控制与运维配置，不能把本地无认证模式直接暴露到公网。正式日志接收服务见[阿里云部署说明](日志上传-阿里云OSS部署.md)。
+模拟器调试包的日志接口可配置 `http://10.0.2.2:8765/logs`；正式日志接口要求 HTTPS。应用更新只连 GitHub 官方主机和构建时写入的更新镜像地址（必须是 HTTPS），不能用本地接收器测试；要测更新流程，用低于最新正式版的版本号打包（例如 `-PappVersionName=3.6.0 -PappVersionCode=113`），它会把最新正式版当作新版本。要测镜像这条路，再加 `-PupdateMirrorUrl=https://...` 指向要测的地址；`-PupdateMirrorUrl=` 留空则这个包只连 GitHub。该接收器是本地验收服务：云端部署需要 HTTPS 入口、短期上传凭据或服务端配对、限流、访问控制与运维配置，不能把本地无认证模式直接暴露到公网。正式日志接收服务见[阿里云部署说明](日志上传-阿里云OSS部署.md)。
