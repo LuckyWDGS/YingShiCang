@@ -4,7 +4,7 @@
 
 - Use the codex-session-continuity skill when available. Keep local memory under `.codex/session/`; it is ignored by Git.
 - Read `HANDOFF.md`, `PROJECT.md` and `TASK.md` there when present. Read `ASSETS.md` for design references and `DEBUG_SCREENSHOTS.md` for runtime evidence.
-- If local memory is absent, start with `README.md`, `docs/build.md` and `docs/短剧漫剧独立分类-2026-10-10.md`.
+- If local memory is absent, start with `README.md`, `docs/build.md` and `docs/archive/短剧漫剧独立分类-2026-10-10.md`.
 - `docs/开发记录.md` holds the full per-release history this file used to carry (implementation details, measurements, what was and was not verified, user decisions with dates). Look there for why a rule below exists; this file keeps only the rules in force. Add each release's detailed entry there, not here.
 - Verify remembered state against source and Git status. Update HANDOFF before completing or pausing project work.
 - Preserve user configuration, databases, all preferences and disabled-source choices. Exclude private URLs, credentials, raw logs, session data, APKs and local design/QA artifacts from Git.
