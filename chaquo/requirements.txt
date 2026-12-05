@@ -1,7 +1,24 @@
-lxml
-ujson
-pyquery
-requests
-cachetools
-pycryptodome
-beautifulsoup4
+# The Python packages source plugins run on, pinned to what 3.6.11 shipped (read from both released packages,
+# 2026-12-05). Without versions every build took whatever was newest that day, so a release could change a
+# plugin's parser or HTTP client with no change in this repository. Raise a version on purpose, build, and try
+# a Python source before releasing. lxml, pycryptodome and ujson come from Chaquopy's own package index and
+# exist only in the versions it has built.
+beautifulsoup4==4.15.0
+cachetools==7.3.3
+lxml==5.3.0
+pycryptodome==3.21.0
+pyquery==2.1.0
+requests==2.34.2
+ujson==5.11.0
+
+# What the packages above bring with them.
+certifi==2026.11.20
+chaquopy-libcxx==180000
+chaquopy-libxml2==2.9.8
+chaquopy-libxslt==1.1.32
+charset-normalizer==3.5.3
+cssselect==1.5.0
+idna==3.20
+soupsieve==2.10
+typing-extensions==4.16.0
+urllib3==2.8.0
