@@ -55,7 +55,6 @@ import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.custom.CustomRowPresenter;
 import com.fongmi.android.tv.ui.custom.CustomSelector;
-import com.fongmi.android.tv.ui.custom.CustomTitleView;
 import com.fongmi.android.tv.ui.dialog.SiteDialog;
 import com.fongmi.android.tv.ui.presenter.FuncPresenter;
 import com.fongmi.android.tv.ui.presenter.HeaderPresenter;
@@ -83,16 +82,14 @@ import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
-import java.util.Optional;
 
 import okhttp3.Call;
 import okhttp3.Response;
 import java.io.IOException;
 import java.util.Map;
 
-public class HomeActivity extends BaseActivity implements CustomTitleView.Listener, VodPresenter.OnClickListener, FuncPresenter.OnClickListener, HistoryPresenter.OnClickListener {
+public class HomeActivity extends BaseActivity implements com.fongmi.android.tv.impl.SiteListener, VodPresenter.OnClickListener, FuncPresenter.OnClickListener, HistoryPresenter.OnClickListener {
 
     private static final DiffCallback<Object> HISTORY_DIFF = new DiffCallback<>() {
         @Override public boolean areItemsTheSame(@NonNull Object oldItem, @NonNull Object newItem) {
@@ -165,14 +162,12 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         setViewModel();
         setFunc();
         initConfig();
-        setTitle();
         setLogo();
         discovery = new com.fongmi.android.tv.ui.custom.HomeDiscovery(this, mBinding, this::renderDiscovery, this::getHistory);
     }
 
     @Override
     protected void initEvent() {
-        mBinding.title.setListener(this);
         mBinding.recycler.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override public void onScrolled(@NonNull RecyclerView recycler, int dx, int dy) {
                 if (dy > 0 && discovery != null) recycler.post(() -> discovery.loadNearEnd());
@@ -277,18 +272,6 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         }
     }
 
-    private void setTitle() {
-        // Until the config loads there is no home site, so the title showed the config's name and
-        // switched to the site's a few seconds later (user 2026-10-25: the text changed on entering
-        // Home). The site name this config showed last time fills the gap.
-        String key = "home_title_" + getConfig().getId(), home = getHome().getName();
-        if (!TextUtils.isEmpty(home)) com.github.catvod.utils.Prefers.put(key, home);
-        else home = com.github.catvod.utils.Prefers.getString(key);
-        List<String> items = Arrays.asList(home, getConfig().getName(), getString(R.string.app_name));
-        Optional<String> optional = items.stream().filter(s -> !TextUtils.isEmpty(s)).findFirst();
-        optional.ifPresent(s -> mBinding.title.setText(s));
-    }
-
     private void initConfig() {
         // Start from the saved copy when there is a recent one; the address is checked in the background.
         VodConfig.get().init().preferSaved().load(getCallback());
@@ -355,8 +338,6 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     }
 
     private void setFocus() {
-        mBinding.title.setSelected(true);
-        App.post(() -> mBinding.title.setFocusable(true), 500);
         if (mInitialFocus && !mBinding.recycler.isInTouchMode()) mBinding.recycler.requestFocus();
         mInitialFocus = false;
     }
@@ -609,7 +590,6 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
                 if (discovery != null) discovery.configChanged();
                 getVideo();
                 if (discovery != null) discovery.configReady();
-                setTitle();
                 if (mResumed) com.fongmi.android.tv.resource.SourceWarmup.resume();
                 break;
             case HISTORY:
@@ -726,14 +706,9 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         return true;
     }
 
-    @Override
-    public void showDialog() {
+    /** The home source list: the Menu key opens it (Settings has it too); the title that did is gone (user 2026-12-05). */
+    private void showDialog() {
         SiteDialog.create().show(this);
-    }
-
-    @Override
-    public void onRefresh() {
-        getVideo();
     }
 
     @Override
@@ -747,12 +722,6 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         if (KeyUtil.isActionDown(event)) cancelHistoryFocus(true);
         if (KeyUtil.isMenuKey(event)) showDialog();
         if (discovery != null && discovery.upFromCards(event)) return true;
-        // Down from the title lands on the open tab (主页 where the title shows), not the first card (user 2026-10-25).
-        if (KeyUtil.isActionDown(event) && KeyUtil.isDownKey(event) && getCurrentFocus() == mBinding.title && discovery != null) {
-            discovery.focusCurrentTab();
-            mBinding.title.playSoundEffect(android.view.SoundEffectConstants.NAVIGATION_DOWN);
-            return true;
-        }
         return super.dispatchKeyEvent(event);
     }
 
