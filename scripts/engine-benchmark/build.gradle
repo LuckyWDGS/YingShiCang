@@ -16,8 +16,8 @@ android {
     }
 }
 dependencies {
-    implementation 'androidx.media3:media3-exoplayer:1.11.1'
-    implementation 'androidx.media3:media3-exoplayer-hls:1.11.1'
-    implementation 'androidx.media3:media3-mpvplayer:1.11.1'
-    implementation 'androidx.media3:media3-decoder-ffmpeg:1.11.1'
+    implementation 'androidx.media3:media3-exoplayer:1.11.1-ysc'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.11.1-ysc'
+    implementation 'androidx.media3:media3-mpvplayer:1.11.1-ysc'
+    implementation 'androidx.media3:media3-decoder-ffmpeg:1.11.1-ysc'
 }

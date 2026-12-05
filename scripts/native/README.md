@@ -33,7 +33,10 @@ python3 scripts/sync_media3_native.py --producer /path/to/new-producer \
 The import verifies ELF ABI, SONAME, shared dependencies, MPV JNI exports and
 16 KiB segment alignment before replacing files, and backs up existing libraries.
 Set `media3.dir` in ignored `local.properties` (or `MEDIA3_DIR`) to the prepared
-Media3 directory. FFmpeg is packaged once as `libffmpeg.so`; the app's FFmpeg JNI
+Media3 directory, then run `python scripts/build_media3.py`: the app reads Media3 as
+packages built from that directory, with the libraries inside them, so an import
+reaches the app only through a new run (`scripts/release.py check` refuses packages
+older than the libraries). FFmpeg is packaged once as `libffmpeg.so`; the app's FFmpeg JNI
 renderer and MPV share this library. Do not mix it with the former split libraries.
 
 Successful compilation establishes build compatibility. Device decoder-path,
@@ -48,4 +51,4 @@ prepares Media3 and imports the result with `sync_media3_native.py`. The `media3
 (kept 30 days) holds the files the import writes under `libraries/` plus `native-build.json`.
 To use it, back up the same folders of the local Media3 checkout (`decoder_ffmpeg/src/main/jniLibs`,
 `ffmpeg/include`, `renderer-sdk`, `resources`, `mpvplayer/src/main/jniLibs`), then copy the
-artifact's `libraries/` over it. A green run proves the build only; device gates above still apply.
+artifact's `libraries/` over it and run `python scripts/build_media3.py`. A green run proves the build only; device gates above still apply.
