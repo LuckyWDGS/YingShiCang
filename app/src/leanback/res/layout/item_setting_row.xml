@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- A settings row: its name, then what it stands at: a value, a switch, or the arrow of a row that opens something.
+     What the row is for is said in the panel on the right while the remote is on it. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" style="@style/SettingHomeRow">
-    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-        <TextView android:id="@+id/label" style="@style/SettingHomeLabel"/>
-        <TextView android:id="@+id/hint" style="@style/SettingHomeDescription"/>
-    </LinearLayout>
+    <TextView android:id="@+id/label" style="@style/SettingHomeLabel"/>
     <TextView android:id="@+id/value" style="@style/SettingHomeValue"/>
-    <TextView android:id="@+id/tag" android:layout_width="wrap_content" android:layout_height="26dp" android:layout_marginStart="10dp" android:paddingStart="8dp" android:paddingEnd="10dp" android:gravity="center_vertical" android:background="@drawable/home_update_pill" android:drawablePadding="4dp" android:includeFontPadding="false" android:singleLine="true" android:textColor="#141414" android:textSize="13sp" android:textStyle="bold" android:visibility="gone"/>
-    <TextView android:id="@+id/toggle" android:layout_width="wrap_content" android:layout_height="26dp" android:layout_marginStart="12dp" android:minWidth="40dp" android:paddingStart="10dp" android:paddingEnd="10dp" android:gravity="center" android:background="@drawable/setting_home_toggle" android:includeFontPadding="false" android:textColor="@color/setting_home_toggle_text" android:textSize="14sp" android:visibility="gone"/>
-    <TextView android:id="@+id/arrow" android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="22sp" android:gravity="end" android:includeFontPadding="false" android:visibility="gone"/>
+    <TextView android:id="@+id/tag" android:layout_width="wrap_content" android:layout_height="24dp" android:layout_marginStart="10dp" android:paddingStart="8dp" android:paddingEnd="10dp" android:gravity="center_vertical" android:background="@drawable/home_update_pill" android:drawablePadding="4dp" android:includeFontPadding="false" android:singleLine="true" android:textColor="#141414" android:textSize="13sp" android:textStyle="bold" android:visibility="gone"/>
+    <View android:id="@+id/toggle" android:layout_width="38dp" android:layout_height="22dp" android:layout_marginStart="12dp" android:background="@drawable/setting_home_switch" android:visibility="gone"/>
+    <ImageView android:id="@+id/arrow" android:layout_width="16dp" android:layout_height="16dp" android:layout_marginStart="8dp" android:src="@drawable/ic_setting_chevron" android:alpha="0.7" android:importantForAccessibility="no" android:visibility="gone"/>
 </LinearLayout>

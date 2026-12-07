@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- The 开/关 tag at the end of a switch row: selected = on. Greys only, as the cinema theme has no accent colour. -->
-<selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:state_selected="true"><shape><solid android:color="#4A4A4A"/><corners android:radius="7dp"/></shape></item>
-    <item><shape><solid android:color="#262626"/><corners android:radius="7dp"/></shape></item>
-</selector>

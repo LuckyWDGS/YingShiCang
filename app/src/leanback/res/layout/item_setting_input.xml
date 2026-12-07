@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The one field among the settings rows: the address 测试输入的媒体地址 samples. -->
+<EditText xmlns:android="http://schemas.android.com/apk/res/android" style="@style/SettingHomeInput" android:importantForAutofill="no"/>
