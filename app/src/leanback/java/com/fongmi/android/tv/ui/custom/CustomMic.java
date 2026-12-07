@@ -119,13 +119,23 @@ public class CustomMic extends AppCompatImageView {
 
     public void stop() {
         if (mRecognizer == null) return;
-        mRecognizer.stopListening();
+        try {
+            mRecognizer.stopListening();
+        } catch (Exception ignored) {
+            // As in destroy(): the box's recognition service may never have been bound.
+        }
         updateUI(false);
     }
 
     public void destroy() {
         if (mRecognizer != null) {
-            mRecognizer.destroy();
+            try {
+                // A box whose recognition service is declared but cannot be bound (Phicomm, Android 7.1.2,
+                // 2026-12-06): destroy() unbinds a connection that was never registered and throws
+                // "Service not registered", which took the app down when the search page closed.
+                mRecognizer.destroy();
+            } catch (Exception ignored) {
+            }
             mRecognizer = null;
         }
         if (mLauncher != null) {

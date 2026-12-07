@@ -972,6 +972,7 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
 
     @Override
     public void onFind(String number) {
+        if (isFinishing() || isDestroyed()) return;
         mBinding.widget.digital.setVisibility(View.GONE);
         setPosition(LiveConfig.get().findByChannelNumber(number, mGroupAdapter.unmodifiableList()));
     }
@@ -1067,6 +1068,7 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     @Override
     protected void onDestroy() {
         mClock.release();
+        mKeyDown.release();
         Source.get().exit();
         App.removeCallbacks(mR0, mR1, mR2, mR3, mR4, mHideStaleFrame);
         super.onDestroy();
