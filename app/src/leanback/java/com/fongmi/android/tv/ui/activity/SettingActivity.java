@@ -445,7 +445,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
                 TextView label = new TextView(this, null, 0, R.style.SettingHomeGroup);
                 label.setText(row.name);
                 LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                params.setMargins(ResUtil.dp2px(2), ResUtil.dp2px(item.rows.indexOf(row) == 0 ? 0 : 8), 0, ResUtil.dp2px(8));
+                params.setMargins(ResUtil.dp2px(2), ResUtil.dp2px(item.rows.indexOf(row) == 0 ? 0 : 10), 0, ResUtil.dp2px(10));
                 item.group.addView(row.view = label, params);
                 continue;
             }
@@ -473,6 +473,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
                 if (!focused) return;
                 described = row;
                 describe();
+                view.post(() -> showHeading(item, view));
             });
             row.view.setOnKeyListener((view, code, event) -> onRowKey(item, row, code, event));
             item.group.addView(row.view);
@@ -579,7 +580,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         for (int i = 0; i < nav.length; i++) {
             final int tab = i;
             navIcons[i] = ContextCompat.getDrawable(this, NAV_ICONS[i]);
-            if (navIcons[i] != null) navIcons[i].setBounds(0, 0, ResUtil.dp2px(21), ResUtil.dp2px(21));
+            if (navIcons[i] != null) navIcons[i].setBounds(0, 0, ResUtil.dp2px(24), ResUtil.dp2px(24));
             nav[i].setCompoundDrawablesRelative(navIcons[i], null, null, null);
             nav[i].setOnFocusChangeListener((view, focused) -> {
                 if (!focused || switching) return;
@@ -686,6 +687,19 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     protected void onDestroy() {
         runner.cancel();
         super.onDestroy();
+    }
+
+    /**
+     * The rows no longer fit one screen everywhere (50dp each since 2026-12-07), and the scroll container brings in
+     * only the row that took the focus: coming back up, the group's heading above it, or the top of the page above
+     * the first row, stayed cut off. Brings that in too; the row is right under it and stays on screen.
+     */
+    private void showHeading(Page item, View row) {
+        if (!row.isFocused() || item.group == null) return;
+        int index = item.group.indexOfChild(row);
+        View above = index > 0 ? item.group.getChildAt(index - 1) : null;
+        int top = index <= 0 ? 0 : above != null && !above.isFocusable() && above.getVisibility() == View.VISIBLE ? item.group.getTop() + above.getTop() : -1;
+        if (top >= 0 && top < mBinding.sectionScroll.getScrollY()) mBinding.sectionScroll.smoothScrollTo(0, top);
     }
 
     private void fitShortScreen() {
