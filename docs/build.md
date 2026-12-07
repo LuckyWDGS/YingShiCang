@@ -4,7 +4,12 @@
 
 - JDK 21、Python 3.10、Android SDK（platform android-37.0、build-tools 36.0.0）、网络可访问 Gradle／Maven／Chaquopy。
 - 设置 `JAVA_HOME`、`ANDROID_HOME`、`PYTHON_BUILD`，或复制 `local.properties.example` 为未跟踪的 `local.properties` 填本机路径。
-- 运行 `python scripts/prepare_media.py` 准备经过 SHA-256 校验的官方 Media3 1.11.1 源码及本项目 FongMi 合并补丁；不会覆盖已有目录。原生库另按 [native 构建说明](../scripts/native/README.md) 编译双 ARM ABI，并用 `scripts/sync_media3_native.py` 校验和导入。本机用 WSL（Ubuntu 24.04）编译，源码目录放在 WSL 自己的文件系统里；也可在 GitHub 的 Actions 页手动运行 [.github/workflows/native.yml](../.github/workflows/native.yml)，产物 `media3-native` 覆盖到本地 Media3 目录前先备份同名目录。`MEDIA3_DIR` 或未跟踪的 `local.properties` 中 `media3.dir` 指向准备好的目录。
+- **Media3 在 WSL 里打包（2026-12-06 起）。** 应用不再把 Media3 源码并进自己的构建，而是读一个本地 Maven 目录里的包 `androidx.media3:media3-*:1.11.1-ysc`（原生库在包里），所以应用这边的 Android Gradle Plugin 和 Gradle 可以单独升级。打包用的工具和源码都放在 WSL（Ubuntu 24.04）自己的文件系统里，和原生库的编译在一处：`~/ysc/media3/` 下有 `jdk-21`（Eclipse Temurin，校验过 SHA-256）、`android-sdk`（从原生库构建目录拷来的 platform、build-tools 和同一个 NDK）、`tree`（Media3 目录）。不装系统级的东西，不需要 root。
+  - 第一次：在 WSL 里运行 `bash scripts/media3/wsl-setup.sh <原生库构建目录>`（即 [native 构建说明](../scripts/native/README.md) 里的 producer）。它装好上面三样；Media3 目录由 `scripts/prepare_media.py` 准备：经过 SHA-256 校验的官方 Media3 1.11.1 源码加本项目的 FongMi 合并补丁，已有目录不会被覆盖。
+  - 原生库：按 native 构建说明编译双 ARM ABI，用 `scripts/sync_media3_native.py` 校验并导入 `~/ysc/media3/tree`（`wsl-setup.sh` 结束时会打印 `--readelf` 要用的路径）。也可在 GitHub 的 Actions 页手动运行 [.github/workflows/native.yml](../.github/workflows/native.yml)，产物 `media3-native` 覆盖到 Media3 目录前先备份同名目录。
+  - Windows 这边在未跟踪的 `local.properties` 里写 `media3.dir=//wsl.localhost/Ubuntu-24.04/home/<用户>/ysc/media3/tree` 和 `media3.repo=<放包的目录>`（不写 `media3.repo` 时是检出目录下的 `.dependencies/media3-repo`；工作树各有各的 `local.properties`，要共用一份包就写绝对路径）。
+  - 打包：在 Windows 运行 `python scripts/build_media3.py`。`media3.dir` 指向 WSL 时，它把构建交给 WSL 里的 `scripts/media3/wsl-build.sh`，用 Media3 自带的 Gradle 构建，再把各模块的 AAR 按 Maven 仓库的格式写进 `media3.repo`（整个目录替换）。第一次要十几分钟（下载 Gradle 和依赖），之后几分钟。**导入原生库或改动 Media3 目录之后必须重新运行**，否则应用拿到的还是旧包；`python scripts/build_media3.py --check` 会说包和目录是否一致，`scripts/release.py check` 也会核对，并拒绝没有原生库的包。没有这个目录时应用的 Gradle 一开始就报错并提示运行它。
+  - 不用 WSL 也行：`media3.dir` 指向本机一个准备好的目录时，`build_media3.py` 就在本机用同样的方式构建（GitHub 的检查就是这样做的）。
 - 当前 MPV/FFmpeg 使用 NDK 30.0.16248370；其他原生模块还可能需要 NDK 28.2.13676358 和 CMake。不要把旧版分拆 FFmpeg 库与新版 `libffmpeg.so` 混装。
 
 ```powershell
@@ -21,7 +26,7 @@ python -m unittest discover -s service/update_mirror -v
 python -m unittest discover -s scripts -v
 ```
 
-**GitHub 自动检查（CI）**：[.github/workflows/check.yml](../.github/workflows/check.yml) 在推送到 `main` 和每个拉取请求（PR）时，于 GitHub 的 Ubuntu 机器上装 JDK 21、Python 3.10、Android platform 37 和 build-tools 36.0.0，用 `prepare_media.py` 准备 Media3 源码（放在检出目录之外，并缓存）。只经过 `prepare_media.py`、没导入原生库的 Media3 目录缺少 `decoder_ffmpeg` 的 `native-dependencies.properties`，Gradle 无法完成配置；CI 会写一个只含 `android.ndk.version` 的占位文件代替，然后运行 `python scripts/check.py`。失败时，Gradle 的「What went wrong」和失败的测试会写进检查注释，不登录也能看到。只改 `.md` 或 `docs/` 的 PR 也会有一次检查（`main` 要求它通过），但只核对 `AGENTS.md` 的大小，跳过构建和测试；直接推到 `main` 的纯文档提交不运行。也可在 GitHub 的 Actions 页手动运行。它不用任何密钥，不签名、不打包 APK、不编译 MPV/FFmpeg 原生库，也不碰设备，所以播放和界面仍要在雷电上实测。失败时测试报告作为 `test-reports` 附件保留 7 天。
+**GitHub 自动检查（CI）**：[.github/workflows/check.yml](../.github/workflows/check.yml) 在推送到 `main` 和每个拉取请求（PR）时，于 GitHub 的 Ubuntu 机器上装 JDK 21、Python 3.10、Android platform 37 和 build-tools 36.0.0，用 `prepare_media.py` 准备 Media3 源码（放在检出目录之外，并缓存）。只经过 `prepare_media.py`、没导入原生库的 Media3 目录缺少 `decoder_ffmpeg` 的 `native-dependencies.properties`，Media3 的 Gradle 无法完成配置；CI 会写一个只含 `android.ndk.version` 的占位文件代替，再用 `build_media3.py` 打出 Media3 包（同样缓存，`--check` 通过时跳过构建；包里没有原生库），然后运行 `python scripts/check.py`。失败时，Gradle 的「What went wrong」和失败的测试会写进检查注释，不登录也能看到。只改 `.md` 或 `docs/` 的 PR 也会有一次检查（`main` 要求它通过），但只核对 `AGENTS.md` 的大小，跳过构建和测试；直接推到 `main` 的纯文档提交不运行。也可在 GitHub 的 Actions 页手动运行。它不用任何密钥，不签名、不打包 APK、不编译 MPV/FFmpeg 原生库，也不碰设备，所以播放和界面仍要在雷电上实测。失败时测试报告作为 `test-reports` 附件保留 7 天。
 
 输出在 `app/build/outputs/apk/{leanback,mobile}/debug/`。两个 UI 构建目前使用相同包名，不应同机同时安装；切换测试安装覆盖前保存所需测试数据。
 
@@ -45,11 +50,12 @@ Debug 仅用于测试。Release 从 `YSC_KEYSTORE/YSC_KEY_ALIAS/YSC_STORE_PASSWO
 发版用 `scripts/release.py`（2026-12-05 起），版本号取自 `app/build.gradle`，先在那里和 README「最近更新」、`AGENTS.md` 里改成新版本并提交：
 
 ```powershell
-python scripts/release.py check      # 只检查：签名、日志接收地址、更新镜像地址、文档里的版本号、版本是否已发布
+python scripts/release.py check      # 只检查：签名、日志接收地址、更新镜像地址、Media3 包、文档里的版本号、版本是否已发布
 python scripts/release.py build      # 检查后构建正式包，产物放进 Release/<版本>/
 python scripts/release.py publish    # 把 Release/<版本>/ 发布到 GitHub，再同步更新镜像
 ```
 
+- `check` 和 `build` 还会核对 Media3 包：没生成过、生成之后 Media3 目录或原生库又变了、或者目录里根本没有导入原生库，都会停下并说明（先运行 `python scripts/build_media3.py`）。
 - `check` 和 `build` 缺任何一项都会列出来并停下，不会像以前那样悄悄打出一个只连 GitHub、或没有日志接收地址的包。签名、两个地址取自本检出或主检出里未跟踪的 `local.properties` 和 `r2-mirror.properties`（工作树里没有这两个文件时用主检出的），通过环境变量和 `-P` 交给 Gradle，不会打印。
 - `build` 构建完会在两个安装包的代码里找更新镜像地址和日志接收地址，找不到就报错；然后把安装包按发布文件名复制到主检出的 `Release/<版本>/`，把 `mapping.txt` 存到 `Release/<版本>/mapping/`，再运行下面的清单生成器核对签名并生成 `release-manifest.json`。
 - `build` 和 `publish` 之间在雷电上安装验证，把更新说明写到 `Release/<版本>/RELEASE_NOTES.md`，打标签 `v<版本>` 并推送。

@@ -21,19 +21,22 @@ cores=8 ./buildall.sh --arch arm64 mpv
 MPV_ANDROID_NATIVE_ONLY=1 cores=8 ./buildall.sh -n
 ```
 
-Prepare Media3 from its verified archive and overlay, then import both ABIs:
+Prepare Media3 from its verified archive and overlay, then import both ABIs. On this project's machine the
+Media3 tree lives in WSL beside the producer (`bash scripts/media3/wsl-setup.sh <producer>` prepares
+`~/ysc/media3/tree` with its own JDK and the producer's SDK and NDK, and prints the `--readelf` path):
 
 ```sh
 python3 scripts/prepare_media.py --destination /path/to/media
-python3 scripts/sync_media3_native.py --producer /path/to/new-producer \
-  --media /path/to/media --readelf /path/to/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf \
-  --backup /path/to/new-private-backup
+python3 scripts/sync_media3_native.py --producer /path/to/new-producer   --media /path/to/media --readelf /path/to/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf   --backup /path/to/new-private-backup
 ```
 
 The import verifies ELF ABI, SONAME, shared dependencies, MPV JNI exports and
 16 KiB segment alignment before replacing files, and backs up existing libraries.
-Set `media3.dir` in ignored `local.properties` (or `MEDIA3_DIR`) to the prepared
-Media3 directory. FFmpeg is packaged once as `libffmpeg.so`; the app's FFmpeg JNI
+Then run `python scripts/build_media3.py` (from Windows it hands the build to WSL when
+`media3.dir` in ignored `local.properties` names the tree there; `docs/build.md`): the app
+reads Media3 as packages built from that directory, with the libraries inside them, so an
+import reaches the app only through a new run (`scripts/release.py check` refuses packages
+older than the libraries). FFmpeg is packaged once as `libffmpeg.so`; the app's FFmpeg JNI
 renderer and MPV share this library. Do not mix it with the former split libraries.
 
 Successful compilation establishes build compatibility. Device decoder-path,
@@ -48,4 +51,4 @@ prepares Media3 and imports the result with `sync_media3_native.py`. The `media3
 (kept 30 days) holds the files the import writes under `libraries/` plus `native-build.json`.
 To use it, back up the same folders of the local Media3 checkout (`decoder_ffmpeg/src/main/jniLibs`,
 `ffmpeg/include`, `renderer-sdk`, `resources`, `mpvplayer/src/main/jniLibs`), then copy the
-artifact's `libraries/` over it. A green run proves the build only; device gates above still apply.
+artifact's `libraries/` over it and run `python scripts/build_media3.py`. A green run proves the build only; device gates above still apply.
