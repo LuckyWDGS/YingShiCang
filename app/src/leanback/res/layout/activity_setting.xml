@@ -3,192 +3,23 @@
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="@color/tv_theme_background" android:orientation="horizontal" android:padding="28dp">
     <LinearLayout android:layout_width="184dp" android:layout_height="match_parent" android:orientation="vertical">
-        <TextView android:id="@+id/settingsTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/setting_home_title" android:textSize="30sp" android:textColor="#F2F2F2" android:fontFamily="sans-serif-medium" />
-        <TextView android:id="@+id/settingsSubtitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:layout_marginBottom="26dp" android:text="@string/setting_home_subtitle" android:textSize="12sp" android:textColor="#AAAAAA"/>
-        <TextView android:id="@+id/navSources" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginBottom="8dp" android:paddingStart="16dp" android:paddingEnd="16dp" android:gravity="center_vertical" android:text="@string/setting_home_sources" android:textSize="16sp" android:textColor="#F2F2F2" android:background="@drawable/setting_home_item" android:focusable="true" android:clickable="true"/>
-        <TextView android:id="@+id/navPlayback" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginBottom="8dp" android:paddingStart="16dp" android:paddingEnd="16dp" android:gravity="center_vertical" android:text="@string/setting_home_playback" android:textSize="16sp" android:textColor="#F2F2F2" android:background="@drawable/setting_home_item" android:focusable="true" android:clickable="true"/>
-        <TextView android:id="@+id/navAppearance" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginBottom="8dp" android:paddingStart="16dp" android:paddingEnd="16dp" android:gravity="center_vertical" android:text="@string/setting_home_appearance" android:textSize="16sp" android:textColor="#F2F2F2" android:background="@drawable/setting_home_item" android:focusable="true" android:clickable="true"/>
-        <TextView android:id="@+id/navStorage" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginBottom="8dp" android:paddingStart="16dp" android:paddingEnd="16dp" android:gravity="center_vertical" android:text="@string/setting_home_storage" android:textSize="16sp" android:textColor="#F2F2F2" android:background="@drawable/setting_home_item" android:focusable="true" android:clickable="true"/>
-        <TextView android:id="@+id/navAbout" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginBottom="8dp" android:paddingStart="16dp" android:paddingEnd="16dp" android:gravity="center_vertical" android:text="@string/setting_home_about" android:textSize="16sp" android:textColor="#F2F2F2" android:background="@drawable/setting_home_item" android:focusable="true" android:clickable="true"/>
+        <TextView android:id="@+id/settingsTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="30dp" android:text="@string/setting_home_title" android:textSize="30sp" android:textColor="#F2F2F2" android:fontFamily="sans-serif-medium" />
+        <TextView android:id="@+id/navSources" style="@style/SettingHomeNav" android:text="@string/setting_home_sources"/>
+        <TextView android:id="@+id/navPlayback" style="@style/SettingHomeNav" android:text="@string/setting_home_playback"/>
+        <TextView android:id="@+id/navDanmaku" style="@style/SettingHomeNav" android:text="@string/setting_home_danmaku"/>
+        <TextView android:id="@+id/navGeneral" style="@style/SettingHomeNav" android:text="@string/setting_home_general"/>
+        <TextView android:id="@+id/navAbout" style="@style/SettingHomeNav" android:text="@string/setting_home_about"/>
         <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1"/>
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/setting_home_keys" android:lineSpacingExtra="5dp" android:textSize="11sp" android:textColor="#AAAAAA"/>
     </LinearLayout>
     <View android:layout_width="1dp" android:layout_height="match_parent" android:layout_marginStart="24dp" android:layout_marginEnd="24dp" android:background="#242424"/>
     <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:orientation="vertical">
-        <TextView android:id="@+id/sectionTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="24sp" android:textColor="#F2F2F2" android:fontFamily="sans-serif-medium"/>
-        <TextView android:id="@+id/sectionHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:layout_marginBottom="20dp" android:textSize="13sp" android:textColor="#AAAAAA"/>
-        <androidx.core.widget.NestedScrollView android:id="@+id/sectionScroll" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:fillViewport="true" android:clipToPadding="false" android:padding="2dp">
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
-                <LinearLayout android:id="@+id/groupSources" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                    <LinearLayout android:id="@+id/vod" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_vod"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_vod_hint"/>
-                        </LinearLayout>
-                        <TextView android:id="@+id/vodUrl" style="@style/SettingHomeValue"/>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/lines" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_lines"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_lines_hint"/>
-                        </LinearLayout>
-                        <TextView android:id="@+id/linesText" style="@style/SettingHomeValue"/>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/vodHome" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_default_site"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_vod_home_hint"/>
-                        </LinearLayout>
-                        <TextView android:id="@+id/vodHomeText" style="@style/SettingHomeValue"/>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/live" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_live"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_live_hint"/>
-                        </LinearLayout>
-                        <TextView android:id="@+id/liveUrl" style="@style/SettingHomeValue"/>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/liveHome" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_default_live"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_live_home_hint"/>
-                        </LinearLayout>
-                        <TextView android:id="@+id/liveHomeText" style="@style/SettingHomeValue"/>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/drive" android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="16dp" android:orientation="vertical" android:focusable="true" android:background="@drawable/setting_home_item">
-                        <TextView style="@style/SettingHomeLabel" android:text="@string/setting_drive" android:textSize="14sp"/>
-                        <TextView android:id="@+id/driveText" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:textSize="13sp" android:textColor="#F2F2F2"/>
-                        <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_drive_hint"/>
-                    </LinearLayout>
-                </LinearLayout>
-                <LinearLayout android:id="@+id/groupPlayback" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                    <LinearLayout android:id="@+id/player" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_player"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_player_hint"/>
-                        </LinearLayout>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/danmaku" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_danmaku"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_danmaku_hint"/>
-                        </LinearLayout>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/chapterMarker" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_chapter_marker"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_chapter_hint"/>
-                        </LinearLayout>
-                        <TextView android:id="@+id/chapterMarkerText" style="@style/SettingHomeValue"/>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/follow" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_follow"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_follow_hint"/>
-                        </LinearLayout>
-                        <TextView android:id="@+id/followText" style="@style/SettingHomeValue"/>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/incognito" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_incognito"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_incognito_hint"/>
-                        </LinearLayout>
-                        <TextView android:id="@+id/incognitoText" style="@style/SettingHomeValue"/>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                </LinearLayout>
-                <LinearLayout android:id="@+id/groupAppearance" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                    <LinearLayout android:id="@+id/size" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_size"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_size_hint"/>
-                        </LinearLayout>
-                        <TextView android:id="@+id/sizeText" style="@style/SettingHomeValue"/>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/wall" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_wall"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_wall_hint"/>
-                        </LinearLayout>
-                        <TextView android:id="@+id/wallUrl" style="@style/SettingHomeValue"/>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/wallDefault" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_wall_default"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_wall_default_hint"/>
-                        </LinearLayout>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/wallRefresh" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_wall_refresh"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_wall_refresh_hint"/>
-                        </LinearLayout>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                </LinearLayout>
-                <LinearLayout android:id="@+id/groupStorage" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                    <LinearLayout android:id="@+id/doh" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_doh"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_doh_hint"/>
-                        </LinearLayout>
-                        <TextView android:id="@+id/dohText" style="@style/SettingHomeValue"/>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/cache" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_cache"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_cache_hint"/>
-                        </LinearLayout>
-                        <TextView android:id="@+id/cacheText" style="@style/SettingHomeValue"/>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/backup" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_backup"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_backup_hint"/>
-                        </LinearLayout>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/restore" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_restore"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_restore_hint"/>
-                        </LinearLayout>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                </LinearLayout>
-                <LinearLayout android:id="@+id/groupAbout" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                    <LinearLayout android:id="@+id/update" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_update"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_update_hint"/>
-                        </LinearLayout>
-                        <TextView android:id="@+id/versionText" style="@style/SettingHomeValue"/>
-                        <TextView android:id="@+id/updateTag" android:layout_width="wrap_content" android:layout_height="26dp" android:layout_marginStart="10dp" android:paddingStart="8dp" android:paddingEnd="10dp" android:gravity="center_vertical" android:background="@drawable/home_update_pill" android:drawablePadding="4dp" android:includeFontPadding="false" android:singleLine="true" android:textColor="#141414" android:textSize="13sp" android:textStyle="bold" android:visibility="gone"/>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/version" style="@style/SettingHomeRow">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.25" android:orientation="vertical">
-                            <TextView style="@style/SettingHomeLabel" android:text="@string/setting_version"/>
-                            <TextView style="@style/SettingHomeDescription" android:text="@string/setting_home_diagnostics_hint"/>
-                        </LinearLayout>
-                        <TextView android:layout_width="20dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="›" android:textColor="#AAAAAA" android:textSize="23sp" android:gravity="end"/>
-                    </LinearLayout>
-                </LinearLayout>
-            </LinearLayout>
+        <TextView android:id="@+id/sectionTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="22sp" android:textColor="#F2F2F2" android:fontFamily="sans-serif-medium" android:includeFontPadding="false"/>
+        <TextView android:id="@+id/sectionHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:layout_marginBottom="14dp" android:textSize="13sp" android:textColor="#AAAAAA" android:includeFontPadding="false"/>
+        <!-- The scroll container never takes focus itself: a focusable one swallowed the first key press of every
+             second-level page (seen on LDPlayer 2026-12-06: no focus box until a direction key was pressed). -->
+        <androidx.core.widget.NestedScrollView android:id="@+id/sectionScroll" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:fillViewport="true" android:clipToPadding="false" android:padding="2dp" android:focusable="false" android:descendantFocusability="afterDescendants">
+            <LinearLayout android:id="@+id/rows" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"/>
         </androidx.core.widget.NestedScrollView>
     </LinearLayout>
 </LinearLayout>

@@ -3,12 +3,12 @@
     <style name="SettingHomeRow">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:minHeight">64dp</item>
-        <item name="android:layout_marginBottom">8dp</item>
+        <item name="android:minHeight">46dp</item>
+        <item name="android:layout_marginBottom">5dp</item>
         <item name="android:paddingStart">18dp</item>
         <item name="android:paddingEnd">16dp</item>
-        <item name="android:paddingTop">10dp</item>
-        <item name="android:paddingBottom">10dp</item>
+        <item name="android:paddingTop">3dp</item>
+        <item name="android:paddingBottom">3dp</item>
         <item name="android:orientation">horizontal</item>
         <item name="android:gravity">center_vertical</item>
         <item name="android:background">@drawable/setting_home_item</item>
@@ -20,7 +20,8 @@
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:textColor">@color/tv_theme_text</item>
-        <item name="android:textSize">17sp</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:includeFontPadding">false</item>
         <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:maxLines">1</item>
         <item name="android:ellipsize">end</item>
@@ -28,7 +29,8 @@
     <style name="SettingHomeDescription">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">4dp</item>
+        <item name="android:layout_marginTop">0dp</item>
+        <item name="android:includeFontPadding">false</item>
         <item name="android:textColor">#AAAAAA</item>
         <item name="android:textSize">12sp</item>
         <item name="android:maxLines">2</item>
@@ -39,10 +41,28 @@
         <item name="android:layout_height">wrap_content</item>
         <item name="android:layout_weight">1</item>
         <item name="android:layout_marginStart">20dp</item>
-        <item name="android:textSize">15sp</item>
+        <item name="android:textSize">14sp</item>
         <item name="android:textColor">#F2F2F2</item>
         <item name="android:gravity">end</item>
         <item name="android:maxLines">1</item>
         <item name="android:ellipsize">middle</item>
+    </style>
+    <style name="SettingHomeNav">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:layout_marginBottom">8dp</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">#F2F2F2</item>
+        <item name="android:background">@drawable/setting_home_item</item>
+        <item name="android:focusable">true</item>
+        <item name="android:clickable">true</item>
+    </style>
+    <style name="SettingHomeGroup">
+        <item name="android:textColor">#AAAAAA</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:includeFontPadding">false</item>
     </style>
 </resources>

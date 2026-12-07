@@ -8,7 +8,7 @@ import androidx.viewbinding.ViewBinding;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.DialogSpeedBinding;
 import com.fongmi.android.tv.setting.PreloadSetting;
-import com.fongmi.android.tv.ui.activity.SettingPreloadActivity;
+import com.fongmi.android.tv.ui.activity.SettingActivity;
 import com.fongmi.android.tv.utils.FileUtil;
 import com.fongmi.android.tv.utils.KeyUtil;
 import com.fongmi.android.tv.utils.SliderUtil;
@@ -54,7 +54,7 @@ public class PreloadDialog extends BaseAlertDialog {
     @Override
     protected void initEvent() {
         binding.slider.addOnChangeListener((slider, value, fromUser) -> {
-            if (fromUser) ((SettingPreloadActivity) requireActivity()).setPreload(type, Math.round(SliderUtil.snap(slider, value)));
+            if (fromUser) ((SettingActivity) requireActivity()).setPreload(type, Math.round(SliderUtil.snap(slider, value)));
         });
         binding.slider.setOnKeyListener((view, keyCode, event) -> {
             boolean enter = KeyUtil.isEnterKey(event);
