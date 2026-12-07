@@ -2,14 +2,14 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_selected="true">
         <layer-list>
-            <item><shape><solid android:color="#9A9A9A"/><corners android:radius="11dp"/></shape></item>
-            <item android:left="18dp" android:top="2dp" android:right="2dp" android:bottom="2dp"><shape android:shape="oval"><solid android:color="#FFFFFF"/></shape></item>
+            <item><shape><solid android:color="#9A9A9A"/><corners android:radius="13dp"/></shape></item>
+            <item android:left="22dp" android:top="2dp" android:right="2dp" android:bottom="2dp"><shape android:shape="oval"><solid android:color="#FFFFFF"/></shape></item>
         </layer-list>
     </item>
     <item>
         <layer-list>
-            <item><shape><solid android:color="#3D3D3D"/><corners android:radius="11dp"/></shape></item>
-            <item android:left="2dp" android:top="2dp" android:right="18dp" android:bottom="2dp"><shape android:shape="oval"><solid android:color="#D8D8D8"/></shape></item>
+            <item><shape><solid android:color="#3D3D3D"/><corners android:radius="13dp"/></shape></item>
+            <item android:left="2dp" android:top="2dp" android:right="22dp" android:bottom="2dp"><shape android:shape="oval"><solid android:color="#D8D8D8"/></shape></item>
         </layer-list>
     </item>
 </selector>

@@ -4,8 +4,8 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="@color/tv_theme_background" android:orientation="horizontal" android:padding="28dp">
-    <LinearLayout android:layout_width="150dp" android:layout_height="match_parent" android:orientation="vertical">
-        <TextView android:id="@+id/settingsTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="26dp" android:text="@string/setting_home_title" android:textSize="30sp" android:textColor="#F2F2F2" android:fontFamily="sans-serif-medium" android:includeFontPadding="false"/>
+    <LinearLayout android:layout_width="172dp" android:layout_height="match_parent" android:orientation="vertical">
+        <TextView android:id="@+id/settingsTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="24dp" android:text="@string/setting_home_title" android:textSize="34sp" android:textColor="#F2F2F2" android:fontFamily="sans-serif-medium" android:includeFontPadding="false"/>
         <TextView android:id="@+id/navSources" style="@style/SettingHomeNav" android:text="@string/setting_home_sources"/>
         <TextView android:id="@+id/navPlayback" style="@style/SettingHomeNav" android:text="@string/setting_home_playback"/>
         <TextView android:id="@+id/navDanmaku" style="@style/SettingHomeNav" android:text="@string/setting_home_danmaku"/>
@@ -14,7 +14,7 @@
     </LinearLayout>
     <View android:layout_width="1dp" android:layout_height="match_parent" android:layout_marginStart="18dp" android:layout_marginEnd="18dp" android:background="#242424"/>
     <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:orientation="vertical">
-        <TextView android:id="@+id/sectionTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginStart="2dp" android:layout_marginBottom="14dp" android:textSize="24sp" android:textColor="#F2F2F2" android:fontFamily="sans-serif-medium" android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end"/>
+        <TextView android:id="@+id/sectionTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginStart="2dp" android:layout_marginBottom="16dp" android:textSize="26sp" android:textColor="#F2F2F2" android:fontFamily="sans-serif-medium" android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end"/>
         <!-- The scroll container never takes focus itself: a focusable one swallowed the first key press of every
              second-level page (seen on LDPlayer 2026-12-06: no focus box until a direction key was pressed). -->
         <androidx.core.widget.NestedScrollView android:id="@+id/sectionScroll" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:fillViewport="true" android:clipToPadding="false" android:padding="2dp" android:scrollbars="none" android:focusable="false" android:descendantFocusability="afterDescendants">
@@ -22,14 +22,14 @@
         </androidx.core.widget.NestedScrollView>
     </LinearLayout>
     <!-- Shows, never takes focus. -->
-    <LinearLayout android:id="@+id/detail" android:layout_width="300dp" android:layout_height="match_parent" android:layout_marginStart="20dp" android:orientation="vertical" android:background="@drawable/setting_home_panel" android:clipToPadding="false" android:paddingStart="24dp" android:paddingEnd="24dp" android:paddingTop="28dp" android:paddingBottom="22dp">
+    <LinearLayout android:id="@+id/detail" android:layout_width="316dp" android:layout_height="match_parent" android:layout_marginStart="20dp" android:orientation="vertical" android:background="@drawable/setting_home_panel" android:clipToPadding="false" android:paddingStart="24dp" android:paddingEnd="24dp" android:paddingTop="26dp" android:paddingBottom="20dp">
         <ImageView android:id="@+id/detailIcon" android:layout_width="48dp" android:layout_height="48dp" android:importantForAccessibility="no"/>
-        <TextView android:id="@+id/detailTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="18dp" android:textSize="26sp" android:textColor="#F2F2F2" android:fontFamily="sans-serif-medium" android:includeFontPadding="false" android:maxLines="2" android:ellipsize="end"/>
-        <TextView android:id="@+id/detailText" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:textSize="15sp" android:textColor="#AAAAAA" android:lineSpacingExtra="5dp"/>
-        <TextView android:id="@+id/detailCaption" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="18dp" android:layout_marginStart="2dp" android:textSize="12sp" android:textColor="#AAAAAA" android:includeFontPadding="false"/>
+        <TextView android:id="@+id/detailTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:textSize="28sp" android:textColor="#F2F2F2" android:fontFamily="sans-serif-medium" android:includeFontPadding="false" android:maxLines="2" android:ellipsize="end"/>
+        <TextView android:id="@+id/detailText" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:textSize="16sp" android:textColor="#AAAAAA" android:lineSpacingExtra="5dp"/>
+        <TextView android:id="@+id/detailCaption" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="18dp" android:layout_marginStart="2dp" android:textSize="13sp" android:textColor="#AAAAAA" android:includeFontPadding="false"/>
         <LinearLayout android:id="@+id/detailFacts" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:layout_marginStart="-8dp" android:layout_marginEnd="-8dp" android:orientation="vertical"/>
-        <TextView android:id="@+id/detailStatus" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:textSize="14sp" android:textColor="#F2F2F2" android:lineSpacingExtra="4dp" android:maxLines="9" android:ellipsize="end"/>
+        <TextView android:id="@+id/detailStatus" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:textSize="15sp" android:textColor="#F2F2F2" android:lineSpacingExtra="4dp" android:maxLines="9" android:ellipsize="end"/>
         <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1"/>
-        <TextView android:id="@+id/detailKeys" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="12sp" android:textColor="#AAAAAA" android:includeFontPadding="false"/>
+        <TextView android:id="@+id/detailKeys" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="13sp" android:textColor="#AAAAAA" android:includeFontPadding="false"/>
     </LinearLayout>
 </LinearLayout>
