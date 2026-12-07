@@ -23,6 +23,12 @@ import java.nio.file.Files;
  * designed, and each 重新加载 its user picked then took two more crashes, the second from an automatic
  * load, before the pause came back.
  * The state is a small file, written at once: a native crash runs no handler.
+ *
+ * A process ended on purpose is not a crash (Android 11+, where the system says how it ended): closed by
+ * the user or the system at the user's request, stopped, or replaced by an installation. A Xiaomi TV on
+ * 2026-11-28 (Android 14) had loading paused after two such endings within seconds of a load, and a
+ * phone on 2026-12-06 was counted six times as it installed packages. The record has to be newer than
+ * the moment the guard was armed, or it is another process's and the ending counts as before.
  */
 public final class StartupGuard {
 
@@ -58,7 +64,12 @@ public final class StartupGuard {
 
         /** A new process: the one before it ended while armed, or it did not. */
         void started() {
-            if (armed) deaths++;
+            started(false);
+        }
+
+        /** The same, when the system says how it ended: an ending asked for is not held against the load. */
+        void started(boolean onPurpose) {
+            if (armed && !onPurpose) deaths++;
             armed = false;
         }
 
@@ -107,10 +118,38 @@ public final class StartupGuard {
             if (target.isFile()) state = State.parse(new String(Files.readAllBytes(target.toPath()), StandardCharsets.UTF_8));
         } catch (Exception ignored) {
         }
-        boolean counted = state.armed;
-        state.started();
+        boolean armed = state.armed;
+        int reason = armed ? endedOnPurpose(target.lastModified()) : -1;
+        state.started(reason >= 0);
         store();
-        if (counted) DiagnosticLog.write(App.get(), "startup_guard", "ended_while_loading count=" + state.deaths + (state.paused() ? " paused" : "") + (state.retryFailed() ? " after_retry" : ""));
+        if (armed && reason >= 0) DiagnosticLog.write(App.get(), "startup_guard", "ended_on_purpose reason=" + reason);
+        else if (armed) DiagnosticLog.write(App.get(), "startup_guard", "ended_while_loading count=" + state.deaths + (state.paused() ? " paused" : "") + (state.retryFailed() ? " after_retry" : ""));
+    }
+
+    /** The system's reason when the last process was ended on purpose after the guard was armed, else -1. */
+    private static int endedOnPurpose(long armedAt) {
+        if (Build.VERSION.SDK_INT < 30) return -1;
+        try {
+            android.app.ActivityManager manager = App.get().getSystemService(android.app.ActivityManager.class);
+            android.app.ApplicationExitInfo last = null;
+            for (android.app.ApplicationExitInfo exit : manager.getHistoricalProcessExitReasons(null, 0, 3)) {
+                if (BuildConfig.APPLICATION_ID.equals(exit.getProcessName()) && (last == null || exit.getTimestamp() > last.getTimestamp())) last = exit;
+            }
+            return last != null && onPurpose(last.getReason(), last.getTimestamp(), armedAt) ? last.getReason() : -1;
+        } catch (Throwable unknown) {
+            return -1;
+        }
+    }
+
+    /**
+     * ApplicationExitInfo reasons that are somebody's decision: REASON_PERMISSION_CHANGE (8),
+     * REASON_USER_REQUESTED (10), REASON_USER_STOPPED (11), REASON_PACKAGE_STATE_CHANGE (15),
+     * REASON_PACKAGE_UPDATED (16). The record is this ending's only when written after the guard was armed
+     * (the two clocks are read a moment apart).
+     */
+    static boolean onPurpose(int reason, long exitAt, long armedAt) {
+        boolean asked = reason == 8 || reason == 10 || reason == 11 || reason == 15 || reason == 16;
+        return asked && armedAt > 0 && exitAt >= armedAt - 1_000;
     }
 
     public static synchronized boolean paused() {
@@ -166,7 +205,7 @@ public final class StartupGuard {
     }
 
     /** The crash screen runs in its own process; its start is not a restart of the app. */
-    private static boolean mainProcess() {
+    public static boolean mainProcess() {
         try {
             String name = Build.VERSION.SDK_INT >= 28 ? android.app.Application.getProcessName()
                     : new String(Files.readAllBytes(new File("/proc/self/cmdline").toPath()), StandardCharsets.UTF_8).trim().replace("\0", "");

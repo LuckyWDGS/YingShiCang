@@ -91,12 +91,14 @@ public class JarLoader {
      * in the crash trail (csp_X.new); when the process ends in a native crash with one there, the next
      * launch leaves that class of that package out, for three days or until the package changes, and says
      * so. The plugin is not touched: its other sources load as before.
+     * A class the launch after the crash does not come to stays a suspect until it is met (LethalSuspects).
      */
     private static final String LETHAL_SAVED = "plugin_lethal_classes";
     private static final String LETHAL_MESSAGE = "此片源上次加载时让应用退出，已暂时跳过";
     static final long LETHAL_KEEP_MS = 3L * 24 * 60 * 60 * 1000;
+    private static final String SUSPECTS_SAVED = "plugin_lethal_suspects";
     private static MissingClasses lethal;
-    private static Set<String> suspects;
+    private static LethalSuspects suspects;
     private static final Set<String> SKIPPED_LOGGED = ConcurrentHashMap.newKeySet();
 
     private static synchronized MissingClasses lethal() {
@@ -104,23 +106,50 @@ public class JarLoader {
         return lethal;
     }
 
-    /** Classes the last process was creating when a native crash ended it; each is bound to its package when first met. */
-    private static synchronized Set<String> suspects() {
+    /**
+     * Classes a process was creating when a native crash ended it, those of the last process added to the
+     * ones kept from earlier launches; each is bound to its package's content when met there again.
+     */
+    private static synchronized LethalSuspects suspects() {
         if (suspects == null) {
-            suspects = ConcurrentHashMap.newKeySet();
+            LethalSuspects kept = new LethalSuspects(com.github.catvod.utils.Prefers.getString(SUSPECTS_SAVED), LETHAL_KEEP_MS);
+            long now = System.currentTimeMillis();
+            boolean changed = kept.expire(now);
             try {
-                suspects.addAll(com.fongmi.android.tv.diagnostics.PluginDeaths.creating(App.get()));
+                changed |= kept.add(com.fongmi.android.tv.diagnostics.PluginDeaths.creating(App.get()), now);
             } catch (Throwable ignored) {
-                // Without the record nothing is left out.
+                // Without the record nothing new is left out.
             }
+            if (changed) com.github.catvod.utils.Prefers.put(SUSPECTS_SAVED, kept.save());
+            suspects = kept;
         }
         return suspects;
+    }
+
+    /**
+     * Once per launch, whether or not a source is made in it: a launch that loads nothing (loading paused)
+     * or ends before it comes to the class would otherwise forget what the one before it found.
+     */
+    public static void rememberDeaths() {
+        try {
+            suspects();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** The package as the crash trail names it: short, and known without reading the file. */
+    static String pack(String jaKey) {
+        return jaKey == null ? "" : jaKey.length() > 8 ? jaKey.substring(0, 8) : jaKey;
     }
 
     private boolean lethal(String jaKey, String api) {
         MissingClasses kept = lethal();
         long now = System.currentTimeMillis();
-        if (suspects().remove(api) && kept.remember(api, artifact(jaKey), now)) com.github.catvod.utils.Prefers.put(LETHAL_SAVED, kept.save());
+        LethalSuspects open = suspects();
+        if (open.take(api, pack(jaKey), now)) {
+            com.github.catvod.utils.Prefers.put(SUSPECTS_SAVED, open.save());
+            if (kept.remember(api, artifact(jaKey), now)) com.github.catvod.utils.Prefers.put(LETHAL_SAVED, kept.save());
+        }
         return kept.tracks(api) && kept.known(api, artifact(jaKey), now);
     }
 
@@ -411,7 +440,7 @@ public class JarLoader {
                 present(jaKey, api);
                 if (lethal(jaKey, api)) throw new Lethal();
                 // In the crash trail: a packed plugin makes the class in its native library, which can end the process.
-                long making = com.fongmi.android.tv.diagnostics.CrashTrail.begin(api + com.fongmi.android.tv.diagnostics.CrashTrail.CREATING);
+                long making = com.fongmi.android.tv.diagnostics.CrashTrail.beginCreating(api, pack(jaKey));
                 try {
                     spider = (Spider) type.newInstance();
                 } finally {

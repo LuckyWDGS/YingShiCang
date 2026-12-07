@@ -91,6 +91,8 @@ public class App extends Application implements Application.ActivityLifecycleCal
         DiagnosticLog.install(this);
         StartupGuard.install(new java.io.File(getFilesDir(), "startup-guard"));
         PluginCrashGuard.install(this);
+        // Off the main thread: it asks the system how the last process ended. The main process only: preferences are its own.
+        if (StartupGuard.mainProcess()) new Thread(com.fongmi.android.tv.api.loader.JarLoader::rememberDeaths, "plugin-deaths").start();
         DiagnosticLog.write(this, "app_start", BuildConfig.VERSION_NAME + "/" + BuildConfig.FLAVOR);
         if (DiagnosticLog.crashMarker() != null) CrashLogUpload.schedule(this);
         CacheJanitor.schedule(this);

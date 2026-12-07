@@ -6,14 +6,13 @@ import android.content.Context;
 import android.os.Build;
 
 import java.util.Collections;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
+import java.util.Map;
 
 /**
  * The source classes the previous process was creating when a native crash ended it (JarLoader leaves
- * them out afterwards). Only where the system says how the process ended (Android 11+): on older systems
- * a class left in the trail could as well belong to a process the user closed, and nothing is concluded.
+ * them out afterwards), each with the key of the plugin package it was being made from. Only where the
+ * system says how the process ended (Android 11+): on older systems a class left in the trail could as
+ * well belong to a process the user closed, and nothing is concluded.
  */
 public final class PluginDeaths {
 
@@ -23,17 +22,17 @@ public final class PluginDeaths {
     private PluginDeaths() {
     }
 
-    public static Set<String> creating(Context context) {
+    public static Map<String, String> creating(Context context) {
         String trail = CrashTrail.leftRaw();
-        List<String> names = CrashTrail.creating(trail);
-        if (names.isEmpty() || Build.VERSION.SDK_INT < 30) return Collections.emptySet();
+        Map<String, String> names = CrashTrail.creatingPacks(trail);
+        if (names.isEmpty() || Build.VERSION.SDK_INT < 30) return Collections.emptyMap();
         ActivityManager manager = context.getSystemService(ActivityManager.class);
         ApplicationExitInfo last = null;
         for (ApplicationExitInfo exit : manager.getHistoricalProcessExitReasons(null, 0, 3)) {
             if (context.getPackageName().equals(exit.getProcessName()) && (last == null || exit.getTimestamp() > last.getTimestamp())) last = exit;
         }
-        if (last == null || !ended(last.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE, CrashTrail.writtenAt(trail), last.getTimestamp())) return Collections.emptySet();
-        return new LinkedHashSet<>(names);
+        if (last == null || !ended(last.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE, CrashTrail.writtenAt(trail), last.getTimestamp())) return Collections.emptyMap();
+        return names;
     }
 
     /** A native crash, recorded just after the trail was last written. */
