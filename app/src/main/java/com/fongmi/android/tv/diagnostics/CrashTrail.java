@@ -25,6 +25,9 @@ public final class CrashTrail {
     static final int SIZE = 1024;
     private static final int MAX_CALLS = 8;
     private static final Pattern NAME = Pattern.compile("[^A-Za-z0-9_.$-]");
+    private static final Pattern KEY = Pattern.compile("[^A-Za-z0-9]");
+    // Between a class being made and the key of its package: "csp_X.new#1a2b3c4d@time".
+    private static final char PACK = '#';
     private static final Pattern ENCODED = Pattern.compile("at=\\d+ screen=\\S* calls=\\d+( mem=\\S+)?( \\S+)?");
 
     private static final State STATE = new State();
@@ -53,6 +56,17 @@ public final class CrashTrail {
     /** A source-plugin call starts; pass the result to {@link #end}. */
     public static long begin(String what) {
         long token = STATE.begin(what, System.currentTimeMillis());
+        store();
+        return token;
+    }
+
+    /**
+     * A source class is being made (JarLoader). {@code pack} is a short key of the plugin package it comes
+     * from, kept beside the name: the same class name is in many packages, and the next launch has to
+     * know which one ended the process.
+     */
+    public static long beginCreating(String api, String pack) {
+        long token = STATE.beginCreating(api, pack, System.currentTimeMillis());
         store();
         return token;
     }
@@ -92,18 +106,28 @@ public final class CrashTrail {
 
     /** The source classes whose creation was still under way in that trail. */
     static List<String> creating(String encoded) {
-        List<String> names = new ArrayList<>();
+        return new ArrayList<>(creatingPacks(encoded).keySet());
+    }
+
+    /** The same classes, each with the key of its plugin package ("" in a trail written before the key was kept). */
+    static Map<String, String> creatingPacks(String encoded) {
+        Map<String, String> names = new LinkedHashMap<>();
         if (!ENCODED.matcher(encoded).matches()) return names;
         String[] parts = encoded.split(" ");
         String list = parts[parts.length - 1];
         if (parts.length < 4 || list.startsWith("mem=") || list.startsWith("calls=")) return names;
         for (String call : list.split(",")) {
             int split = call.lastIndexOf('@');
-            if (split <= CREATING.length() || !call.substring(0, split).endsWith(CREATING)) continue;
             // A write cut short has no time after the name: not an entry.
-            if (!call.substring(split + 1).matches("\\d+")) continue;
-            String name = call.substring(0, split - CREATING.length());
-            if (!names.contains(name)) names.add(name);
+            if (split <= 0 || !call.substring(split + 1).matches("\\d+")) continue;
+            String what = call.substring(0, split), pack = "";
+            int mark = what.indexOf(PACK);
+            if (mark >= 0) {
+                pack = what.substring(mark + 1);
+                what = what.substring(0, mark);
+            }
+            if (what.length() <= CREATING.length() || !what.endsWith(CREATING)) continue;
+            names.putIfAbsent(what.substring(0, what.length() - CREATING.length()), pack);
         }
         return names;
     }
@@ -171,7 +195,9 @@ public final class CrashTrail {
             if (split <= 0) continue;
             try {
                 long age = Math.max(0, exitTime - Long.parseLong(call.substring(split + 1)));
-                calls.add(call.substring(0, split) + ":" + age + "ms");
+                // The package key is for the next launch, not for the log line.
+                int mark = call.indexOf(PACK);
+                calls.add(call.substring(0, mark > 0 && mark < split ? mark : split) + ":" + age + "ms");
             } catch (NumberFormatException ignored) {
             }
         }
@@ -188,6 +214,14 @@ public final class CrashTrail {
         synchronized long begin(String what, long now) {
             long token = ++next;
             calls.put(token, name(what) + "@" + now);
+            return token;
+        }
+
+        synchronized long beginCreating(String api, String pack, long now) {
+            long token = ++next;
+            String key = KEY.matcher(pack == null ? "" : pack).replaceAll("");
+            if (key.length() > 12) key = key.substring(0, 12);
+            calls.put(token, name(api + CREATING) + (key.isEmpty() ? "" : PACK + key) + "@" + now);
             return token;
         }
 

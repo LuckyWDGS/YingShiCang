@@ -54,6 +54,25 @@ public class CrashTrailTest {
     }
 
     @Test
+    public void aClassBeingCreatedCarriesItsPackageForTheNextLaunchButNotIntoTheLog() {
+        CrashTrail.State state = new CrashTrail.State();
+        state.screen("HomeActivity");
+        state.beginCreating("csp_WoGGGuard", "1a2b3c4d", 9_000);
+        // A trail from a build that kept no key, and a key with nothing usable in it.
+        state.begin("csp_Old" + CrashTrail.CREATING, 9_050);
+        state.beginCreating("csp_Bare", " \t#@", 9_100);
+        String left = CrashTrail.decode(stored(state.encode(9_200)));
+        java.util.Map<String, String> packs = CrashTrail.creatingPacks(left);
+        assertEquals(java.util.List.of("csp_WoGGGuard", "csp_Old", "csp_Bare"), new java.util.ArrayList<>(packs.keySet()));
+        assertEquals("1a2b3c4d", packs.get("csp_WoGGGuard"));
+        assertEquals("", packs.get("csp_Old"));
+        assertEquals("", packs.get("csp_Bare"));
+        assertEquals(java.util.List.of("csp_WoGGGuard", "csp_Old", "csp_Bare"), CrashTrail.creating(left));
+        assertEquals("idle=0ms screen=HomeActivity calls=3 csp_WoGGGuard.new:200ms,csp_Old.new:150ms,csp_Bare.new:100ms trim=none",
+                CrashTrail.describe(left, 9_200));
+    }
+
+    @Test
     public void nothingIsBeingCreatedInAnIdleOrUnreadableTrail() {
         CrashTrail.State state = new CrashTrail.State();
         state.screen("HomeActivity");
