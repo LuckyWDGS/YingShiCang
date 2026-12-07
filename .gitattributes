@@ -3,3 +3,7 @@ scripts/media3/*.patch -text
 scripts/media3/sources.lock.json -text
 scripts/native/*.patch -text
 scripts/native/sources.lock.json -text
+# Run by bash inside WSL: a carriage return at a line end breaks them.
+scripts/media3/*.sh text eol=lf
+# Its SHA-256 says which recipe the Media3 packages were built with (build_media3.py): the same bytes in every checkout.
+scripts/media3/packages.init.gradle text eol=lf

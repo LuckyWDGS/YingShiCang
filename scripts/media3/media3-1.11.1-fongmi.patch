@@ -73647,3 +73647,2351 @@ index 0000000..35158fd
 +    assertThat(view.getFirstActiveItem()).isSameInstanceAs(first);
 +  }
 +}
+diff --git a/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegAudioDecoder.java b/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegAudioDecoder.java
+index 12b2678..a75dfa2 100644
+--- a/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegAudioDecoder.java
++++ b/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegAudioDecoder.java
+@@ -20,7 +20,6 @@ import static com.google.common.base.Preconditions.checkNotNull;
+ import androidx.annotation.Nullable;
+ import androidx.media3.common.C;
+ import androidx.media3.common.Format;
+-import androidx.media3.common.MimeTypes;
+ import androidx.media3.common.util.ParsableByteArray;
+ import androidx.media3.common.util.UnstableApi;
+ import androidx.media3.common.util.Util;
+@@ -28,7 +27,6 @@ import androidx.media3.decoder.DecoderInputBuffer;
+ import androidx.media3.decoder.SimpleDecoder;
+ import androidx.media3.decoder.SimpleDecoderOutputBuffer;
+ import java.nio.ByteBuffer;
+-import java.util.List;
+ 
+ /** FFmpeg audio decoder. */
+ @UnstableApi
+@@ -40,12 +38,7 @@ public final class FfmpegAudioDecoder
+ 
+   private static final int AUDIO_DECODER_ERROR_INVALID_DATA = -1;
+   private static final int AUDIO_DECODER_ERROR_OTHER = -2;
+-
+-  // FLAC parsing constants
+-  private static final byte[] flacStreamMarker = {'f', 'L', 'a', 'C'};
+-  private static final int FLAC_METADATA_TYPE_STREAM_INFO = 0;
+-  private static final int FLAC_METADATA_BLOCK_HEADER_SIZE = 4;
+-  private static final int FLAC_STREAM_INFO_DATA_SIZE = 34;
++  private static final int AUDIO_DECODER_END_OF_STREAM = -3;
+ 
+   private final String codecName;
+   @Nullable private final byte[] extraData;
+@@ -65,21 +58,45 @@ public final class FfmpegAudioDecoder
+       boolean outputFloat)
+       throws FfmpegDecoderException {
+     super(new DecoderInputBuffer[numInputBuffers], new SimpleDecoderOutputBuffer[numOutputBuffers]);
+-    if (!FfmpegLibrary.isAvailable()) {
+-      throw new FfmpegDecoderException("Failed to load decoder native libraries.");
+-    }
+-    checkNotNull(format.sampleMimeType);
+-    codecName = checkNotNull(FfmpegLibrary.getCodecName(format.sampleMimeType));
+-    extraData = getExtraData(format.sampleMimeType, format.initializationData);
+-    encoding = outputFloat ? C.ENCODING_PCM_FLOAT : C.ENCODING_PCM_16BIT;
+-    outputBufferSize =
+-        outputFloat ? INITIAL_OUTPUT_BUFFER_SIZE_32BIT : INITIAL_OUTPUT_BUFFER_SIZE_16BIT;
+-    nativeContext =
+-        ffmpegInitialize(codecName, extraData, outputFloat, format.sampleRate, format.channelCount);
+-    if (nativeContext == 0) {
+-      throw new FfmpegDecoderException("Initialization failed.");
++    boolean initialized = false;
++    try {
++      if (!FfmpegLibrary.isAvailable()) {
++        throw new FfmpegDecoderException("Failed to load decoder native libraries.");
++      }
++      checkNotNull(format.sampleMimeType);
++      codecName = checkNotNull(FfmpegLibrary.getCodecName(format));
++      FfmpegInitializationData initializationData = FfmpegInitializationData.forAudio(format);
++      extraData = initializationData.extraData;
++      encoding = outputFloat ? C.ENCODING_PCM_FLOAT : C.ENCODING_PCM_16BIT;
++      outputBufferSize =
++          outputFloat ? INITIAL_OUTPUT_BUFFER_SIZE_32BIT : INITIAL_OUTPUT_BUFFER_SIZE_16BIT;
++      nativeContext =
++          ffmpegInitialize(
++              codecName,
++              extraData,
++              outputFloat,
++              format.sampleRate,
++              format.channelCount,
++              initializationData.blockAlign,
++              initializationData.bitsPerCodedSample,
++              format.averageBitrate);
++      if (nativeContext == 0) {
++        throw new FfmpegDecoderException("Initialization failed.");
++      }
++      setInitialInputBufferSize(initialInputBufferSize);
++      initialized = true;
++    } finally {
++      if (!initialized) {
++        try {
++          super.release();
++        } finally {
++          if (nativeContext != 0) {
++            ffmpegRelease(nativeContext);
++            nativeContext = 0;
++          }
++        }
++      }
+     }
+-    setInitialInputBufferSize(initialInputBufferSize);
+   }
+ 
+   @Override
+@@ -108,18 +125,53 @@ public final class FfmpegAudioDecoder
+   @Nullable
+   protected FfmpegDecoderException decode(
+       DecoderInputBuffer inputBuffer, SimpleDecoderOutputBuffer outputBuffer, boolean reset) {
+-    if (reset) {
+-      nativeContext = ffmpegReset(nativeContext, extraData);
+-      if (nativeContext == 0) {
+-        return new FfmpegDecoderException("Error resetting (see logcat).");
+-      }
++    @Nullable FfmpegDecoderException resetError = maybeResetDecoder(reset);
++    if (resetError != null) {
++      return resetError;
+     }
+     ByteBuffer inputData = Util.castNonNull(inputBuffer.data);
+-    int inputSize = inputData.limit();
+     ByteBuffer outputData = outputBuffer.init(inputBuffer.timeUs, outputBufferSize);
+     int result =
+         ffmpegDecode(
+-            nativeContext, inputData, inputSize, outputBuffer, outputData, outputBufferSize);
++            nativeContext,
++            inputData,
++            inputData.position(),
++            inputData.remaining(),
++            inputBuffer.timeUs,
++            outputBuffer,
++            outputData,
++            outputBufferSize);
++    return finishDecode(result, outputBuffer);
++  }
++
++  @Nullable
++  @Override
++  protected FfmpegDecoderException decodeEndOfStream(
++      DecoderInputBuffer inputBuffer, SimpleDecoderOutputBuffer outputBuffer, boolean reset) {
++    @Nullable FfmpegDecoderException resetError = maybeResetDecoder(reset);
++    if (resetError != null) {
++      return resetError;
++    }
++    ByteBuffer outputData = outputBuffer.init(inputBuffer.timeUs, outputBufferSize);
++    int result = ffmpegDrain(nativeContext, outputBuffer, outputData, outputBufferSize);
++    if (result == AUDIO_DECODER_END_OF_STREAM) {
++      outputBuffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM);
++      return null;
++    }
++    return finishDecode(result, outputBuffer);
++  }
++
++  @Nullable
++  private FfmpegDecoderException maybeResetDecoder(boolean reset) {
++    if (!reset) {
++      return null;
++    }
++    nativeContext = ffmpegReset(nativeContext, extraData);
++    return nativeContext == 0 ? new FfmpegDecoderException("Error resetting (see logcat).") : null;
++  }
++
++  @Nullable
++  private FfmpegDecoderException finishDecode(int result, SimpleDecoderOutputBuffer outputBuffer) {
+     if (result == AUDIO_DECODER_ERROR_OTHER) {
+       return new FfmpegDecoderException("Error decoding (see logcat).");
+     } else if (result == AUDIO_DECODER_ERROR_INVALID_DATA) {
+@@ -133,6 +185,10 @@ public final class FfmpegAudioDecoder
+       outputBuffer.shouldBeSkipped = true;
+       return null;
+     }
++    long outputTimeUs = ffmpegGetLastOutputTimeUs(nativeContext);
++    if (outputTimeUs != Long.MIN_VALUE) {
++      outputBuffer.timeUs = outputTimeUs;
++    }
+     if (!hasOutputFormat) {
+       channelCount = ffmpegGetChannelCount(nativeContext);
+       sampleRate = ffmpegGetSampleRate(nativeContext);
+@@ -148,7 +204,7 @@ public final class FfmpegAudioDecoder
+     }
+     // Get a new reference to the output ByteBuffer in case the native decode method reallocated the
+     // buffer to grow its size.
+-    outputData = checkNotNull(outputBuffer.data);
++    ByteBuffer outputData = checkNotNull(outputBuffer.data);
+     outputData.position(0);
+     outputData.limit(result);
+     return null;
+@@ -156,17 +212,25 @@ public final class FfmpegAudioDecoder
+ 
+   // Called from native code
+   @SuppressWarnings("unused")
+-  private ByteBuffer growOutputBuffer(SimpleDecoderOutputBuffer outputBuffer, int requiredSize) {
+-    // Use it for new buffer so that hopefully we won't need to reallocate again
++  private ByteBuffer growOutputBuffer(
++      SimpleDecoderOutputBuffer outputBuffer, int currentSize, int requiredSize) {
++    ByteBuffer currentData = checkNotNull(outputBuffer.data);
++    currentData.position(0);
++    currentData.limit(currentSize);
+     outputBufferSize = requiredSize;
+     return outputBuffer.grow(requiredSize);
+   }
+ 
+   @Override
+   public void release() {
+-    super.release();
+-    ffmpegRelease(nativeContext);
+-    nativeContext = 0;
++    try {
++      super.release();
++    } finally {
++      if (nativeContext != 0) {
++        ffmpegRelease(nativeContext);
++        nativeContext = 0;
++      }
++    }
+   }
+ 
+   /** Returns the channel count of output audio. */
+@@ -184,130 +248,28 @@ public final class FfmpegAudioDecoder
+     return encoding;
+   }
+ 
+-  /**
+-   * Returns FFmpeg-compatible codec-specific initialization data ("extra data"), or {@code null} if
+-   * not required.
+-   */
+-  @Nullable
+-  private static byte[] getExtraData(String mimeType, List<byte[]> initializationData) {
+-    switch (mimeType) {
+-      case MimeTypes.AUDIO_AAC:
+-      case MimeTypes.AUDIO_OPUS:
+-        return initializationData.get(0);
+-      case MimeTypes.AUDIO_ALAC:
+-        return getAlacExtraData(initializationData);
+-      case MimeTypes.AUDIO_VORBIS:
+-        return getVorbisExtraData(initializationData);
+-      case MimeTypes.AUDIO_FLAC:
+-        return getFlacExtraData(initializationData);
+-      default:
+-        // Other codecs do not require extra data.
+-        return null;
+-    }
+-  }
+-
+-  private static byte[] getAlacExtraData(List<byte[]> initializationData) {
+-    // FFmpeg's ALAC decoder expects an ALAC atom, which contains the ALAC "magic cookie", as extra
+-    // data. initializationData[0] contains only the magic cookie, and so we need to package it into
+-    // an ALAC atom. See:
+-    // https://ffmpeg.org/doxygen/0.6/alac_8c.html
+-    // https://github.com/macosforge/alac/blob/master/ALACMagicCookieDescription.txt
+-    byte[] magicCookie = initializationData.get(0);
+-    int alacAtomLength = 12 + magicCookie.length;
+-    ByteBuffer alacAtom = ByteBuffer.allocate(alacAtomLength);
+-    alacAtom.putInt(alacAtomLength);
+-    alacAtom.putInt(0x616c6163); // type=alac
+-    alacAtom.putInt(0); // version=0, flags=0
+-    alacAtom.put(magicCookie, /* offset= */ 0, magicCookie.length);
+-    return alacAtom.array();
+-  }
+-
+-  private static byte[] getVorbisExtraData(List<byte[]> initializationData) {
+-    byte[] header0 = initializationData.get(0);
+-    byte[] header1 = initializationData.get(1);
+-    byte[] extraData = new byte[header0.length + header1.length + 6];
+-    extraData[0] = (byte) (header0.length >> 8);
+-    extraData[1] = (byte) (header0.length & 0xFF);
+-    System.arraycopy(header0, 0, extraData, 2, header0.length);
+-    extraData[header0.length + 2] = 0;
+-    extraData[header0.length + 3] = 0;
+-    extraData[header0.length + 4] = (byte) (header1.length >> 8);
+-    extraData[header0.length + 5] = (byte) (header1.length & 0xFF);
+-    System.arraycopy(header1, 0, extraData, header0.length + 6, header1.length);
+-    return extraData;
+-  }
+-
+-  @Nullable
+-  private static byte[] getFlacExtraData(List<byte[]> initializationData) {
+-    for (int i = 0; i < initializationData.size(); i++) {
+-      byte[] out = extractFlacStreamInfo(initializationData.get(i));
+-      if (out != null) {
+-        return out;
+-      }
+-    }
+-    return null;
+-  }
+-
+-  @Nullable
+-  private static byte[] extractFlacStreamInfo(byte[] data) {
+-    int offset = 0;
+-    if (arrayStartsWith(data, flacStreamMarker)) {
+-      offset = flacStreamMarker.length;
+-    }
+-
+-    if (data.length - offset == FLAC_STREAM_INFO_DATA_SIZE) {
+-      byte[] streamInfo = new byte[FLAC_STREAM_INFO_DATA_SIZE];
+-      System.arraycopy(data, offset, streamInfo, 0, FLAC_STREAM_INFO_DATA_SIZE);
+-      return streamInfo;
+-    }
+-
+-    if (data.length >= offset + FLAC_METADATA_BLOCK_HEADER_SIZE) {
+-      int type = data[offset] & 0x7F;
+-      int length =
+-          ((data[offset + 1] & 0xFF) << 16)
+-              | ((data[offset + 2] & 0xFF) << 8)
+-              | (data[offset + 3] & 0xFF);
+-
+-      if (type == FLAC_METADATA_TYPE_STREAM_INFO
+-          && length == FLAC_STREAM_INFO_DATA_SIZE
+-          && data.length >= offset + FLAC_METADATA_BLOCK_HEADER_SIZE + FLAC_STREAM_INFO_DATA_SIZE) {
+-        byte[] streamInfo = new byte[FLAC_STREAM_INFO_DATA_SIZE];
+-        System.arraycopy(
+-            data,
+-            offset + FLAC_METADATA_BLOCK_HEADER_SIZE,
+-            streamInfo,
+-            0,
+-            FLAC_STREAM_INFO_DATA_SIZE);
+-        return streamInfo;
+-      }
+-    }
+-
+-    return null;
+-  }
+-
+-  private static boolean arrayStartsWith(byte[] data, byte[] prefix) {
+-    if (data.length < prefix.length) {
+-      return false;
+-    }
+-    for (int i = 0; i < prefix.length; i++) {
+-      if (data[i] != prefix[i]) {
+-        return false;
+-      }
+-    }
+-    return true;
+-  }
+-
+   private native long ffmpegInitialize(
+       String codecName,
+       @Nullable byte[] extraData,
+       boolean outputFloat,
+       int rawSampleRate,
+-      int rawChannelCount);
++      int rawChannelCount,
++      int rawBlockAlign,
++      int rawBitsPerCodedSample,
++      int rawBitRate);
+ 
+   private native int ffmpegDecode(
+       long context,
+       ByteBuffer inputData,
++      int inputOffset,
+       int inputSize,
++      long inputTimeUs,
++      SimpleDecoderOutputBuffer decoderOutputBuffer,
++      ByteBuffer outputData,
++      int outputSize);
++
++  private native int ffmpegDrain(
++      long context,
+       SimpleDecoderOutputBuffer decoderOutputBuffer,
+       ByteBuffer outputData,
+       int outputSize);
+@@ -316,6 +278,8 @@ public final class FfmpegAudioDecoder
+ 
+   private native int ffmpegGetSampleRate(long context);
+ 
++  private native long ffmpegGetLastOutputTimeUs(long context);
++
+   private native long ffmpegReset(long context, @Nullable byte[] extraData);
+ 
+   private native void ffmpegRelease(long context);
+diff --git a/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegAudioRenderer.java b/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegAudioRenderer.java
+index d989321..86b6aa4 100644
+--- a/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegAudioRenderer.java
++++ b/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegAudioRenderer.java
+@@ -15,6 +15,13 @@
+  */
+ package androidx.media3.decoder.ffmpeg;
+ 
++import static androidx.media3.exoplayer.DecoderReuseEvaluation.DISCARD_REASON_AUDIO_CHANNEL_COUNT_CHANGED;
++import static androidx.media3.exoplayer.DecoderReuseEvaluation.DISCARD_REASON_AUDIO_ENCODING_CHANGED;
++import static androidx.media3.exoplayer.DecoderReuseEvaluation.DISCARD_REASON_AUDIO_SAMPLE_RATE_CHANGED;
++import static androidx.media3.exoplayer.DecoderReuseEvaluation.DISCARD_REASON_INITIALIZATION_DATA_CHANGED;
++import static androidx.media3.exoplayer.DecoderReuseEvaluation.DISCARD_REASON_MIME_TYPE_CHANGED;
++import static androidx.media3.exoplayer.DecoderReuseEvaluation.REUSE_RESULT_NO;
++import static androidx.media3.exoplayer.DecoderReuseEvaluation.REUSE_RESULT_YES_WITHOUT_RECONFIGURATION;
+ import static androidx.media3.exoplayer.audio.AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY;
+ import static androidx.media3.exoplayer.audio.AudioSink.SINK_FORMAT_SUPPORTED_WITH_TRANSCODING;
+ import static androidx.media3.exoplayer.audio.AudioSink.SINK_FORMAT_UNSUPPORTED;
+@@ -31,11 +38,13 @@ import androidx.media3.common.util.TraceUtil;
+ import androidx.media3.common.util.UnstableApi;
+ import androidx.media3.common.util.Util;
+ import androidx.media3.decoder.CryptoConfig;
++import androidx.media3.exoplayer.DecoderReuseEvaluation;
+ import androidx.media3.exoplayer.audio.AudioRendererEventListener;
+ import androidx.media3.exoplayer.audio.AudioSink;
+ import androidx.media3.exoplayer.audio.AudioSink.SinkFormatSupport;
+ import androidx.media3.exoplayer.audio.DecoderAudioRenderer;
+ import androidx.media3.exoplayer.audio.DefaultAudioSink;
++import java.util.Objects;
+ 
+ /** Decodes and renders audio using FFmpeg. */
+ @UnstableApi
+@@ -134,7 +143,7 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
+     String mimeType = checkNotNull(format.sampleMimeType);
+     if (!FfmpegLibrary.isAvailable() || !MimeTypes.isAudio(mimeType)) {
+       return C.FORMAT_UNSUPPORTED_TYPE;
+-    } else if (!FfmpegLibrary.supportsFormat(mimeType)
++    } else if (!FfmpegLibrary.supportsFormat(format)
+         || (!sinkSupportsFormat(format, C.ENCODING_PCM_16BIT)
+             && !sinkSupportsFormat(format, C.ENCODING_PCM_FLOAT))) {
+       return C.FORMAT_UNSUPPORTED_SUBTYPE;
+@@ -154,18 +163,18 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
+   protected FfmpegAudioDecoder createDecoder(Format format, @Nullable CryptoConfig cryptoConfig)
+       throws FfmpegDecoderException {
+     TraceUtil.beginSection("createFfmpegAudioDecoder");
+-    int initialInputBufferSize =
+-        format.maxInputSize != Format.NO_VALUE ? format.maxInputSize : DEFAULT_INPUT_BUFFER_SIZE;
+-    FfmpegAudioDecoder decoder =
+-        new FfmpegAudioDecoder(
+-            format, NUM_BUFFERS, NUM_BUFFERS, initialInputBufferSize, shouldOutputFloat(format));
+-    TraceUtil.endSection();
+-    return decoder;
++    try {
++      int initialInputBufferSize =
++          format.maxInputSize != Format.NO_VALUE ? format.maxInputSize : DEFAULT_INPUT_BUFFER_SIZE;
++      return new FfmpegAudioDecoder(
++          format, NUM_BUFFERS, NUM_BUFFERS, initialInputBufferSize, shouldOutputFloat(format));
++    } finally {
++      TraceUtil.endSection();
++    }
+   }
+ 
+   @Override
+   protected Format getOutputFormat(FfmpegAudioDecoder decoder) {
+-    checkNotNull(decoder);
+     return new Format.Builder()
+         .setSampleMimeType(MimeTypes.AUDIO_RAW)
+         .setChannelCount(decoder.getChannelCount())
+@@ -174,13 +183,44 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
+         .build();
+   }
+ 
++  @Override
++  protected DecoderReuseEvaluation canReuseDecoder(
++      String decoderName, Format oldFormat, Format newFormat) {
++    int discardReasons = 0;
++    if (!Objects.equals(
++        FfmpegLibrary.getCodecName(oldFormat), FfmpegLibrary.getCodecName(newFormat))) {
++      discardReasons |= DISCARD_REASON_MIME_TYPE_CHANGED;
++    }
++    if (!oldFormat.initializationDataEquals(newFormat)) {
++      discardReasons |= DISCARD_REASON_INITIALIZATION_DATA_CHANGED;
++    }
++    if (oldFormat.channelCount == Format.NO_VALUE
++        || newFormat.channelCount == Format.NO_VALUE
++        || oldFormat.channelCount != newFormat.channelCount) {
++      discardReasons |= DISCARD_REASON_AUDIO_CHANNEL_COUNT_CHANGED;
++    }
++    if (oldFormat.sampleRate == Format.NO_VALUE
++        || newFormat.sampleRate == Format.NO_VALUE
++        || oldFormat.sampleRate != newFormat.sampleRate) {
++      discardReasons |= DISCARD_REASON_AUDIO_SAMPLE_RATE_CHANGED;
++    }
++    if (shouldOutputFloat(oldFormat) != shouldOutputFloat(newFormat)) {
++      discardReasons |= DISCARD_REASON_AUDIO_ENCODING_CHANGED;
++    }
++    return new DecoderReuseEvaluation(
++        decoderName,
++        oldFormat,
++        newFormat,
++        discardReasons == 0 ? REUSE_RESULT_YES_WITHOUT_RECONFIGURATION : REUSE_RESULT_NO,
++        discardReasons);
++  }
++
+   /**
+    * Returns whether the renderer's {@link AudioSink} supports the PCM format that will be output
+    * from the decoder for the given input format and requested output encoding.
+    */
+   private boolean sinkSupportsFormat(Format inputFormat, @C.PcmEncoding int pcmEncoding) {
+-    return sinkSupportsFormat(
+-        Util.getPcmFormat(pcmEncoding, inputFormat.channelCount, inputFormat.sampleRate));
++    return sinkSupportsFormat(getPcmOutputFormat(inputFormat, pcmEncoding));
+   }
+ 
+   private boolean shouldOutputFloat(Format inputFormat) {
+@@ -190,10 +230,7 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
+     }
+ 
+     @SinkFormatSupport
+-    int formatSupport =
+-        getSinkFormatSupport(
+-            Util.getPcmFormat(
+-                C.ENCODING_PCM_FLOAT, inputFormat.channelCount, inputFormat.sampleRate));
++    int formatSupport = getSinkFormatSupport(getPcmOutputFormat(inputFormat, C.ENCODING_PCM_FLOAT));
+     switch (formatSupport) {
+       case SINK_FORMAT_SUPPORTED_DIRECTLY:
+         // AC-3 is always 16-bit, so there's no point using floating point. Assume that it's worth
+@@ -206,4 +243,9 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
+         return false;
+     }
+   }
++
++  private static Format getPcmOutputFormat(Format inputFormat, @C.PcmEncoding int pcmEncoding) {
++    return Util.getPcmFormat(
++        pcmEncoding, inputFormat.channelCount, FfmpegLibrary.getPcmOutputSampleRate(inputFormat));
++  }
+ }
+diff --git a/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegInitializationData.java b/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegInitializationData.java
+new file mode 100644
+index 0000000..6ffada9
+--- /dev/null
++++ b/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegInitializationData.java
+@@ -0,0 +1,361 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package androidx.media3.decoder.ffmpeg;
++
++import androidx.annotation.Nullable;
++import androidx.media3.common.C;
++import androidx.media3.common.Format;
++import androidx.media3.common.MimeTypes;
++import androidx.media3.common.util.CodecSpecificDataUtil;
++import java.nio.ByteBuffer;
++import java.util.List;
++
++/** FFmpeg-compatible codec-specific initialization data. */
++/* package */ final class FfmpegInitializationData {
++
++  private static final byte[] FLAC_STREAM_MARKER = {'f', 'L', 'a', 'C'};
++  private static final int FLAC_METADATA_TYPE_STREAM_INFO = 0;
++  private static final int FLAC_METADATA_BLOCK_HEADER_SIZE = 4;
++  private static final int FLAC_STREAM_INFO_DATA_SIZE = 34;
++
++  @Nullable final byte[] extraData;
++  @Nullable final byte[] dolbyVisionConfig;
++  final int blockAlign;
++  final int bitsPerCodedSample;
++
++  private FfmpegInitializationData(
++      @Nullable byte[] extraData,
++      @Nullable byte[] dolbyVisionConfig,
++      int blockAlign,
++      int bitsPerCodedSample) {
++    this.extraData = extraData;
++    this.dolbyVisionConfig = dolbyVisionConfig;
++    this.blockAlign = blockAlign;
++    this.bitsPerCodedSample = bitsPerCodedSample;
++  }
++
++  static FfmpegInitializationData forAudio(Format format) {
++    @Nullable String mimeType = format.sampleMimeType;
++    return new FfmpegInitializationData(
++        getAudioExtraData(mimeType, format.initializationData),
++        /* dolbyVisionConfig= */ null,
++        getBlockAlign(mimeType, format.initializationData),
++        getPcmBitsPerSample(format.pcmEncoding));
++  }
++
++  static FfmpegInitializationData forVideo(Format format) {
++    return new FfmpegInitializationData(
++        getVideoExtraData(format),
++        CodecSpecificDataUtil.getDolbyVisionCsd(format),
++        /* blockAlign= */ 0,
++        /* bitsPerCodedSample= */ 0);
++  }
++
++  @Nullable
++  private static byte[] getAudioExtraData(
++      @Nullable String mimeType, List<byte[]> initializationData) {
++    if (mimeType == null || initializationData.isEmpty()) {
++      return null;
++    }
++    switch (mimeType) {
++      case MimeTypes.AUDIO_ALAC:
++        return getAlacExtraData(initializationData);
++      case MimeTypes.AUDIO_VORBIS:
++        return initializationData.size() >= 2 ? getVorbisExtraData(initializationData) : null;
++      case MimeTypes.AUDIO_FLAC:
++        return getFlacExtraData(initializationData);
++      case MimeTypes.AUDIO_COOK:
++      case MimeTypes.AUDIO_ATRAC3:
++      case MimeTypes.AUDIO_ATRAC3P:
++      case MimeTypes.AUDIO_SIPR:
++      case MimeTypes.AUDIO_WMA1:
++      case MimeTypes.AUDIO_WMA2:
++      case MimeTypes.AUDIO_WMA_PRO:
++      case MimeTypes.AUDIO_WMA_LOSSLESS:
++      case MimeTypes.AUDIO_WMA_VOICE:
++        return firstEntryOrNull(initializationData);
++      default:
++        return firstNonEmpty(initializationData);
++    }
++  }
++
++  @Nullable
++  private static byte[] getVideoExtraData(Format format) {
++    @Nullable String mimeType = format.sampleMimeType;
++    List<byte[]> initializationData = format.initializationData;
++    if (mimeType == null || initializationData.isEmpty()) {
++      return null;
++    }
++    switch (mimeType) {
++      case MimeTypes.VIDEO_H264:
++        // AvcConfig exposes every SPS followed by every PPS as a separate Annex-B entry.
++        return concatAll(initializationData);
++      case MimeTypes.VIDEO_DOLBY_VISION:
++        return getDolbyVisionBaseLayerExtraData(format, initializationData);
++      case MimeTypes.VIDEO_H265:
++      case MimeTypes.VIDEO_RV10:
++      case MimeTypes.VIDEO_RV20:
++      case MimeTypes.VIDEO_RV30:
++      case MimeTypes.VIDEO_RV40:
++        return firstNonEmpty(initializationData);
++      default:
++        return concatAll(initializationData);
++    }
++  }
++
++  @Nullable
++  private static byte[] getDolbyVisionBaseLayerExtraData(
++      Format format, List<byte[]> initializationData) {
++    @Nullable
++    String baseLayerMimeType = CodecSpecificDataUtil.getDolbyVisionBaseLayerMimeType(format);
++    if (baseLayerMimeType == null) {
++      return null;
++    }
++    if (MimeTypes.VIDEO_H264.equals(baseLayerMimeType)
++        || MimeTypes.VIDEO_H265.equals(baseLayerMimeType)) {
++      // Transport-stream Dolby Vision places its configuration record at csd-2. Only Annex-B
++      // parameter sets belong to the base AVC/HEVC decoder.
++      return concatAnnexB(initializationData);
++    }
++    if (MimeTypes.VIDEO_AV1.equals(baseLayerMimeType)) {
++      @Nullable byte[] av1Configuration = firstEntryOrNull(initializationData);
++      return av1Configuration != null && isAv1CodecConfigurationRecord(av1Configuration)
++          ? av1Configuration
++          : null;
++    }
++    return null;
++  }
++
++  private static boolean isAv1CodecConfigurationRecord(byte[] data) {
++    // marker (1) and version (7) from AV1CodecConfigurationRecord. The currently specified
++    // version is 1, and the fixed header occupies four bytes.
++    return data.length >= 4 && (data[0] & 0xFF) == 0x81;
++  }
++
++  private static int getBlockAlign(@Nullable String mimeType, List<byte[]> initializationData) {
++    if (mimeType == null || initializationData.size() < 2) {
++      return 0;
++    }
++    switch (mimeType) {
++      case MimeTypes.AUDIO_COOK:
++      case MimeTypes.AUDIO_ATRAC3:
++      case MimeTypes.AUDIO_ATRAC3P:
++      case MimeTypes.AUDIO_SIPR:
++      case MimeTypes.AUDIO_WMA1:
++      case MimeTypes.AUDIO_WMA2:
++      case MimeTypes.AUDIO_WMA_PRO:
++      case MimeTypes.AUDIO_WMA_LOSSLESS:
++      case MimeTypes.AUDIO_WMA_VOICE:
++        byte[] data = initializationData.get(1);
++        if (data.length >= 4) {
++          return ((data[0] & 0xFF) << 24)
++              | ((data[1] & 0xFF) << 16)
++              | ((data[2] & 0xFF) << 8)
++              | (data[3] & 0xFF);
++        }
++        return 0;
++      default:
++        return 0;
++    }
++  }
++
++  private static int getPcmBitsPerSample(@C.PcmEncoding int pcmEncoding) {
++    switch (pcmEncoding) {
++      case C.ENCODING_PCM_8BIT:
++        return 8;
++      case C.ENCODING_PCM_16BIT:
++      case C.ENCODING_PCM_16BIT_BIG_ENDIAN:
++        return 16;
++      case C.ENCODING_PCM_24BIT:
++      case C.ENCODING_PCM_24BIT_BIG_ENDIAN:
++        return 24;
++      case C.ENCODING_PCM_32BIT:
++      case C.ENCODING_PCM_32BIT_BIG_ENDIAN:
++      case C.ENCODING_PCM_FLOAT:
++        return 32;
++      case C.ENCODING_PCM_DOUBLE:
++        return 64;
++      default:
++        return 0;
++    }
++  }
++
++  @Nullable
++  private static byte[] getAlacExtraData(List<byte[]> initializationData) {
++    byte[] magicCookie = initializationData.get(0);
++    if (magicCookie.length > Integer.MAX_VALUE - 12) {
++      return null;
++    }
++    int alacAtomLength = 12 + magicCookie.length;
++    ByteBuffer alacAtom = ByteBuffer.allocate(alacAtomLength);
++    alacAtom.putInt(alacAtomLength);
++    alacAtom.putInt(0x616c6163);
++    alacAtom.putInt(0);
++    alacAtom.put(magicCookie, 0, magicCookie.length);
++    return alacAtom.array();
++  }
++
++  @Nullable
++  private static byte[] getVorbisExtraData(List<byte[]> initializationData) {
++    byte[] header0 = initializationData.get(0);
++    byte[] header1 = initializationData.get(1);
++    if (header0.length > 0xFFFF
++        || header1.length > 0xFFFF
++        || header0.length > Integer.MAX_VALUE - header1.length - 6) {
++      return null;
++    }
++    byte[] extraData = new byte[header0.length + header1.length + 6];
++    extraData[0] = (byte) (header0.length >> 8);
++    extraData[1] = (byte) (header0.length & 0xFF);
++    System.arraycopy(header0, 0, extraData, 2, header0.length);
++    extraData[header0.length + 2] = 0;
++    extraData[header0.length + 3] = 0;
++    extraData[header0.length + 4] = (byte) (header1.length >> 8);
++    extraData[header0.length + 5] = (byte) (header1.length & 0xFF);
++    System.arraycopy(header1, 0, extraData, header0.length + 6, header1.length);
++    return extraData;
++  }
++
++  @Nullable
++  private static byte[] getFlacExtraData(List<byte[]> initializationData) {
++    for (int i = 0; i < initializationData.size(); i++) {
++      byte[] out = extractFlacStreamInfo(initializationData.get(i));
++      if (out != null) {
++        return out;
++      }
++    }
++    return null;
++  }
++
++  @Nullable
++  private static byte[] extractFlacStreamInfo(byte[] data) {
++    int offset = 0;
++    if (arrayStartsWith(data, FLAC_STREAM_MARKER)) {
++      offset = FLAC_STREAM_MARKER.length;
++    }
++    if (data.length - offset == FLAC_STREAM_INFO_DATA_SIZE) {
++      byte[] streamInfo = new byte[FLAC_STREAM_INFO_DATA_SIZE];
++      System.arraycopy(data, offset, streamInfo, 0, FLAC_STREAM_INFO_DATA_SIZE);
++      return streamInfo;
++    }
++    if (data.length >= offset + FLAC_METADATA_BLOCK_HEADER_SIZE) {
++      int type = data[offset] & 0x7F;
++      int length =
++          ((data[offset + 1] & 0xFF) << 16)
++              | ((data[offset + 2] & 0xFF) << 8)
++              | (data[offset + 3] & 0xFF);
++      if (type == FLAC_METADATA_TYPE_STREAM_INFO
++          && length == FLAC_STREAM_INFO_DATA_SIZE
++          && data.length >= offset + FLAC_METADATA_BLOCK_HEADER_SIZE + FLAC_STREAM_INFO_DATA_SIZE) {
++        byte[] streamInfo = new byte[FLAC_STREAM_INFO_DATA_SIZE];
++        System.arraycopy(
++            data,
++            offset + FLAC_METADATA_BLOCK_HEADER_SIZE,
++            streamInfo,
++            0,
++            FLAC_STREAM_INFO_DATA_SIZE);
++        return streamInfo;
++      }
++    }
++    return null;
++  }
++
++  @Nullable
++  private static byte[] firstNonEmpty(List<byte[]> initializationData) {
++    for (int i = 0; i < initializationData.size(); i++) {
++      byte[] data = initializationData.get(i);
++      if (data.length > 0) {
++        return data;
++      }
++    }
++    return null;
++  }
++
++  @Nullable
++  private static byte[] firstEntryOrNull(List<byte[]> initializationData) {
++    if (initializationData.isEmpty()) {
++      return null;
++    }
++    byte[] data = initializationData.get(0);
++    return data.length > 0 ? data : null;
++  }
++
++  @Nullable
++  private static byte[] concatAll(List<byte[]> initializationData) {
++    int size = 0;
++    for (int i = 0; i < initializationData.size(); i++) {
++      int entryLength = initializationData.get(i).length;
++      if (entryLength > Integer.MAX_VALUE - size) {
++        return null;
++      }
++      size += entryLength;
++    }
++    if (size == 0) {
++      return null;
++    }
++    byte[] extraData = new byte[size];
++    ByteBuffer wrapper = ByteBuffer.wrap(extraData);
++    for (int i = 0; i < initializationData.size(); i++) {
++      wrapper.put(initializationData.get(i));
++    }
++    return extraData;
++  }
++
++  @Nullable
++  private static byte[] concatAnnexB(List<byte[]> initializationData) {
++    int size = 0;
++    for (int i = 0; i < initializationData.size(); i++) {
++      byte[] data = initializationData.get(i);
++      if (startsWithAnnexBNalUnit(data)) {
++        if (data.length > Integer.MAX_VALUE - size) {
++          return null;
++        }
++        size += data.length;
++      }
++    }
++    if (size == 0) {
++      return null;
++    }
++    byte[] extraData = new byte[size];
++    ByteBuffer wrapper = ByteBuffer.wrap(extraData);
++    for (int i = 0; i < initializationData.size(); i++) {
++      byte[] data = initializationData.get(i);
++      if (startsWithAnnexBNalUnit(data)) {
++        wrapper.put(data);
++      }
++    }
++    return extraData;
++  }
++
++  private static boolean startsWithAnnexBNalUnit(byte[] data) {
++    return data.length >= 4
++        && data[0] == 0
++        && data[1] == 0
++        && ((data[2] == 1) || (data[2] == 0 && data[3] == 1));
++  }
++
++  private static boolean arrayStartsWith(byte[] data, byte[] prefix) {
++    if (data.length < prefix.length) {
++      return false;
++    }
++    for (int i = 0; i < prefix.length; i++) {
++      if (data[i] != prefix[i]) {
++        return false;
++      }
++    }
++    return true;
++  }
++}
+diff --git a/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegLibrary.java b/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegLibrary.java
+index 9ef7b6c..9852a4b 100644
+--- a/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegLibrary.java
++++ b/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegLibrary.java
+@@ -15,10 +15,14 @@
+  */
+ package androidx.media3.decoder.ffmpeg;
+ 
++import android.media.MediaCodecInfo;
++import android.util.Pair;
+ import androidx.annotation.Nullable;
+ import androidx.media3.common.C;
++import androidx.media3.common.Format;
+ import androidx.media3.common.MediaLibraryInfo;
+ import androidx.media3.common.MimeTypes;
++import androidx.media3.common.util.CodecSpecificDataUtil;
+ import androidx.media3.common.util.LibraryLoader;
+ import androidx.media3.common.util.Log;
+ import androidx.media3.common.util.UnstableApi;
+@@ -34,6 +38,13 @@ public final class FfmpegLibrary {
+ 
+   private static final String TAG = "FfmpegLibrary";
+ 
++  // LINT.IfChange(dolbyVisionOutputMode)
++  static final int DOLBY_VISION_OUTPUT_MODE_NONE = 0;
++  static final int DOLBY_VISION_OUTPUT_MODE_BASE_LAYER = 1;
++  static final int DOLBY_VISION_OUTPUT_MODE_PREFER_MAPPING = 2;
++  static final int DOLBY_VISION_OUTPUT_MODE_REQUIRE_MAPPING = 3;
++  // LINT.ThenChange(../../../../../jni/ffvideo.cc:dolbyVisionOutputMode)
++
+   private static final LibraryLoader LOADER =
+       new LibraryLoader("ffmpegJNI") {
+         @Override
+@@ -42,6 +53,8 @@ public final class FfmpegLibrary {
+         }
+       };
+ 
++  private static @Nullable Boolean videoOutputSupported;
++
+   private static @MonotonicNonNull String version;
+   private static int inputBufferPaddingSize = C.LENGTH_UNSET;
+ 
+@@ -50,8 +63,7 @@ public final class FfmpegLibrary {
+   /**
+    * Override the names of the FFmpeg native libraries. If an application wishes to call this
+    * method, it must do so before calling any other method defined by this class, and before
+-   * instantiating a {@link FfmpegAudioRenderer} or {@link ExperimentalFfmpegVideoRenderer}
+-   * instance.
++   * instantiating a {@link FfmpegAudioRenderer} or {@link FfmpegVideoRenderer} instance.
+    *
+    * @param libraries The names of the FFmpeg native libraries.
+    */
+@@ -90,6 +102,32 @@ public final class FfmpegLibrary {
+     return inputBufferPaddingSize;
+   }
+ 
++  static int getPcmOutputSampleRate(Format format) {
++    int sampleRate = format.sampleRate;
++    if (!isDsdOrDstMimeType(format.sampleMimeType) || sampleRate <= 192000) {
++      return sampleRate;
++    }
++    while (sampleRate > 192000) {
++      sampleRate /= 2;
++    }
++    return sampleRate;
++  }
++
++  private static boolean isDsdOrDstMimeType(@Nullable String sampleMimeType) {
++    if (sampleMimeType == null) {
++      return false;
++    }
++    switch (sampleMimeType) {
++      case MimeTypes.AUDIO_DSD:
++      case MimeTypes.AUDIO_DSD_LSBF_PLANAR:
++      case MimeTypes.AUDIO_DSD_MSBF_PLANAR:
++      case MimeTypes.AUDIO_DST:
++        return true;
++      default:
++        return false;
++    }
++  }
++
+   /**
+    * Returns whether the underlying library supports the specified MIME type.
+    *
+@@ -100,6 +138,50 @@ public final class FfmpegLibrary {
+       return false;
+     }
+     @Nullable String codecName = getCodecName(mimeType);
++    return supportsCodecName(codecName);
++  }
++
++  /** Returns whether the underlying library supports the specified format. */
++  public static boolean supportsFormat(Format format) {
++    if (!isAvailable()) {
++      return false;
++    }
++    @Nullable String codecName = getCodecName(format);
++    return supportsCodecName(codecName);
++  }
++
++  /**
++   * Returns whether the specified format and current device are eligible for FFmpeg GLES Surface
++   * output.
++   *
++   * <p>This is stricter than {@link #supportsFormat(Format)} because decoding a video codec does
++   * not guarantee that the device can create the required OpenGL ES output contexts. Device
++   * capabilities are probed once here. Persistent direct-render buffers are preferred but not
++   * required; devices without them upload ordinary FFmpeg frames to the same GLES rendering path.
++   * The actual decoded pixel format remains a per-frame property and is validated when the decoder
++   * produces its first frame.
++   *
++   * <p>Dolby Vision formats that are not backward-compatible are eligible because the GLES Surface
++   * path can apply FFmpeg's per-frame RPU mapping metadata after software decoding.
++   */
++  public static boolean supportsVideoOutput(Format format) {
++    if (format.cryptoType != C.CRYPTO_TYPE_NONE
++        || !MimeTypes.isVideo(format.sampleMimeType)
++        || !isAvailable()) {
++      return false;
++    }
++    @Nullable String codecName = getCodecName(format);
++    return supportsCodecName(codecName) && isVideoOutputSupported();
++  }
++
++  private static synchronized boolean isVideoOutputSupported() {
++    if (videoOutputSupported == null) {
++      videoOutputSupported = ffmpegSupportsVideoOutput();
++    }
++    return videoOutputSupported;
++  }
++
++  private static boolean supportsCodecName(@Nullable String codecName) {
+     if (codecName == null) {
+       return false;
+     }
+@@ -110,19 +192,110 @@ public final class FfmpegLibrary {
+     return true;
+   }
+ 
++  /**
++   * Returns how decoded Dolby Vision frames should be presented.
++   *
++   * <p>A proven standard base layer can be presented directly while still preferring RPU mapping
++   * when it is available. A profile without a proven compatible base layer requires valid RPU
++   * mapping so that a non-standard base signal is never presented as SDR or HDR by accident.
++   */
++  static int getDolbyVisionOutputMode(Format format) {
++    if (!MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType)) {
++      return DOLBY_VISION_OUTPUT_MODE_NONE;
++    }
++    @Nullable
++    Pair<Integer, Integer> profileAndLevel = CodecSpecificDataUtil.getCodecProfileAndLevel(format);
++    if (profileAndLevel == null) {
++      return DOLBY_VISION_OUTPUT_MODE_NONE;
++    }
++    @Nullable byte[] configuration = CodecSpecificDataUtil.getDolbyVisionCsd(format);
++    boolean hasCompatibleBaseLayer =
++        CodecSpecificDataUtil.getDolbyVisionCompatibleBaseLayerMimeType(format) != null;
++    boolean canAttemptMapping =
++        configuration == null || CodecSpecificDataUtil.hasDolbyVisionRpu(format);
++    switch (profileAndLevel.first) {
++      case MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvheDtr: // Profile 4.
++      case MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvheDtb: // Profile 7.
++      case MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvavSe: // Profile 9.
++        return hasCompatibleBaseLayer
++            ? DOLBY_VISION_OUTPUT_MODE_BASE_LAYER
++            : DOLBY_VISION_OUTPUT_MODE_NONE;
++      case MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvheStn: // Profile 5.
++        return canAttemptMapping
++            ? DOLBY_VISION_OUTPUT_MODE_REQUIRE_MAPPING
++            : DOLBY_VISION_OUTPUT_MODE_NONE;
++      case MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvheSt: // Profile 8.
++      case MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvav110: // Profile 10.
++        if (hasCompatibleBaseLayer) {
++          return DOLBY_VISION_OUTPUT_MODE_PREFER_MAPPING;
++        }
++        return canAttemptMapping
++            ? DOLBY_VISION_OUTPUT_MODE_REQUIRE_MAPPING
++            : DOLBY_VISION_OUTPUT_MODE_NONE;
++      default:
++        return DOLBY_VISION_OUTPUT_MODE_NONE;
++    }
++  }
++
+   /**
+    * Returns the name of the FFmpeg decoder that could be used to decode the format, or {@code null}
+    * if it's unsupported.
+    */
+   @Nullable
+-  /* package */ static String getCodecName(String mimeType) {
++  /* package */ static String getCodecName(Format format) {
++    if (MimeTypes.AUDIO_RAW.equals(format.sampleMimeType)) {
++      switch (format.pcmEncoding) {
++        case C.ENCODING_PCM_8BIT:
++          return "pcm_u8";
++        case C.ENCODING_PCM_16BIT:
++          return "pcm_s16le";
++        case C.ENCODING_PCM_16BIT_BIG_ENDIAN:
++          return "pcm_s16be";
++        case C.ENCODING_PCM_24BIT:
++          return "pcm_s24le";
++        case C.ENCODING_PCM_24BIT_BIG_ENDIAN:
++          return "pcm_s24be";
++        case C.ENCODING_PCM_32BIT:
++          return "pcm_s32le";
++        case C.ENCODING_PCM_32BIT_BIG_ENDIAN:
++          return "pcm_s32be";
++        case C.ENCODING_PCM_FLOAT:
++          return "pcm_f32le";
++        case C.ENCODING_PCM_DOUBLE:
++          return "pcm_f64le";
++        default:
++          return null;
++      }
++    }
++    if (MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType)) {
++      if (getDolbyVisionOutputMode(format) == DOLBY_VISION_OUTPUT_MODE_NONE) {
++        return null;
++      }
++      return getCodecName(CodecSpecificDataUtil.getDolbyVisionBaseLayerMimeType(format));
++    }
++    return getCodecName(format.sampleMimeType);
++  }
++
++  /**
++   * Returns the name of the FFmpeg decoder that could be used to decode the MIME type, or {@code
++   * null} if it's unsupported.
++   */
++  @Nullable
++  /* package */ static String getCodecName(@Nullable String mimeType) {
++    if (mimeType == null) {
++      return null;
++    }
+     switch (mimeType) {
+       case MimeTypes.AUDIO_AAC:
+         return "aac";
+       case MimeTypes.AUDIO_MPEG:
++        return "mp3";
+       case MimeTypes.AUDIO_MPEG_L1:
++        return "mp1";
+       case MimeTypes.AUDIO_MPEG_L2:
+-        return "mp3";
++        return "mp2";
++      case MimeTypes.AUDIO_MP4_ALS:
++        return "als";
+       case MimeTypes.AUDIO_AC3:
+         return "ac3";
+       case MimeTypes.AUDIO_E_AC3:
+@@ -133,6 +306,8 @@ public final class FfmpegLibrary {
+       case MimeTypes.AUDIO_DTS:
+       case MimeTypes.AUDIO_DTS_EXPRESS:
+       case MimeTypes.AUDIO_DTS_HD:
++      case MimeTypes.AUDIO_DTS_HD_MA:
++      case MimeTypes.AUDIO_MEDIA3_DTS_HD_MA_CORELESS:
+         return "dca";
+       case MimeTypes.AUDIO_VORBIS:
+         return "vorbis";
+@@ -146,14 +321,86 @@ public final class FfmpegLibrary {
+         return "flac";
+       case MimeTypes.AUDIO_ALAC:
+         return "alac";
++      case MimeTypes.AUDIO_AV3A:
++        return "libarcdav3a";
+       case MimeTypes.AUDIO_MLAW:
+         return "pcm_mulaw";
+       case MimeTypes.AUDIO_ALAW:
+         return "pcm_alaw";
++      case MimeTypes.AUDIO_DSD:
++        return "dsd_msbf";
++      case MimeTypes.AUDIO_DSD_LSBF_PLANAR:
++        return "dsd_lsbf_planar";
++      case MimeTypes.AUDIO_DSD_MSBF_PLANAR:
++        return "dsd_msbf_planar";
++      case MimeTypes.AUDIO_DST:
++        return "dst";
++      case MimeTypes.AUDIO_COOK:
++        return "cook";
++      case MimeTypes.AUDIO_ATRAC3:
++        return "atrac3";
++      case MimeTypes.AUDIO_ATRAC3P:
++        return "atrac3plus";
++      case MimeTypes.AUDIO_SIPR:
++        return "sipr";
++      case MimeTypes.AUDIO_RALF:
++        return "ralf";
++      case MimeTypes.AUDIO_WMA:
++        return "wmav2";
++      case MimeTypes.AUDIO_WMA1:
++        return "wmav1";
++      case MimeTypes.AUDIO_WMA2:
++        return "wmav2";
++      case MimeTypes.AUDIO_WMA_PRO:
++        return "wmapro";
++      case MimeTypes.AUDIO_WMA_LOSSLESS:
++        return "wmalossless";
++      case MimeTypes.AUDIO_WMA_VOICE:
++        return "wmavoice";
++      case MimeTypes.VIDEO_H263:
++        return "h263";
+       case MimeTypes.VIDEO_H264:
+         return "h264";
+       case MimeTypes.VIDEO_H265:
+         return "hevc";
++      case MimeTypes.VIDEO_H266:
++        return "vvc";
++      case MimeTypes.VIDEO_AV1:
++        return "libdav1d";
++      case MimeTypes.VIDEO_APV:
++        return "apv";
++      case MimeTypes.VIDEO_VP8:
++        return "vp8";
++      case MimeTypes.VIDEO_VP9:
++        return "vp9";
++      case MimeTypes.VIDEO_MP4V:
++        return "mpeg4";
++      case MimeTypes.VIDEO_MP43:
++        return "msmpeg4";
++      case MimeTypes.VIDEO_MP42:
++        return "msmpeg4v2";
++      case MimeTypes.VIDEO_MPEG:
++        return "mpeg1video";
++      case MimeTypes.VIDEO_MPEG2:
++        return "mpeg2video";
++      case MimeTypes.VIDEO_MJPEG:
++        return "mjpeg";
++      case MimeTypes.VIDEO_VC1:
++        return "vc1";
++      case MimeTypes.VIDEO_WMV1:
++        return "wmv1";
++      case MimeTypes.VIDEO_WMV2:
++        return "wmv2";
++      case MimeTypes.VIDEO_WMV:
++        return "wmv3";
++      case MimeTypes.VIDEO_RV10:
++        return "rv10";
++      case MimeTypes.VIDEO_RV20:
++        return "rv20";
++      case MimeTypes.VIDEO_RV30:
++        return "rv30";
++      case MimeTypes.VIDEO_RV40:
++        return "rv40";
+       default:
+         return null;
+     }
+@@ -164,4 +411,6 @@ public final class FfmpegLibrary {
+   private static native int ffmpegGetInputBufferPaddingSize();
+ 
+   private static native boolean ffmpegHasDecoder(String codecName);
++
++  private static native boolean ffmpegSupportsVideoOutput();
+ }
+diff --git a/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegVideoDecoder.java b/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegVideoDecoder.java
+new file mode 100644
+index 0000000..572e497
+--- /dev/null
++++ b/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegVideoDecoder.java
+@@ -0,0 +1,643 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package androidx.media3.decoder.ffmpeg;
++
++import static com.google.common.base.Preconditions.checkArgument;
++import static com.google.common.base.Preconditions.checkNotNull;
++import static com.google.common.base.Preconditions.checkState;
++
++import android.os.Process;
++import android.os.SystemClock;
++import android.view.Surface;
++import androidx.annotation.IntDef;
++import androidx.annotation.Nullable;
++import androidx.media3.common.C;
++import androidx.media3.common.ColorInfo;
++import androidx.media3.common.Format;
++import androidx.media3.common.util.Log;
++import androidx.media3.common.util.TraceUtil;
++import androidx.media3.common.util.UnstableApi;
++import androidx.media3.common.util.Util;
++import androidx.media3.decoder.Decoder;
++import androidx.media3.decoder.DecoderInputBuffer;
++import androidx.media3.decoder.VideoDecoderOutputBuffer;
++import java.lang.annotation.Documented;
++import java.lang.annotation.Retention;
++import java.lang.annotation.RetentionPolicy;
++import java.nio.ByteBuffer;
++import java.util.ArrayDeque;
++
++/** FFmpeg video decoder with independent input and output backpressure. */
++@UnstableApi
++final class FfmpegVideoDecoder
++    implements Decoder<DecoderInputBuffer, VideoDecoderOutputBuffer, FfmpegDecoderException> {
++
++  private static final String TAG = "FfmpegVideoDecoder";
++
++  // LINT.IfChange
++  private static final int RESULT_SUCCESS = 0;
++  private static final int RESULT_TRY_AGAIN = 1;
++  private static final int RESULT_END_OF_STREAM = 2;
++  private static final int RESULT_INVALID_DATA = -1;
++
++  // LINT.ThenChange(../../../../../jni/ffvideo.cc)
++
++  // LINT.IfChange(decodeLoadLevel)
++  /** Decode every frame with normal in-loop filtering. */
++  static final int DECODE_LOAD_NORMAL = 0;
++
++  /** Discard non-reference frames before decoding. */
++  static final int DECODE_LOAD_NON_REFERENCE = 1;
++
++  /** Also omit in-loop filtering on bidirectional frames while severely late. */
++  static final int DECODE_LOAD_AGGRESSIVE = 2;
++
++  /** Decoder load-shedding level selected by {@link FfmpegVideoRecoveryController}. */
++  @Documented
++  @Retention(RetentionPolicy.SOURCE)
++  @IntDef({DECODE_LOAD_NORMAL, DECODE_LOAD_NON_REFERENCE, DECODE_LOAD_AGGRESSIVE})
++  @interface DecodeLoadLevel {}
++
++  // LINT.ThenChange(../../../../../jni/ffvideo.cc:decodeLoadLevel)
++
++  private final Object lock;
++  private final Object renderLock;
++  private final ArrayDeque<DecoderInputBuffer> queuedInputBuffers;
++  private final ArrayDeque<VideoDecoderOutputBuffer> queuedOutputBuffers;
++  private final DecoderInputBuffer[] availableInputBuffers;
++  private final VideoDecoderOutputBuffer[] availableOutputBuffers;
++  private final Thread decodeThread;
++  private final String codecName;
++  private final Format format;
++
++  @Nullable private DecoderInputBuffer dequeuedInputBuffer;
++  @Nullable private FfmpegDecoderException exception;
++  private long nativeContext;
++  private long outputStartTimeUs;
++  private int availableInputBufferCount;
++  private int availableOutputBufferCount;
++  private int skippedOutputBufferCount;
++  private boolean receivePending;
++  private boolean inputEnded;
++  private boolean outputEnded;
++  private boolean flushPending;
++  private boolean released;
++  @DecodeLoadLevel private volatile int decodeLoadLevel;
++  @C.VideoOutputMode private volatile int outputMode;
++
++  FfmpegVideoDecoder(
++      int numInputBuffers,
++      int numOutputBuffers,
++      int initialInputBufferSize,
++      int threads,
++      Format format)
++      throws FfmpegDecoderException {
++    checkArgument(numInputBuffers > 0);
++    checkArgument(numOutputBuffers > 0);
++    if (!FfmpegLibrary.isAvailable()) {
++      throw new FfmpegDecoderException("Failed to load decoder native library.");
++    }
++    this.format = format;
++    codecName = checkNotNull(FfmpegLibrary.getCodecName(format));
++    FfmpegInitializationData initializationData = FfmpegInitializationData.forVideo(format);
++    @Nullable ColorInfo colorInfo = format.colorInfo;
++    int matrixCoefficients =
++        colorInfo == null || colorInfo.colorSpace == Format.NO_VALUE
++            ? Format.NO_VALUE
++            : ColorInfo.colorSpaceToIsoMatrixCoefficients(colorInfo.colorSpace);
++    int colorRange = colorInfo == null ? Format.NO_VALUE : colorInfo.colorRange;
++    int colorPrimaries =
++        colorInfo == null || colorInfo.colorSpace == Format.NO_VALUE
++            ? Format.NO_VALUE
++            : ColorInfo.colorSpaceToIsoColorPrimaries(colorInfo.colorSpace);
++    int colorTransfer =
++        colorInfo == null || colorInfo.colorTransfer == Format.NO_VALUE
++            ? Format.NO_VALUE
++            : ColorInfo.colorTransferToIsoTransferCharacteristics(colorInfo.colorTransfer);
++    nativeContext =
++        ffmpegInitialize(
++            codecName,
++            initializationData.extraData,
++            initializationData.dolbyVisionConfig,
++            threads,
++            format.width,
++            format.height,
++            FfmpegLibrary.getDolbyVisionOutputMode(format),
++            matrixCoefficients,
++            colorRange,
++            colorPrimaries,
++            colorTransfer);
++    if (nativeContext == 0) {
++      throw new FfmpegDecoderException("Failed to initialize decoder.");
++    }
++    boolean initialized = false;
++    try {
++      lock = new Object();
++      renderLock = new Object();
++      queuedInputBuffers = new ArrayDeque<>();
++      queuedOutputBuffers = new ArrayDeque<>();
++      outputStartTimeUs = C.TIME_UNSET;
++      outputMode = C.VIDEO_OUTPUT_MODE_NONE;
++
++      availableInputBuffers = new DecoderInputBuffer[numInputBuffers];
++      availableInputBufferCount = numInputBuffers;
++      int inputBufferPaddingSize = FfmpegLibrary.getInputBufferPaddingSize();
++      for (int i = 0; i < numInputBuffers; i++) {
++        DecoderInputBuffer inputBuffer =
++            new DecoderInputBuffer(
++                DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_DIRECT, inputBufferPaddingSize);
++        inputBuffer.ensureSpaceForWrite(initialInputBufferSize);
++        availableInputBuffers[i] = inputBuffer;
++      }
++
++      availableOutputBuffers = new VideoDecoderOutputBuffer[numOutputBuffers];
++      availableOutputBufferCount = numOutputBuffers;
++      for (int i = 0; i < numOutputBuffers; i++) {
++        availableOutputBuffers[i] = new VideoDecoderOutputBuffer(this::releaseOutputBuffer);
++      }
++
++      decodeThread = new Thread(this::runDecodeLoop, "ExoPlayer:FfmpegVideoDecoder");
++      decodeThread.start();
++      initialized = true;
++    } finally {
++      if (!initialized && nativeContext != 0) {
++        ffmpegRelease(nativeContext);
++        nativeContext = 0;
++      }
++    }
++  }
++
++  @Override
++  public String getName() {
++    return "ffmpeg" + FfmpegLibrary.getVersion() + "-" + codecName;
++  }
++
++  @Override
++  public void setOutputStartTimeUs(long outputStartTimeUs) {
++    synchronized (lock) {
++      this.outputStartTimeUs = outputStartTimeUs;
++    }
++  }
++
++  @Nullable
++  @Override
++  public DecoderInputBuffer dequeueInputBuffer() throws FfmpegDecoderException {
++    synchronized (lock) {
++      maybeThrowException();
++      checkState(dequeuedInputBuffer == null);
++      if (availableInputBufferCount == 0 || flushPending || inputEnded) {
++        return null;
++      }
++      dequeuedInputBuffer = availableInputBuffers[--availableInputBufferCount];
++      return dequeuedInputBuffer;
++    }
++  }
++
++  @Override
++  public void queueInputBuffer(DecoderInputBuffer inputBuffer) throws FfmpegDecoderException {
++    synchronized (lock) {
++      maybeThrowException();
++      checkArgument(inputBuffer == dequeuedInputBuffer);
++      queuedInputBuffers.addLast(inputBuffer);
++      dequeuedInputBuffer = null;
++      lock.notifyAll();
++    }
++  }
++
++  @Nullable
++  @Override
++  public VideoDecoderOutputBuffer dequeueOutputBuffer() throws FfmpegDecoderException {
++    synchronized (lock) {
++      maybeThrowException();
++      return queuedOutputBuffers.isEmpty() || flushPending
++          ? null
++          : queuedOutputBuffers.removeFirst();
++    }
++  }
++
++  @Override
++  public void flush() {
++    synchronized (renderLock) {
++      long context;
++      synchronized (lock) {
++        flushPending = true;
++        if (dequeuedInputBuffer != null) {
++          releaseInputBufferInternal(dequeuedInputBuffer);
++          dequeuedInputBuffer = null;
++        }
++        context = nativeContext;
++        lock.notifyAll();
++      }
++      if (context != 0) {
++        ffmpegFlushSurface(context);
++      }
++    }
++  }
++
++  @Override
++  public void release() {
++    synchronized (lock) {
++      released = true;
++      lock.notifyAll();
++    }
++    boolean wasInterrupted = false;
++    while (true) {
++      try {
++        decodeThread.join();
++        break;
++      } catch (InterruptedException e) {
++        wasInterrupted = true;
++      }
++    }
++    if (wasInterrupted) {
++      Thread.currentThread().interrupt();
++    }
++    synchronized (renderLock) {
++      synchronized (lock) {
++        releaseQueuedBuffers();
++        if (nativeContext != 0) {
++          ffmpegRelease(nativeContext);
++        }
++        nativeContext = 0;
++      }
++    }
++  }
++
++  void setOutputMode(@C.VideoOutputMode int outputMode) {
++    checkArgument(
++        outputMode == C.VIDEO_OUTPUT_MODE_NONE || outputMode == C.VIDEO_OUTPUT_MODE_SURFACE_YUV);
++    this.outputMode = outputMode;
++  }
++
++  void setDecodeLoadLevel(@DecodeLoadLevel int decodeLoadLevel) {
++    this.decodeLoadLevel = decodeLoadLevel;
++  }
++
++  boolean renderToSurface(
++      VideoDecoderOutputBuffer outputBuffer,
++      Surface surface,
++      long releaseTimeNs,
++      int rotationDegrees)
++      throws FfmpegDecoderException {
++    synchronized (renderLock) {
++      long context;
++      synchronized (lock) {
++        if (nativeContext == 0 || outputBuffer.mode != C.VIDEO_OUTPUT_MODE_SURFACE_YUV) {
++          throw new FfmpegDecoderException("Invalid output mode or released decoder.");
++        }
++        context = nativeContext;
++      }
++      int result;
++      TraceUtil.beginSection("ffmpegRenderFrame");
++      try {
++        result =
++            ffmpegRenderFrame(
++                context,
++                surface,
++                outputBuffer.decoderPrivate,
++                outputBuffer.width,
++                outputBuffer.height,
++                releaseTimeNs,
++                rotationDegrees);
++      } finally {
++        TraceUtil.endSection();
++      }
++      if (result != RESULT_SUCCESS) {
++        if (result == RESULT_TRY_AGAIN) {
++          return false;
++        }
++        throw new FfmpegDecoderException("Buffer render error: " + result);
++      }
++      outputBuffer.decoderPrivate = 0;
++      return true;
++    }
++  }
++
++  void detachOutputSurface() {
++    synchronized (renderLock) {
++      long context;
++      synchronized (lock) {
++        if (nativeContext == 0) {
++          return;
++        }
++        context = nativeContext;
++      }
++      ffmpegDetachSurface(context);
++    }
++  }
++
++  private void runDecodeLoop() {
++    try {
++      try {
++        Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY);
++      } catch (SecurityException e) {
++        Log.w(TAG, "Could not raise FFmpeg video decode thread priority.", e);
++      }
++      while (decodeStep()) {
++        // Continue until release or a fatal decoder error.
++      }
++    } catch (InterruptedException e) {
++      Thread.currentThread().interrupt();
++    } catch (RuntimeException | OutOfMemoryError e) {
++      setException(new FfmpegDecoderException("Unexpected decode error", e));
++    }
++  }
++
++  private boolean decodeStep() throws InterruptedException {
++    @Nullable DecoderInputBuffer inputBuffer = null;
++    @Nullable VideoDecoderOutputBuffer outputBuffer = null;
++    boolean shouldFlush;
++    boolean shouldReceive = false;
++    synchronized (lock) {
++      while (!released && !flushPending && !canDecodeStep()) {
++        lock.wait();
++      }
++      if (released) {
++        return false;
++      }
++      if (flushPending) {
++        releaseQueuedBuffers();
++        shouldFlush = true;
++      } else {
++        shouldFlush = false;
++        shouldReceive = receivePending;
++        if (shouldReceive) {
++          outputBuffer = availableOutputBuffers[--availableOutputBufferCount];
++        } else {
++          inputBuffer = queuedInputBuffers.peekFirst();
++        }
++      }
++    }
++
++    if (shouldFlush) {
++      return flushInternal();
++    }
++
++    if (shouldReceive) {
++      return receiveFrame(checkNotNull(outputBuffer));
++    }
++    return sendInput(checkNotNull(inputBuffer));
++  }
++
++  private boolean sendInput(DecoderInputBuffer inputBuffer) {
++    int result;
++    TraceUtil.beginSection("ffmpegSendVideoPacket");
++    try {
++      if (inputBuffer.isEndOfStream()) {
++        result = ffmpegSendEndOfStream(nativeContext);
++      } else {
++        ByteBuffer inputData = Util.castNonNull(inputBuffer.data);
++        int flags = inputBuffer.isFirstSample() ? C.BUFFER_FLAG_FIRST_SAMPLE : 0;
++        result =
++            ffmpegSendPacket(
++                nativeContext,
++                inputData,
++                inputData.position(),
++                inputData.remaining(),
++                inputBuffer.timeUs,
++                flags,
++                decodeLoadLevel);
++      }
++    } finally {
++      TraceUtil.endSection();
++    }
++
++    synchronized (lock) {
++      if (flushPending) {
++        return true;
++      }
++      if (result == RESULT_TRY_AGAIN) {
++        receivePending = true;
++        return true;
++      }
++      if (result != RESULT_SUCCESS && result != RESULT_INVALID_DATA) {
++        setExceptionLocked(new FfmpegDecoderException("ffmpegSendPacket error: " + result));
++        return false;
++      }
++      checkState(queuedInputBuffers.removeFirst() == inputBuffer);
++      boolean endOfStream = inputBuffer.isEndOfStream();
++      releaseInputBufferInternal(inputBuffer);
++      inputEnded |= endOfStream;
++      receivePending = true;
++      lock.notifyAll();
++      return true;
++    }
++  }
++
++  private boolean receiveFrame(VideoDecoderOutputBuffer outputBuffer) {
++    int result;
++    TraceUtil.beginSection("ffmpegReceiveVideoFrame");
++    try {
++      result = ffmpegReceiveFrame(nativeContext, outputMode, outputBuffer);
++    } finally {
++      TraceUtil.endSection();
++    }
++    synchronized (lock) {
++      if (flushPending) {
++        releaseOutputBufferInternal(outputBuffer);
++        return true;
++      }
++      if (result == RESULT_SUCCESS) {
++        outputBuffer.format = format;
++        outputBuffer.shouldBeSkipped = !isAtLeastOutputStartTimeUs(outputBuffer.timeUs);
++        queueOrReleaseOutputBuffer(outputBuffer);
++        receivePending = true;
++      } else if (result == RESULT_TRY_AGAIN) {
++        releaseOutputBufferInternal(outputBuffer);
++        receivePending = false;
++      } else if (result == RESULT_END_OF_STREAM) {
++        outputBuffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM);
++        outputBuffer.skippedOutputBufferCount = skippedOutputBufferCount;
++        skippedOutputBufferCount = 0;
++        queuedOutputBuffers.addLast(outputBuffer);
++        receivePending = false;
++        outputEnded = true;
++      } else if (result == RESULT_INVALID_DATA) {
++        releaseOutputBufferInternal(outputBuffer);
++        receivePending = true;
++      } else {
++        releaseOutputBufferInternal(outputBuffer);
++        setExceptionLocked(new FfmpegDecoderException("ffmpegReceiveFrame error: " + result));
++        return false;
++      }
++      lock.notifyAll();
++      return true;
++    }
++  }
++
++  private void queueOrReleaseOutputBuffer(VideoDecoderOutputBuffer outputBuffer) {
++    if (outputBuffer.shouldBeSkipped) {
++      skippedOutputBufferCount++;
++      releaseOutputBufferInternal(outputBuffer);
++      return;
++    }
++    outputBuffer.skippedOutputBufferCount = skippedOutputBufferCount;
++    skippedOutputBufferCount = 0;
++    queuedOutputBuffers.addLast(outputBuffer);
++  }
++
++  private boolean canDecodeStep() {
++    if (outputEnded) {
++      return false;
++    }
++    if (receivePending) {
++      return availableOutputBufferCount > 0;
++    }
++    return !queuedInputBuffers.isEmpty();
++  }
++
++  private boolean isAtLeastOutputStartTimeUs(long timeUs) {
++    return outputStartTimeUs == C.TIME_UNSET || timeUs >= outputStartTimeUs;
++  }
++
++  private void releaseInputBufferInternal(DecoderInputBuffer inputBuffer) {
++    inputBuffer.clear();
++    availableInputBuffers[availableInputBufferCount++] = inputBuffer;
++  }
++
++  private void releaseOutputBuffer(VideoDecoderOutputBuffer outputBuffer) {
++    synchronized (renderLock) {
++      synchronized (lock) {
++        releaseOutputBufferInternal(outputBuffer);
++        lock.notifyAll();
++      }
++    }
++  }
++
++  private void releaseOutputBufferInternal(VideoDecoderOutputBuffer outputBuffer) {
++    if (outputBuffer.decoderPrivate != 0) {
++      ffmpegReleaseFrame(outputBuffer.decoderPrivate);
++      outputBuffer.decoderPrivate = 0;
++    }
++    outputBuffer.clear();
++    if (!released) {
++      availableOutputBuffers[availableOutputBufferCount++] = outputBuffer;
++    }
++  }
++
++  private boolean flushInternal() {
++    long resetStartTimeMs = SystemClock.elapsedRealtime();
++    long resetContext;
++    synchronized (renderLock) {
++      TraceUtil.beginSection("ffmpegResetVideoDecoder");
++      try {
++        resetContext = ffmpegReset(nativeContext);
++      } finally {
++        TraceUtil.endSection();
++      }
++    }
++    long resetDurationMs = SystemClock.elapsedRealtime() - resetStartTimeMs;
++    if (resetDurationMs >= 100) {
++      Log.w(TAG, "Slow FFmpeg video decoder flush: " + resetDurationMs + " ms.");
++    }
++
++    synchronized (lock) {
++      if (released) {
++        return false;
++      }
++      if (resetContext == 0) {
++        setExceptionLocked(new FfmpegDecoderException("Error resetting decoder."));
++        released = true;
++        return false;
++      }
++      nativeContext = resetContext;
++      skippedOutputBufferCount = 0;
++      receivePending = false;
++      inputEnded = false;
++      outputEnded = false;
++      decodeLoadLevel = DECODE_LOAD_NORMAL;
++      flushPending = false;
++      lock.notifyAll();
++      return true;
++    }
++  }
++
++  private void releaseQueuedBuffers() {
++    if (dequeuedInputBuffer != null) {
++      releaseInputBufferInternal(dequeuedInputBuffer);
++      dequeuedInputBuffer = null;
++    }
++    while (!queuedInputBuffers.isEmpty()) {
++      releaseInputBufferInternal(queuedInputBuffers.removeFirst());
++    }
++    while (!queuedOutputBuffers.isEmpty()) {
++      releaseOutputBufferInternal(queuedOutputBuffers.removeFirst());
++    }
++  }
++
++  private void maybeThrowException() throws FfmpegDecoderException {
++    if (exception != null) {
++      throw exception;
++    }
++  }
++
++  private void setException(FfmpegDecoderException exception) {
++    synchronized (lock) {
++      setExceptionLocked(exception);
++    }
++  }
++
++  private void setExceptionLocked(FfmpegDecoderException exception) {
++    this.exception = exception;
++    lock.notifyAll();
++  }
++
++  private native long ffmpegInitialize(
++      String codecName,
++      @Nullable byte[] extraData,
++      @Nullable byte[] dolbyVisionConfig,
++      int threads,
++      int width,
++      int height,
++      int dolbyVisionOutputMode,
++      int matrixCoefficients,
++      int colorRange,
++      int colorPrimaries,
++      int colorTransfer);
++
++  private native long ffmpegReset(long context);
++
++  private native void ffmpegRelease(long context);
++
++  private native void ffmpegDetachSurface(long context);
++
++  private native void ffmpegFlushSurface(long context);
++
++  private static native void ffmpegReleaseFrame(long frame);
++
++  private native int ffmpegRenderFrame(
++      long context,
++      Surface surface,
++      long frame,
++      int displayedWidth,
++      int displayedHeight,
++      long releaseTimeNs,
++      int rotationDegrees);
++
++  private native int ffmpegSendPacket(
++      long context,
++      ByteBuffer encodedData,
++      int offset,
++      int length,
++      long inputTimeUs,
++      int flags,
++      @DecodeLoadLevel int decodeLoadLevel);
++
++  private native int ffmpegSendEndOfStream(long context);
++
++  private native int ffmpegReceiveFrame(
++      long context, int outputMode, VideoDecoderOutputBuffer outputBuffer);
++}
+diff --git a/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegVideoRecoveryController.java b/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegVideoRecoveryController.java
+new file mode 100644
+index 0000000..9f3cd23
+--- /dev/null
++++ b/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegVideoRecoveryController.java
+@@ -0,0 +1,90 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package androidx.media3.decoder.ffmpeg;
++
++import androidx.media3.common.C;
++
++/** Controls decoder load shedding and bounded keyframe resynchronization. */
++final class FfmpegVideoRecoveryController {
++
++  private static final long LOAD_SHEDDING_ENABLE_THRESHOLD_US = -30_000;
++  private static final long LOAD_SHEDDING_ENABLE_DURATION_US = 100_000;
++  // Recover before reaching exactly zero. Render-loop scheduling normally leaves a small negative
++  // earlyUs even after the decoder has caught up, so requiring zero can leave non-reference frame
++  // shedding enabled indefinitely.
++  private static final long LOAD_SHEDDING_DISABLE_THRESHOLD_US = -10_000;
++  private static final long AGGRESSIVE_LOAD_SHEDDING_ENABLE_THRESHOLD_US = -250_000;
++  private static final long AGGRESSIVE_LOAD_SHEDDING_DISABLE_THRESHOLD_US = -100_000;
++
++  @FfmpegVideoDecoder.DecodeLoadLevel private int decodeLoadLevel;
++  private long loadSheddingCandidateStartRealtimeUs;
++  private boolean keyframeResyncRequestedInLateEpisode;
++
++  FfmpegVideoRecoveryController() {
++    reset();
++  }
++
++  @FfmpegVideoDecoder.DecodeLoadLevel
++  int updateDecodeLoadLevel(long earlyUs, long elapsedRealtimeUs) {
++    if (earlyUs >= LOAD_SHEDDING_DISABLE_THRESHOLD_US) {
++      resetLoadShedding();
++      keyframeResyncRequestedInLateEpisode = false;
++      return decodeLoadLevel;
++    }
++    if (earlyUs < AGGRESSIVE_LOAD_SHEDDING_ENABLE_THRESHOLD_US) {
++      loadSheddingCandidateStartRealtimeUs = C.TIME_UNSET;
++      decodeLoadLevel = FfmpegVideoDecoder.DECODE_LOAD_AGGRESSIVE;
++      return decodeLoadLevel;
++    }
++    if (decodeLoadLevel == FfmpegVideoDecoder.DECODE_LOAD_NORMAL) {
++      if (earlyUs >= LOAD_SHEDDING_ENABLE_THRESHOLD_US) {
++        loadSheddingCandidateStartRealtimeUs = C.TIME_UNSET;
++      } else if (loadSheddingCandidateStartRealtimeUs == C.TIME_UNSET) {
++        loadSheddingCandidateStartRealtimeUs = elapsedRealtimeUs;
++      } else if (elapsedRealtimeUs - loadSheddingCandidateStartRealtimeUs
++          >= LOAD_SHEDDING_ENABLE_DURATION_US) {
++        loadSheddingCandidateStartRealtimeUs = C.TIME_UNSET;
++        decodeLoadLevel = FfmpegVideoDecoder.DECODE_LOAD_NON_REFERENCE;
++      }
++    } else if (earlyUs >= AGGRESSIVE_LOAD_SHEDDING_DISABLE_THRESHOLD_US) {
++      decodeLoadLevel = FfmpegVideoDecoder.DECODE_LOAD_NON_REFERENCE;
++    }
++    return decodeLoadLevel;
++  }
++
++  boolean shouldRequestKeyframeResync(boolean veryLate) {
++    if (!veryLate || keyframeResyncRequestedInLateEpisode) {
++      return false;
++    }
++    keyframeResyncRequestedInLateEpisode = true;
++    return true;
++  }
++
++  void onDecoderFlushed() {
++    // A keyframe resync flush does not end the current late episode.
++    resetLoadShedding();
++  }
++
++  void reset() {
++    resetLoadShedding();
++    keyframeResyncRequestedInLateEpisode = false;
++  }
++
++  private void resetLoadShedding() {
++    decodeLoadLevel = FfmpegVideoDecoder.DECODE_LOAD_NORMAL;
++    loadSheddingCandidateStartRealtimeUs = C.TIME_UNSET;
++  }
++}
+diff --git a/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegVideoRenderer.java b/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegVideoRenderer.java
+new file mode 100644
+index 0000000..017aeb0
+--- /dev/null
++++ b/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegVideoRenderer.java
+@@ -0,0 +1,362 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package androidx.media3.decoder.ffmpeg;
++
++import static androidx.media3.exoplayer.DecoderReuseEvaluation.DISCARD_REASON_INITIALIZATION_DATA_CHANGED;
++import static androidx.media3.exoplayer.DecoderReuseEvaluation.DISCARD_REASON_MIME_TYPE_CHANGED;
++import static androidx.media3.exoplayer.DecoderReuseEvaluation.DISCARD_REASON_VIDEO_COLOR_INFO_CHANGED;
++import static androidx.media3.exoplayer.DecoderReuseEvaluation.DISCARD_REASON_VIDEO_RESOLUTION_CHANGED;
++import static androidx.media3.exoplayer.DecoderReuseEvaluation.REUSE_RESULT_NO;
++import static androidx.media3.exoplayer.DecoderReuseEvaluation.REUSE_RESULT_YES_WITHOUT_RECONFIGURATION;
++import static com.google.common.base.Preconditions.checkNotNull;
++
++import android.content.Context;
++import android.os.Handler;
++import android.view.Surface;
++import androidx.annotation.Nullable;
++import androidx.media3.common.C;
++import androidx.media3.common.Format;
++import androidx.media3.common.MimeTypes;
++import androidx.media3.common.PlaybackException;
++import androidx.media3.common.VideoSize;
++import androidx.media3.common.util.TraceUtil;
++import androidx.media3.common.util.UnstableApi;
++import androidx.media3.common.util.Util;
++import androidx.media3.decoder.CryptoConfig;
++import androidx.media3.decoder.Decoder;
++import androidx.media3.decoder.DecoderException;
++import androidx.media3.decoder.DecoderInputBuffer;
++import androidx.media3.decoder.VideoDecoderOutputBuffer;
++import androidx.media3.exoplayer.DecoderReuseEvaluation;
++import androidx.media3.exoplayer.ExoPlaybackException;
++import androidx.media3.exoplayer.RendererCapabilities;
++import androidx.media3.exoplayer.video.DecoderVideoRenderer;
++import androidx.media3.exoplayer.video.VideoRendererEventListener;
++import java.util.Objects;
++
++/** Decodes and renders video using FFmpeg. */
++@UnstableApi
++public final class FfmpegVideoRenderer extends DecoderVideoRenderer {
++
++  private static final String TAG = "FfmpegVideoRenderer";
++  // Zero lets FFmpeg choose an affinity-aware thread count and add one worker for load balancing.
++  private static final int DEFAULT_THREAD_COUNT = 0;
++  private static final int DEFAULT_NUM_OF_INPUT_BUFFERS = 4;
++  private static final int DEFAULT_NUM_OF_OUTPUT_BUFFERS = 4;
++  private static final int DEFAULT_INPUT_BUFFER_SIZE =
++      Util.ceilDivide(1280, 64) * Util.ceilDivide(720, 64) * (64 * 64 * 3 / 2) / 2;
++
++  private final int threads;
++  private final int numInputBuffers;
++  private final int numOutputBuffers;
++  private final FfmpegVideoRecoveryController recoveryController;
++
++  @Nullable private FfmpegVideoDecoder decoder;
++  @Nullable private Surface lastOutputSurface;
++  @FfmpegVideoDecoder.DecodeLoadLevel private int decodeLoadLevel;
++
++  /**
++   * Creates a new instance without display-aware frame release timing.
++   *
++   * @param allowedJoiningTimeMs The maximum duration in milliseconds for which this video renderer
++   *     can attempt to seamlessly join an ongoing playback.
++   * @param eventHandler A handler to use when delivering events to {@code eventListener}. May be
++   *     null if delivery of events is not required.
++   * @param eventListener A listener of events. May be null if delivery of events is not required.
++   * @param maxDroppedFramesToNotify The maximum number of frames that can be dropped between
++   *     invocations of {@link VideoRendererEventListener#onDroppedFrames(int, long)}.
++   */
++  public FfmpegVideoRenderer(
++      long allowedJoiningTimeMs,
++      @Nullable Handler eventHandler,
++      @Nullable VideoRendererEventListener eventListener,
++      int maxDroppedFramesToNotify) {
++    this(
++        /* context= */ null,
++        allowedJoiningTimeMs,
++        eventHandler,
++        eventListener,
++        maxDroppedFramesToNotify,
++        DEFAULT_THREAD_COUNT,
++        DEFAULT_NUM_OF_INPUT_BUFFERS,
++        DEFAULT_NUM_OF_OUTPUT_BUFFERS);
++  }
++
++  /**
++   * Creates a new instance.
++   *
++   * @param context A context from which display information can be retrieved.
++   * @param allowedJoiningTimeMs The maximum duration in milliseconds for which this video renderer
++   *     can attempt to seamlessly join an ongoing playback.
++   * @param eventHandler A handler to use when delivering events to {@code eventListener}. May be
++   *     null if delivery of events is not required.
++   * @param eventListener A listener of events. May be null if delivery of events is not required.
++   * @param maxDroppedFramesToNotify The maximum number of frames that can be dropped between
++   *     invocations of {@link VideoRendererEventListener#onDroppedFrames(int, long)}.
++   */
++  public FfmpegVideoRenderer(
++      Context context,
++      long allowedJoiningTimeMs,
++      @Nullable Handler eventHandler,
++      @Nullable VideoRendererEventListener eventListener,
++      int maxDroppedFramesToNotify) {
++    this(
++        context,
++        allowedJoiningTimeMs,
++        eventHandler,
++        eventListener,
++        maxDroppedFramesToNotify,
++        DEFAULT_THREAD_COUNT,
++        DEFAULT_NUM_OF_INPUT_BUFFERS,
++        DEFAULT_NUM_OF_OUTPUT_BUFFERS);
++  }
++
++  private FfmpegVideoRenderer(
++      @Nullable Context context,
++      long allowedJoiningTimeMs,
++      @Nullable Handler eventHandler,
++      @Nullable VideoRendererEventListener eventListener,
++      int maxDroppedFramesToNotify,
++      int threads,
++      int numInputBuffers,
++      int numOutputBuffers) {
++    super(context, allowedJoiningTimeMs, eventHandler, eventListener, maxDroppedFramesToNotify);
++    this.threads = threads;
++    this.numInputBuffers = numInputBuffers;
++    this.numOutputBuffers = numOutputBuffers;
++    recoveryController = new FfmpegVideoRecoveryController();
++  }
++
++  private static boolean isCommonVideoCodec(String mimeType) {
++    return MimeTypes.VIDEO_H264.equals(mimeType)
++        || MimeTypes.VIDEO_H265.equals(mimeType)
++        || MimeTypes.VIDEO_H266.equals(mimeType)
++        || MimeTypes.VIDEO_DOLBY_VISION.equals(mimeType)
++        || MimeTypes.VIDEO_AV1.equals(mimeType)
++        || MimeTypes.VIDEO_APV.equals(mimeType)
++        || MimeTypes.VIDEO_VP8.equals(mimeType)
++        || MimeTypes.VIDEO_VP9.equals(mimeType);
++  }
++
++  @Override
++  public String getName() {
++    return TAG;
++  }
++
++  @Override
++  public void handleMessage(@MessageType int messageType, @Nullable Object message)
++      throws ExoPlaybackException {
++    if (messageType != MSG_SET_VIDEO_OUTPUT) {
++      super.handleMessage(messageType, message);
++      return;
++    }
++    if (message != null && !(message instanceof Surface)) {
++      throw createRendererException(
++          new FfmpegDecoderException("FFmpeg video output requires a Surface."),
++          /* format= */ null,
++          PlaybackException.ERROR_CODE_DECODER_INIT_FAILED);
++    }
++    @Nullable Surface newOutputSurface = message instanceof Surface ? (Surface) message : null;
++    @Nullable Surface previousOutputSurface = lastOutputSurface;
++    super.handleMessage(messageType, message);
++    if (decoder != null
++        && previousOutputSurface != null
++        && previousOutputSurface != newOutputSurface) {
++      decoder.detachOutputSurface();
++    }
++    lastOutputSurface = newOutputSurface;
++  }
++
++  @Override
++  @Capabilities
++  public int supportsFormat(Format format) {
++    String mimeType = format.sampleMimeType;
++    if (!FfmpegLibrary.isAvailable() || mimeType == null || !MimeTypes.isVideo(mimeType)) {
++      return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE);
++    } else if (format.cryptoType != C.CRYPTO_TYPE_NONE) {
++      return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_DRM);
++    } else if (!FfmpegLibrary.supportsVideoOutput(format)) {
++      return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE);
++    }
++    @DecoderSupport
++    int decoderSupport =
++        isCommonVideoCodec(mimeType) ? DECODER_SUPPORT_FALLBACK : DECODER_SUPPORT_PRIMARY;
++    return RendererCapabilities.create(
++        C.FORMAT_HANDLED,
++        ADAPTIVE_NOT_SEAMLESS,
++        TUNNELING_NOT_SUPPORTED,
++        HARDWARE_ACCELERATION_NOT_SUPPORTED,
++        decoderSupport);
++  }
++
++  @Override
++  protected void renderOutputBufferToSurface(VideoDecoderOutputBuffer outputBuffer, Surface surface)
++      throws FfmpegDecoderException {
++    if (!renderOutputBufferToSurfaceIfReady(
++        outputBuffer,
++        surface,
++        outputBuffer.timeUs,
++        System.nanoTime(),
++        checkNotNull(outputBuffer.format))) {
++      throw new FfmpegDecoderException("FFmpeg Surface render queue is temporarily full.");
++    }
++  }
++
++  @Override
++  protected boolean renderOutputBufferToSurfaceIfReady(
++      VideoDecoderOutputBuffer outputBuffer,
++      Surface surface,
++      long presentationTimeUs,
++      long releaseTimeNs,
++      Format outputFormat)
++      throws FfmpegDecoderException {
++    if (decoder == null) {
++      throw new FfmpegDecoderException(
++          "Failed to render output buffer to surface: decoder is not initialized.");
++    }
++    boolean accepted;
++    try {
++      accepted =
++          decoder.renderToSurface(
++              outputBuffer, surface, releaseTimeNs, outputFormat.rotationDegrees);
++    } catch (FfmpegDecoderException e) {
++      outputBuffer.release();
++      throw e;
++    }
++    if (accepted) {
++      outputBuffer.release();
++    }
++    return accepted;
++  }
++
++  @Override
++  protected VideoSize getOutputVideoSize(int width, int height, Format outputFormat) {
++    float pixelWidthHeightRatio = outputFormat.pixelWidthHeightRatio;
++    if (outputFormat.rotationDegrees == 90 || outputFormat.rotationDegrees == 270) {
++      return new VideoSize(height, width, 1 / pixelWidthHeightRatio);
++    }
++    return new VideoSize(width, height, pixelWidthHeightRatio);
++  }
++
++  @Override
++  protected Decoder<
++          DecoderInputBuffer, ? extends VideoDecoderOutputBuffer, ? extends DecoderException>
++      createDecoder(Format format, @Nullable CryptoConfig cryptoConfig) throws DecoderException {
++    TraceUtil.beginSection("createFfmpegVideoDecoder");
++    try {
++      int initialInputBufferSize =
++          format.maxInputSize != Format.NO_VALUE ? format.maxInputSize : DEFAULT_INPUT_BUFFER_SIZE;
++      FfmpegVideoDecoder decoder =
++          new FfmpegVideoDecoder(
++              numInputBuffers, numOutputBuffers, initialInputBufferSize, threads, format);
++      decoder.setDecodeLoadLevel(decodeLoadLevel);
++      this.decoder = decoder;
++      return decoder;
++    } finally {
++      TraceUtil.endSection();
++    }
++  }
++
++  @Override
++  protected void setDecoderOutputMode(@C.VideoOutputMode int outputMode) {
++    if (decoder != null) {
++      decoder.setOutputMode(outputMode);
++    }
++  }
++
++  @Override
++  protected boolean shouldDropOutputBuffer(long earlyUs, long elapsedRealtimeUs) {
++    updateDecoderLoadLevel(earlyUs, elapsedRealtimeUs);
++    return super.shouldDropOutputBuffer(earlyUs, elapsedRealtimeUs);
++  }
++
++  @Override
++  protected boolean shouldDropBuffersToKeyframe(long earlyUs, long elapsedRealtimeUs) {
++    updateDecoderLoadLevel(earlyUs, elapsedRealtimeUs);
++    if (!recoveryController.shouldRequestKeyframeResync(
++        super.shouldDropBuffersToKeyframe(earlyUs, elapsedRealtimeUs))) {
++      return false;
++    }
++    return true;
++  }
++
++  @Override
++  protected void flushDecoder() throws ExoPlaybackException {
++    recoveryController.onDecoderFlushed();
++    setDecoderLoadLevel(FfmpegVideoDecoder.DECODE_LOAD_NORMAL);
++    super.flushDecoder();
++  }
++
++  @Override
++  protected void onPositionReset(
++      long positionUs, boolean joining, boolean sampleStreamIsResetToKeyFrame)
++      throws ExoPlaybackException {
++    recoveryController.reset();
++    super.onPositionReset(positionUs, joining, sampleStreamIsResetToKeyFrame);
++  }
++
++  private void updateDecoderLoadLevel(long earlyUs, long elapsedRealtimeUs) {
++    setDecoderLoadLevel(recoveryController.updateDecodeLoadLevel(earlyUs, elapsedRealtimeUs));
++  }
++
++  private void setDecoderLoadLevel(@FfmpegVideoDecoder.DecodeLoadLevel int decodeLoadLevel) {
++    if (this.decodeLoadLevel == decodeLoadLevel) {
++      return;
++    }
++    this.decodeLoadLevel = decodeLoadLevel;
++    if (decoder != null) {
++      decoder.setDecodeLoadLevel(decodeLoadLevel);
++    }
++  }
++
++  @Override
++  protected DecoderReuseEvaluation canReuseDecoder(
++      String decoderName, Format oldFormat, Format newFormat) {
++    int discardReasons = 0;
++    if (!Objects.equals(
++        FfmpegLibrary.getCodecName(oldFormat), FfmpegLibrary.getCodecName(newFormat))) {
++      discardReasons |= DISCARD_REASON_MIME_TYPE_CHANGED;
++    }
++    if (!oldFormat.initializationDataEquals(newFormat)) {
++      discardReasons |= DISCARD_REASON_INITIALIZATION_DATA_CHANGED;
++    }
++    if (oldFormat.width != newFormat.width || oldFormat.height != newFormat.height) {
++      discardReasons |= DISCARD_REASON_VIDEO_RESOLUTION_CHANGED;
++    }
++    if (!Objects.equals(oldFormat.colorInfo, newFormat.colorInfo)
++        || FfmpegLibrary.getDolbyVisionOutputMode(oldFormat)
++            != FfmpegLibrary.getDolbyVisionOutputMode(newFormat)) {
++      discardReasons |= DISCARD_REASON_VIDEO_COLOR_INFO_CHANGED;
++    }
++    return new DecoderReuseEvaluation(
++        decoderName,
++        oldFormat,
++        newFormat,
++        discardReasons == 0 ? REUSE_RESULT_YES_WITHOUT_RECONFIGURATION : REUSE_RESULT_NO,
++        discardReasons);
++  }
++
++  @Override
++  protected void releaseDecoder() {
++    try {
++      super.releaseDecoder();
++    } finally {
++      decoder = null;
++      recoveryController.reset();
++      decodeLoadLevel = FfmpegVideoDecoder.DECODE_LOAD_NORMAL;
++    }
++  }
++}
+diff --git a/libraries/decoder_ffmpeg/src/test/java/androidx/media3/decoder/ffmpeg/DefaultRenderersFactoryTest.java b/libraries/decoder_ffmpeg/src/test/java/androidx/media3/decoder/ffmpeg/DefaultRenderersFactoryTest.java
+index 48de9f6..a393d7d 100644
+--- a/libraries/decoder_ffmpeg/src/test/java/androidx/media3/decoder/ffmpeg/DefaultRenderersFactoryTest.java
++++ b/libraries/decoder_ffmpeg/src/test/java/androidx/media3/decoder/ffmpeg/DefaultRenderersFactoryTest.java
+@@ -23,7 +23,7 @@ import org.junit.runner.RunWith;
+ 
+ /**
+  * Unit test for {@link DefaultRenderersFactoryTest} with {@link FfmpegAudioRenderer} and {@link
+- * ExperimentalFfmpegVideoRenderer}.
++ * FfmpegVideoRenderer}.
+  */
+ @RunWith(AndroidJUnit4.class)
+ public final class DefaultRenderersFactoryTest {
+@@ -37,6 +37,6 @@ public final class DefaultRenderersFactoryTest {
+   @Test
+   public void createRenderers_instantiatesFfmpegVideoRenderer() {
+     DefaultRenderersFactoryAsserts.assertExtensionRendererCreated(
+-        ExperimentalFfmpegVideoRenderer.class, C.TRACK_TYPE_VIDEO);
++        FfmpegVideoRenderer.class, C.TRACK_TYPE_VIDEO);
+   }
+ }

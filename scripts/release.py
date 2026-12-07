@@ -23,6 +23,8 @@ import subprocess
 import sys
 import zipfile
 
+import build_media3
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ABIS = {"arm64-v8a": "leanback-arm64_v8a.apk", "armeabi-v7a": "leanback-armeabi_v7a.apk"}
 APK_OUTPUT = "app/build/outputs/apk/leanback/release"
@@ -89,7 +91,7 @@ def settings(environ, local, mirror):
             "store_password": store_password, "key_password": pick("YSC_KEY_PASSWORD", "ysc.keyPassword") or store_password,
             "log_url": local.get("ysc.logUploadUrl", "").strip(), "mirror_url": mirror.get("r2.publicUrl", "").strip().rstrip("/"),
             "sdk": pick("ANDROID_HOME", "sdk.dir"), "media3": pick("MEDIA3_DIR", "media3.dir"),
-            "python": pick("PYTHON_BUILD", "python.build")}
+            "media3_repo": pick("MEDIA3_REPO", "media3.repo"), "python": pick("PYTHON_BUILD", "python.build")}
 
 
 def setting_problems(values, is_file=os.path.isfile):
@@ -211,6 +213,11 @@ def prepare(arguments):
     version, code = read_version((ROOT / "app" / "build.gradle").read_text(encoding="utf-8"))
     values = settings(os.environ, read_properties("local.properties", roots), read_properties("r2-mirror.properties", roots))
     problems = setting_problems(values)
+    # The native libraries reach the app inside the Media3 packages: packages older than the tree they were
+    # built from, or built from a tree without the libraries, must not become a release.
+    media3, repo = build_media3.locations(values["media3"], values["media3_repo"])
+    values["media3_repo"] = str(repo)
+    problems += build_media3.release_problems(media3, repo)
     problems += document_problems((ROOT / "README.md").read_text(encoding="utf-8"),
                                   (ROOT / "AGENTS.md").read_text(encoding="utf-8"), version, code)
     if not arguments.allow_dirty and git("status", "--porcelain", "--untracked-files=no").stdout.strip():
@@ -226,7 +233,7 @@ def prepare(arguments):
 
 def check(arguments):
     version, code, _, directory = prepare(arguments)
-    say(f"可以构建 {version} / versionCode {code}：签名、日志接收地址、更新镜像地址、README 和 AGENTS.md 都齐了。")
+    say(f"可以构建 {version} / versionCode {code}：签名、日志接收地址、更新镜像地址、Media3 包、README 和 AGENTS.md 都齐了。")
     say(f"产物将放在 {directory}")
 
 
@@ -238,7 +245,7 @@ def build(arguments):
         raise ReleaseError(f"{directory} 里已经有 {'、'.join(taken)}（确认是没发布过的旧产物后加 --overwrite）")
     environment = dict(os.environ, YSC_KEYSTORE=values["store"], YSC_KEY_ALIAS=values["alias"],
                        YSC_STORE_PASSWORD=values["store_password"], YSC_KEY_PASSWORD=values["key_password"])
-    for variable, key in (("ANDROID_HOME", "sdk"), ("MEDIA3_DIR", "media3"), ("PYTHON_BUILD", "python")):
+    for variable, key in (("ANDROID_HOME", "sdk"), ("MEDIA3_REPO", "media3_repo"), ("PYTHON_BUILD", "python")):
         if values[key]:
             environment.setdefault(variable, values[key])
     gradle = str(ROOT / ("gradlew.bat" if os.name == "nt" else "gradlew"))
