@@ -111,7 +111,11 @@ public class ImgUtil {
         view.setScaleType(vod ? CENTER_CROP : FIT_CENTER);
         if (!vod) view.setVisibility(TextUtils.isEmpty(url) ? View.GONE : View.VISIBLE);
         if (TextUtils.isEmpty(url) || failed.contains(url)) {
-            Glide.with(view).clear(view);
+            try {
+                Glide.with(view).clear(view);
+            } catch (Throwable ignored) {
+                // Glide refuses a view of a destroyed activity by throwing; there is nothing to clear then.
+            }
             view.setImageDrawable(getTextDrawable(text, vod));
         }
         else try {

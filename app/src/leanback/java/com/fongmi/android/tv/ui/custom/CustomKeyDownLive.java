@@ -36,6 +36,12 @@ public class CustomKeyDownLive extends GestureDetector.SimpleOnGestureListener {
         this.detector = new GestureDetector(context, this);
     }
 
+    /** The page is closing: a channel number typed in the last two seconds is dropped, not looked up on a destroyed page. */
+    public void release() {
+        App.removeCallbacks(runnable);
+        text.setLength(0);
+    }
+
     public boolean onTouchEvent(MotionEvent e) {
         return detector.onTouchEvent(e);
     }
