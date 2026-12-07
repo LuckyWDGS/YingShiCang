@@ -2,7 +2,7 @@
 
 ## 环境
 
-- JDK 21、Python 3.10、Android SDK（platform android-37.0、build-tools 36.0.0）、网络可访问 Gradle／Maven／Chaquopy。
+- JDK 21、Python 3.10、Android SDK（platform android-37.0、build-tools 36.0.0）、网络可访问 Gradle／Maven／Chaquopy。构建工具是 Gradle 9.9.3（随仓库的 wrapper）和 Android Gradle Plugin 9.5.3（2026-12-06 起；此前是 9.1.0 和 9.0.1，被 Media3 源码的构建逻辑卡住）。
 - 设置 `JAVA_HOME`、`ANDROID_HOME`、`PYTHON_BUILD`，或复制 `local.properties.example` 为未跟踪的 `local.properties` 填本机路径。
 - **Media3 在 WSL 里打包（2026-12-06 起）。** 应用不再把 Media3 源码并进自己的构建，而是读一个本地 Maven 目录里的包 `androidx.media3:media3-*:1.11.1-ysc`（原生库在包里），所以应用这边的 Android Gradle Plugin 和 Gradle 可以单独升级。打包用的工具和源码都放在 WSL（Ubuntu 24.04）自己的文件系统里，和原生库的编译在一处：`~/ysc/media3/` 下有 `jdk-21`（Eclipse Temurin，校验过 SHA-256）、`android-sdk`（从原生库构建目录拷来的 platform、build-tools 和同一个 NDK）、`tree`（Media3 目录）。不装系统级的东西，不需要 root。
   - 第一次：在 WSL 里运行 `bash scripts/media3/wsl-setup.sh <原生库构建目录>`（即 [native 构建说明](../scripts/native/README.md) 里的 producer）。它装好上面三样；Media3 目录由 `scripts/prepare_media.py` 准备：经过 SHA-256 校验的官方 Media3 1.11.1 源码加本项目的 FongMi 合并补丁，已有目录不会被覆盖。
