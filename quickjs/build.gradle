@@ -24,4 +24,5 @@ dependencies {
     implementation libs.quickjs.android
     implementation libs.quickjs.java
     coreLibraryDesugaring libs.desugar
+    testImplementation libs.junit
 }
