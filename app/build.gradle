@@ -26,8 +26,8 @@ android {
         minSdk libs.versions.minSdk.get().toInteger()
         targetSdk libs.versions.targetSdk.get().toInteger()
         // Publisher GitHub Releases: check, download, verify and install.
-        versionCode providers.gradleProperty('appVersionCode').getOrElse('127').toInteger()
-        versionName providers.gradleProperty('appVersionName').getOrElse('3.7.1')
+        versionCode providers.gradleProperty('appVersionCode').getOrElse('128').toInteger()
+        versionName providers.gradleProperty('appVersionName').getOrElse('3.7.2')
         // Optional copy of the releases asked before GitHub (UpdateMirror); empty means GitHub only.
         buildConfigField "String", "UPDATE_MIRROR_URL", groovy.json.JsonOutput.toJson(providers.gradleProperty("updateMirrorUrl").getOrElse(mirrorProps.getProperty("r2.publicUrl", "")).trim())
         buildConfigField "String", "LOG_UPLOAD_URL", groovy.json.JsonOutput.toJson(providers.gradleProperty("logUploadUrl").getOrElse(localProps.getProperty("ysc.logUploadUrl", "")))
