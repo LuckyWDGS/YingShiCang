@@ -20,6 +20,7 @@ import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.discovery.AiDramaCatalog;
 import com.fongmi.android.tv.discovery.AiDramaRunner;
 import com.fongmi.android.tv.discovery.SourceDiscoveryRunner;
+import com.fongmi.android.tv.discovery.SourceEmptyNotice;
 import com.fongmi.android.tv.discovery.SourcePageCursor;
 import com.fongmi.android.tv.discovery.DiscoveryScanBudget;
 import com.fongmi.android.tv.utils.ResUtil;
@@ -911,7 +912,11 @@ public final class HomeDiscovery {
             more = batch.more();
             if (roundFirst < 0 && items.size() > before) roundFirst = SystemClock.elapsedRealtime() - roundStart;
             if (!batch.finished()) return;
-            logRound(before, batch.failed() ? "partial_failed" : null);
+            // No source at all (no configuration yet, or one still loading) is not "nothing matches".
+            boolean configured = !android.text.TextUtils.isEmpty(com.fongmi.android.tv.api.config.VodConfig.getUrl());
+            boolean sites = !com.fongmi.android.tv.api.config.VodConfig.get().getSites().isEmpty();
+            String noSource = SourceEmptyNotice.text(configured, sites);
+            logRound(before, batch.failed() ? "partial_failed" : SourceEmptyNotice.outcome(configured, sites));
             busy = false; failed = batch.failed(); page++;
             if (failed) scheduleAutoRetry(token, sourceRunner.retryAttempt(), () -> loadSource(false, true));
             else cancelAutoRetry();
@@ -931,6 +936,7 @@ public final class HomeDiscovery {
                 // without scanning hundreds of source pages in the background.
                 if (scanMore) message = "";
             }
+            if (!failed && noSource != null && items.isEmpty()) message = noSource;
             if (failed && !items.isEmpty()) {
                 // Partial failures stay silent while usable cards remain.
                 // Keep the independent scan-pause recovery reachable.
