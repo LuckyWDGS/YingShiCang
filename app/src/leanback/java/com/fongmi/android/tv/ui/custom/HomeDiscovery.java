@@ -1014,10 +1014,16 @@ public final class HomeDiscovery {
             busy = false; failed = batch.failed(); page++;
             if (failed) scheduleAutoRetry(token, sourceRunner.retryAttempt(), () -> loadSource(false, true));
             else cancelAutoRetry();
-            String pick = picked;
-            picked = null;
-            // Nothing, and nothing more to look through: not a page to leave the user on after a pick.
-            if (pick != null && !failed && items.isEmpty() && !more && revertPick(pick)) return;
+            // A pick lasts until its cards show or the looking ends: an empty round with pages left is followed
+            // by another, and a failed one by its retries (on LDPlayer the first round ended empty with more
+            // set, the second 165ms later with nothing left, and the pick had been forgotten in between).
+            if (!items.isEmpty()) picked = null;
+            else if (picked != null && !failed && !more) {
+                // Nothing, and nothing more to look through: not a page to leave the user on after a pick.
+                String pick = picked;
+                picked = null;
+                if (revertPick(pick)) return;
+            }
             boolean adult = !state().value("content").isEmpty();
             // Retrying an unchanged failed cursor did not scan a healthy page.
             // Only actual page rounds consume its empty-result budget; recovery
