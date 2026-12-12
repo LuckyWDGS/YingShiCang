@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat;
 import androidx.media3.common.DolbyVisionOutputPolicy;
 import androidx.viewbinding.ViewBinding;
 
+import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.Updater;
@@ -26,6 +27,7 @@ import com.fongmi.android.tv.api.config.WallConfig;
 import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Live;
 import com.fongmi.android.tv.bean.Site;
+import com.fongmi.android.tv.cloudlogin.DriveLoginEntry;
 import com.fongmi.android.tv.cloudlogin.DriveLogins;
 import com.fongmi.android.tv.databinding.ActivitySettingBinding;
 import com.fongmi.android.tv.databinding.ItemSettingFactBinding;
@@ -68,6 +70,7 @@ import com.fongmi.android.tv.utils.FileUtil;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.PermissionUtil;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.utils.Task;
 import com.github.catvod.bean.Doh;
 import com.github.catvod.net.OkHttp;
 
@@ -108,6 +111,8 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     private boolean switching;
     private Row update;
     private String cache;
+    private String driveStatus = "";
+    private boolean driveOpening;
     private Drawable updateArrow;
     private boolean resumed;
     private final Runnable updateObserver = this::setUpdateText;
@@ -298,10 +303,10 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         sources.rows.add(link(R.string.setting_home_live, R.string.setting_home_live_hint, () -> or(LiveConfig.getDesc(), R.string.setting_home_unset), () -> ConfigDialog.create().live().show(this)).hold(() -> ConfigDialog.create().live().edit().show(this)));
         sources.rows.add(link(R.string.setting_home_live_home, R.string.setting_home_live_home_hint, () -> or(LiveConfig.get().getHome().getName(), R.string.setting_home_unselected), () -> LiveDialog.create().action().show(this)));
         sources.rows.add(group(R.string.setting_home_group_drive));
-        // Nothing to press: the plugin owns the logins. The row takes focus so that the panel can say which drives are in.
-        Row drive = new Row(INFO, R.string.setting_drive, R.string.setting_home_drive_hint);
-        drive.value = this::driveValue;
-        sources.rows.add(drive.facts(this::driveFacts));
+        // The plugin owns the logins: the panel says which drives are in, and OK opens the plugin's own window (user 2026-12-12).
+        Row drive = link(R.string.setting_drive, R.string.setting_home_drive_hint, this::driveValue, this::openDriveLogin);
+        drive.text = () -> getString(DriveLoginEntry.available() ? R.string.setting_home_drive_hint : R.string.setting_home_drive_hint_status);
+        sources.rows.add(drive.facts(this::driveFacts).status(() -> driveStatus));
 
         String[] engine = ResUtil.getStringArray(R.array.select_engine);
         String[] engineShort = ResUtil.getStringArray(R.array.setting_home_engine_short);
@@ -408,17 +413,45 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
 
     private String driveValue() {
         int scanned = 0;
-        for (DriveLogins.Status status : DriveLogins.statuses()) if (status.known() && status.scanned()) scanned++;
+        for (DriveLogins.Status status : DriveLogins.statuses()) if (status.scanned()) scanned++;
         return scanned == 0 ? getString(R.string.setting_home_drive_none) : getString(R.string.setting_home_drive_count, scanned);
     }
 
     private List<Fact> driveFacts() {
         List<Fact> facts = new ArrayList<>();
         for (DriveLogins.Status status : DriveLogins.statuses()) {
-            int text = !status.known() ? R.string.setting_home_drive_unknown : !status.scanned() ? R.string.setting_home_drive_none : status.failing() ? R.string.setting_home_drive_failing : R.string.setting_home_drive_scanned;
+            int text = !status.scanned() ? R.string.setting_home_drive_none : status.failing() ? R.string.setting_home_drive_failing : R.string.setting_home_drive_scanned;
             facts.add(new Fact(status.name(), getString(text), false));
         }
         return facts;
+    }
+
+    /** The plugin shows its own window over this screen; the first call may wait for the plugin to load. */
+    private void openDriveLogin() {
+        if (driveOpening) return;
+        if (!DriveLoginEntry.available()) {
+            driveStatus = getString(R.string.setting_home_drive_no_entry);
+            return;
+        }
+        driveOpening = true;
+        driveStatus = getString(R.string.setting_home_drive_opening);
+        Task.executor().execute(() -> {
+            DriveLoginEntry.Outcome outcome = DriveLoginEntry.open();
+            App.post(() -> {
+                driveOpening = false;
+                driveStatus = outcome == DriveLoginEntry.Outcome.SHOWN ? "" : getString(outcome == DriveLoginEntry.Outcome.FAILED ? R.string.setting_home_drive_failed : R.string.setting_home_drive_no_entry);
+                if (!isFinishing() && !isDestroyed()) refresh();
+            });
+        });
+    }
+
+    /** The plugin's window has closed: what it stored may have changed. */
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus || pages[0] == null) return;
+        Task.executor().execute(DriveLogins::note);
+        refresh();
     }
 
     /** The last playback's own numbers, as the phone's page words them. */

@@ -37,6 +37,56 @@ public class DriveLoginsTest {
         assertEquals("baidu", DriveLogins.family("嘟嘟"));
         assertEquals("uc", DriveLogins.family("UC"));
         assertEquals("other", DriveLogins.family("线路一"));
+        // The plugin's own names for its lines (LDPlayer 2026-12-12: 夸父原1, 优汐智1, 嘟嘟无限2).
+        assertEquals("quark", DriveLogins.family("夸父原1"));
+        assertEquals("uc", DriveLogins.family("优汐智1"));
+        assertEquals("baidu", DriveLogins.family("嘟嘟无限2"));
+        assertEquals("ali", DriveLogins.family("阿狸原画"));
+        assertEquals("ali", DriveLogins.family("阿里云盘"));
+        assertEquals("ali", DriveLogins.family("Ali 4K"));
+        // A line that only has the letters in its name is no drive: it would give way to a scanned one.
+        assertEquals("other", DriveLogins.family("Alist"));
+        assertEquals("other", DriveLogins.family("Italia"));
+    }
+
+    private static DriveLogins.Store store(java.util.Map<String, String> prefs, java.util.Map<String, Long> files) {
+        return new DriveLogins.Store() {
+            @Override public String pref(String key) { return prefs.getOrDefault(key, ""); }
+            @Override public long file(String name) { return files.getOrDefault(name, 0L); }
+        };
+    }
+
+    @Test
+    public void eachDriveIsLookedUpWhereThePluginKeepsIt() {
+        DriveLogins.Store in = store(java.util.Map.of("quark_ck", "x", "uc_ck", "y"), java.util.Map.of("mybd_cookie", 452L, "ali_user", 900L));
+        for (String family : List.of("quark", "uc", "baidu", "ali")) org.junit.Assert.assertTrue(family, DriveLogins.hasLogin(family, in));
+        // What the plugin's own 清除 actions leave: empty keys, no mybd_cookie, a 52-byte ali_user.
+        DriveLogins.Store cleared = store(java.util.Map.of("quark_ck", "", "uc_ck", ""), java.util.Map.of("mybd_oauth", 108L, "ali_user", 52L, "ali_oauth", 100L));
+        for (String family : List.of("quark", "uc", "baidu", "ali", "115", "other")) org.junit.Assert.assertFalse(family, DriveLogins.hasLogin(family, cleared));
+    }
+
+    @Test
+    public void theLogSaysWhenAStoredLoginCameOrWent() {
+        assertEquals("quark,baidu", DriveLogins.change("", Set.of("quark", "baidu")::contains));
+        org.junit.Assert.assertNull(DriveLogins.change("quark,baidu", Set.of("quark", "baidu")::contains));
+        assertEquals("quark", DriveLogins.change("quark,baidu", Set.of("quark")::contains));
+        assertEquals("none", DriveLogins.change("quark", NONE));
+        org.junit.Assert.assertNull(DriveLogins.change("none", NONE));
+    }
+
+    @Test
+    public void aCodeNotScannedInTimeIsAWantOfALogin() {
+        // The …Guard plugin's answers once its QR code has gone (user logs and LDPlayer, 2026-12-12).
+        for (String said : List.of("未扫码登录无法观看", "未扫码授权无法播放，刚已扫码的请刷新", "扫码超时请退出重进", "超时扫码请点刷新,未扫码授权无法观看")) {
+            DriveLogins.LoginNeeded login = DriveLogins.loginNeeded("嘟嘟无限2", new java.io.IOException("Source response unavailable", new Exception(said)));
+            assertEquals(said, "baidu", login.family());
+            assertEquals(said, true, login.missing());
+            org.junit.Assert.assertFalse(said, DriveLogins.authenticationFailure(new Exception(said)));
+        }
+        assertEquals("夸克网盘还没有登录\n源提示：未扫码登录无法观看", DriveLogins.loginText(List.of(DriveLogins.loginNeeded("夸父原1", new Exception("未扫码登录无法观看")))));
+        assertEquals("uc", DriveLogins.loginNeeded("优汐智1", new Exception("未扫码登录无法观看")).family());
+        // Cancelling the plugin's window is not an answer about the login.
+        org.junit.Assert.assertNull(DriveLogins.loginNeeded("夸父原1", new java.util.concurrent.CancellationException("扫码超时请退出重进")));
     }
 
     @Test
@@ -124,15 +174,19 @@ public class DriveLoginsTest {
         assertEquals(61, DriveLogins.readable("请先登录" + "啊".repeat(80)).length());
     }
 
-    @Test public void unverifiedUcStateIsHonestAndSavedLineIsKept() {
-        assertEquals("UC 状态未知", DriveLogins.summary(List.of(new DriveLogins.Status("UC", false, false, false))));
+    @Test public void aSavedUcLineGivesWayLikeAnyOtherDrive() {
+        // UC's storage is known since 2026-12-12 (uc_ck), so it no longer stays put for want of knowing.
         var flags = lines("夸克", "UC");
+        DriveLogins.setScanned(Set.of("quark")::contains);
+        assertEquals("夸克", DriveLogins.entry(flags, flags.get(1)).getFlag());
+        DriveLogins.setScanned(NONE);
         assertEquals("UC", DriveLogins.entry(flags, flags.get(1)).getFlag());
+        DriveLogins.setScanned(null);
     }
 
     @Test
     public void theSummaryNamesEachDrive() {
-        assertEquals("夸克 已扫码 · 百度 可能已失效 · UC 未扫码", DriveLogins.summary(List.of(
+        assertEquals("夸克 已登录 · 百度 可能已失效 · UC 未登录", DriveLogins.summary(List.of(
                 new DriveLogins.Status("夸克", true, false),
                 new DriveLogins.Status("百度", true, true),
                 new DriveLogins.Status("UC", false, true))));

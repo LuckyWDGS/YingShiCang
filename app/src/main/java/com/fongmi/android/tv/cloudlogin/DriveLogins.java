@@ -22,24 +22,53 @@ import java.util.function.Predicate;
 /**
  * Which lines of a title are cloud drives the user has scanned in. The source plugin owns the logins
  * and keeps them encrypted, so the app only checks that a drive's stored login exists.
+ *
+ * <p>Where the plugin keeps them (LDPlayer, 2026-12-12, key and file names only): 夸父 quark_ck and 优汐 uc_ck
+ * in the spUtils preferences, 嘟嘟 files/mybd_cookie, 阿狸 files/ali_user. Its own 清除 actions leave an
+ * empty quark_ck/uc_ck, no mybd_cookie and a 52-byte ali_user.</p>
  */
 public final class DriveLogins {
 
     private static final String QUARK = "quark";
     private static final String UC = "uc";
     private static final String BAIDU = "baidu";
+    private static final String ALI = "ali";
+    private static final List<String> FAMILIES = List.of(QUARK, UC, BAIDU, ALI);
+    // The plugin's empty ali_user is 52 bytes; one holding tokens is several times that. Not seen with a real login.
+    static final long ALI_EMPTY = 120;
+    private static final String SEEN = "drive_logins_seen";
+    private static final java.util.regex.Pattern ALI_WORD = java.util.regex.Pattern.compile("(^|[^a-z])ali($|[^a-z])");
     private static final int FAILING_PLAYS = 3;
 
     private static final Predicate<String> LOGIN_CHECK = DriveLogins::hasLogin;
     private static Predicate<String> scanned = LOGIN_CHECK;
 
-    /** Only explicit authentication failures are evidence of a possibly expired login. */
-    public record Status(String name, boolean scanned, boolean failing, boolean known) {
-        public Status(String name, boolean scanned, boolean failing) { this(name, scanned, failing, true); }
+    /** A stored login the source then refused, in words about the login, may have expired. */
+    public record Status(String name, boolean scanned, boolean failing) {
         String text() {
-            return name + " " + (!known ? "状态未知" : !scanned ? "未扫码" : failing ? "可能已失效" : "已扫码");
+            return name + " " + (!scanned ? "未登录" : failing ? "可能已失效" : "已登录");
         }
     }
+
+    /** The plugin's own storage, by name: a preference of spUtils and the size of a file under files/. */
+    interface Store {
+        String pref(String key);
+
+        long file(String name);
+    }
+
+    private static final Store DEVICE = new Store() {
+        @Override
+        public String pref(String key) {
+            return prefs(App.get()).getString(key, "");
+        }
+
+        @Override
+        public long file(String name) {
+            File file = new File(App.get().getFilesDir(), name);
+            return file.isFile() ? file.length() : 0;
+        }
+    };
 
     private DriveLogins() {
     }
@@ -48,9 +77,10 @@ public final class DriveLogins {
     public static String family(String flag) {
         String value = flag == null ? "" : flag.toLowerCase(Locale.ROOT);
         if (value.contains("夸克") || value.contains("夸父") || value.contains("quark")) return QUARK;
-        if (value.contains("uc")) return UC;
+        if (value.contains("uc") || value.contains("优汐")) return UC;
         if (value.contains("百度") || value.contains("嘟嘟") || value.contains("baidu")) return BAIDU;
-        if (value.contains("阿里") || value.contains("ali")) return "ali";
+        // 阿狸 is the plugin's name for it. "ali" only as a word of its own: a line named Alist or Italia is no drive.
+        if (value.contains("阿里") || value.contains("阿狸") || value.contains("aliyun") || value.contains("alipan") || ALI_WORD.matcher(value).find()) return ALI;
         if (value.contains("115")) return "115";
         if (value.contains("123")) return "123";
         if (value.contains("迅雷") || value.contains("xunlei")) return "xunlei";
@@ -60,7 +90,7 @@ public final class DriveLogins {
     }
 
     private static boolean needsScan(String family) {
-        return QUARK.equals(family) || UC.equals(family) || BAIDU.equals(family);
+        return FAMILIES.contains(family);
     }
 
     static boolean hasQuark(Context context) {
@@ -77,12 +107,15 @@ public final class DriveLogins {
     }
 
     private static boolean hasLogin(String family) {
-        Context context = App.get();
+        return hasLogin(family, DEVICE);
+    }
+
+    static boolean hasLogin(String family, Store store) {
         return switch (family) {
-            case QUARK -> hasQuark(context);
-            // The encrypted plugin's UC login storage is not established. Cache names are not proof.
-            case UC -> false;
-            case BAIDU -> hasBaidu(context);
+            case QUARK -> !store.pref("quark_ck").isEmpty();
+            case UC -> !store.pref("uc_ck").isEmpty();
+            case BAIDU -> store.file("mybd_cookie") > 0;
+            case ALI -> store.file("ali_user") > ALI_EMPTY;
             default -> false;
         };
     }
@@ -98,7 +131,6 @@ public final class DriveLogins {
 
     /** The line to open: the saved one, unless it is a drive not scanned in and another drive is. */
     public static Flag entry(List<Flag> flags, Flag saved) {
-        if (saved != null && scanned == LOGIN_CHECK && UC.equals(family(saved.getFlag()))) return saved;
         return entry(flags, saved, scanned);
     }
 
@@ -137,7 +169,14 @@ public final class DriveLogins {
     public static void failed(String flag, Throwable error) {
         LoginNeeded login = loginNeeded(flag, error);
         if (login != null) REFUSED.add(login.family());
-        if (authenticationFailure(error)) record(flag, false);
+        // The source says there is no login while one is stored: that one is no use to it.
+        if (login != null && login.missing()) refused(login.family());
+        else if (authenticationFailure(error)) record(flag, false);
+    }
+
+    private static synchronized void refused(String family) {
+        if (!needsScan(family) || !scanned.test(family)) return;
+        if (Prefers.getInt(failedKey(family)) != FAILING_PLAYS) Prefers.put(failedKey(family), FAILING_PLAYS);
     }
 
     // Drives a source has just refused for want of a login, until one of their lines plays: the stored
@@ -161,10 +200,15 @@ public final class DriveLogins {
                 || text.contains("请重新扫码") || text.contains("请先登录");
     }
 
-    /** Never logged in, as the AiNew… plugins put it: 还没有配置夸克 Cookie，请先去配置中心登录夸克 (TCL log 2026-11-10). */
+    /**
+     * Never logged in, as the AiNew… plugins put it: 还没有配置夸克 Cookie，请先去配置中心登录夸克 (TCL log 2026-11-10).
+     * The …Guard plugins show their code and, when it is not scanned in time, answer 未扫码登录无法观看,
+     * 未扫码授权无法播放，刚已扫码的请刷新, 扫码超时请退出重进 or 超时扫码请点刷新 (user logs and LDPlayer, 2026-12-12).
+     */
     private static boolean missing(String text) {
         return (text.contains("还没有配置") && (text.contains("cookie") || text.contains("登录")))
-                || text.contains("请先去配置中心登录") || text.contains("未登录") || text.contains("尚未登录");
+                || text.contains("请先去配置中心登录") || text.contains("未登录") || text.contains("尚未登录")
+                || text.contains("未扫码") || text.contains("扫码超时") || text.contains("超时扫码");
     }
 
     private static String said(Throwable error, Predicate<String> match) {
@@ -183,7 +227,7 @@ public final class DriveLogins {
                 case QUARK -> "夸克网盘";
                 case BAIDU -> "百度网盘";
                 case UC -> "UC 网盘";
-                case "ali" -> "阿里云盘";
+                case ALI -> "阿里云盘";
                 case "115" -> "115 网盘";
                 case "123" -> "123 云盘";
                 case "xunlei" -> "迅雷云盘";
@@ -238,12 +282,37 @@ public final class DriveLogins {
         if (now != failed) Prefers.put(failedKey(family), now);
     }
 
+    /** The plugin's four drives, under the names it gives their lines. */
     public static List<Status> statuses() {
-        return List.of(status("夸克", QUARK), status("百度", BAIDU), status("UC", UC));
+        return List.of(status("夸克（夸父）", QUARK), status("UC（优汐）", UC), status("百度（嘟嘟）", BAIDU), status("阿里（阿狸）", ALI));
     }
 
     private static Status status(String name, String family) {
-        return new Status(name, scanned.test(family), Prefers.getInt(failedKey(family)) >= FAILING_PLAYS, !UC.equals(family));
+        return new Status(name, scanned.test(family), Prefers.getInt(failedKey(family)) >= FAILING_PLAYS);
+    }
+
+    /**
+     * For the diagnostics log, when the stored logins are not the ones seen last: a login that went between
+     * two looks, with the time of the second (families only). Null when nothing changed.
+     */
+    static String change(String was, Predicate<String> stored) {
+        List<String> in = new ArrayList<>();
+        for (String family : FAMILIES) if (stored.test(family)) in.add(family);
+        String now = in.isEmpty() ? "none" : String.join(",", in);
+        return now.equals(was) ? null : now;
+    }
+
+    /** Called after a play-address call and when Settings shows the drives; cheap, any thread. */
+    public static synchronized void note() {
+        try {
+            String was = Prefers.getString(SEEN, "");
+            String now = change(was, scanned);
+            if (now == null) return;
+            Prefers.put(SEEN, now);
+            com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "drive_logins", "in=" + now + " was=" + (was.isEmpty() ? "unseen" : was));
+        } catch (RuntimeException ignored) {
+            // A look for the log never gets in the way of playback.
+        }
     }
 
     private static String failedKey(String family) {
