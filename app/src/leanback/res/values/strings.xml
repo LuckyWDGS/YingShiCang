@@ -21,5 +21,6 @@
     <!-- Push -->
     <string name="push_clip">Push clipboard content</string>
     <string name="push_info">Scan QR Code or enter the URL in browser\n<xliff:g name="name">%s</xliff:g></string>
+    <string name="push_no_browser">This device has no browser: scan the code with a phone</string>
 
 </resources>
