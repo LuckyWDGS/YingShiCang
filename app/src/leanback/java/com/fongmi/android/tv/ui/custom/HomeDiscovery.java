@@ -387,15 +387,6 @@ public final class HomeDiscovery {
         });
     }
 
-    /** 清除筛选 on an empty 电影筛选 / 电视筛选 page: every row but the sort back to its first choice. */
-    private void clearFilters() {
-        if (!isSourceFilter() || !state().clear()) return;
-        DiagnosticLog.write(activity, "filter_clear", "tab=" + names[active]);
-        persist();
-        updateOptions();
-        load(0);
-    }
-
     private void persist() {
         preferences.edit().putString("tab_" + active, state().serialize()).apply();
     }
@@ -963,12 +954,6 @@ public final class HomeDiscovery {
                     cancelAutoRetry(); scanBudget.reset(); loadSource(false, false);
                 });
                 else status("");
-            } else if (!failed && narrowed && items.isEmpty() && !scanMore) {
-                // Nothing under these choices: one press goes back to everything. While the scan can go on
-                // (paused with pages left) 继续查找 stays beside it.
-                boolean paused = scanBudget.paused() && more;
-                status(paused ? "暂未找到符合条件的内容" : message, "清除筛选", this::clearFilters,
-                        paused ? () -> { scanBudget.reset(); loadSource(false, false); } : null);
             } else outcome(scanMore && !failed && items.isEmpty() ? "" : message,
                     () -> loadSource(false, true, true), () -> loadSource(false, false));
             if (scanMore) binding.recycler.post(() -> {
