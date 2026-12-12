@@ -16,7 +16,7 @@
 python scripts/check.py --with-apks
 ```
 
-统一入口会运行 JVM 回归（TV 应用和 catvod 模块）、mobile 编译，`service`、`service/aliyun_fc`、`service/update_mirror` 三组服务端测试和 `scripts` 里发版脚本的测试，并核对 `AGENTS.md` 没有超过 32 KiB（Codex 只读前 32 KiB，超出的部分不提示直接丢掉）。加 `--offline` 可只用已缓存的 Gradle 依赖；不加 `--with-apks` 时不打包 APK。也可分别执行：
+统一入口会运行 JVM 回归（TV 应用、catvod 和 quickjs 模块）、mobile 编译，`service`、`service/aliyun_fc`、`service/update_mirror` 三组服务端测试和 `scripts` 里发版脚本的测试，并核对 `AGENTS.md` 没有超过 32 KiB（Codex 只读前 32 KiB，超出的部分不提示直接丢掉）。加 `--offline` 可只用已缓存的 Gradle 依赖；不加 `--with-apks` 时不打包 APK。也可分别执行：
 
 ```powershell
 .\gradlew.bat :app:testLeanbackDebugUnitTest :app:assembleLeanbackDebug :app:assembleMobileDebug --console=plain

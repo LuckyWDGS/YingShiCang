@@ -19,9 +19,11 @@ import com.whl.quickjs.wrapper.QuickJSContext;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -32,6 +34,7 @@ import okhttp3.Response;
 public class Global {
 
     private final Map<Integer, Timeout> timers;
+    private final Queue<JSFunction> stranded;
     private final ExecutorService executor;
     private final AtomicInteger timerId;
     private final QuickJSContext ctx;
@@ -43,20 +46,28 @@ public class Global {
         this.executor = executor;
         this.timerId = new AtomicInteger();
         this.timers = new ConcurrentHashMap<>();
+        this.stranded = new ConcurrentLinkedQueue<>();
         this.timer = new Timer("quickjs-timer", true);
         this.ctx = ctx;
-        setProperty();
+        if (ctx != null) setProperty();
     }
 
     public static Global create(QuickJSContext ctx, ExecutorService executor) {
         return new Global(ctx, executor);
     }
 
+    /** The timers and callbacks alone, for tests: no context, so no JS globals are set. */
+    static Global withoutContext(ExecutorService executor) {
+        return new Global(null, executor);
+    }
+
+    /** Runs on the JS thread (Spider.releaseResources): the one place where what is still held can be released. */
     public void destroy() {
         destroyed = true;
         for (Timeout timeout : timers.values()) timeout.cancelAndRelease();
         timers.clear();
         timer.cancel();
+        for (JSFunction func = stranded.poll(); func != null; func = stranded.poll()) func.release();
     }
 
     private void setProperty() {
@@ -212,10 +223,21 @@ public class Global {
         postCallback(complete, () -> complete.call(Connect.error(ctx)));
     }
 
-    private boolean postCallback(JSFunction callback, Runnable runnable) {
+    boolean postCallback(JSFunction callback, Runnable runnable) {
         boolean posted = submit(() -> callAndRelease(callback, runnable));
-        if (!posted) callback.release();
+        if (!posted) strand(callback);
         return posted;
+    }
+
+    /**
+     * A held function whose call could not be handed to the JS thread: the source is being closed and its executor
+     * takes no more work. QuickJS frees a value only on the thread that made its context, and this is OkHttp's or the
+     * timer's thread, where release() throws and took the app down (a Sony TV, 2026-12-12: a search was stopped while
+     * a JS source was still starting, and a timer of its script came due). The function waits for destroy(), which
+     * runs on the JS thread. After destroy() nothing is kept: the context frees what it still holds as it closes.
+     */
+    private void strand(JSFunction func) {
+        if (!destroyed) stranded.add(func);
     }
 
     private void callAndRelease(JSFunction callback, Runnable runnable) {
@@ -269,7 +291,10 @@ public class Global {
         @Override
         public void run() {
             if (submit(this::fire)) return;
-            Global.this.cancel(id);
+            // The timer's thread: the function cannot be released here (see strand). It stays in timers, and
+            // destroy() releases it on the JS thread.
+            canceled = true;
+            cancel();
         }
 
         private void fire() {
