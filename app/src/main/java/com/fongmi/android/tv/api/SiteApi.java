@@ -843,6 +843,8 @@ public class SiteApi {
         SpiderDebug.log("action", "key=%s,action=%s", key, action);
         if (site.getType() == 3) {
             Spider spider = recentCrawler(site);
+            // The plugin's login window, when this is the action that opens it, is shown in the app's look.
+            com.fongmi.android.tv.cloudlogin.DriveLoginWindow.expect();
             return Result.fromJson(spiderCall(spider, "action", Constant.TIMEOUT_VOD, () -> spider.action(action)));
         }
         if (site.getType() == 4) {

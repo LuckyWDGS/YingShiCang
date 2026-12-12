@@ -256,9 +256,33 @@ public final class DriveLogins {
         return text.length() > 60 ? text.substring(0, 60) + "…" : text;
     }
 
+    /**
+     * What the screen says once lines were refused for want of a login, in parts for a screen that lays
+     * them out: which drives, the source's own words, whether Settings has the place to scan, and what
+     * else there is to say (the line the user picked was kept).
+     */
+    public record Notice(String headline, String said, boolean settings, String note) {
+
+        public static final String PATH = "设置 › 片源 › 网盘登录";
+
+        /** The same in plain lines, for a screen that shows one text. */
+        public String text() {
+            List<String> lines = new ArrayList<>();
+            if (!headline.isEmpty()) lines.add(headline);
+            if (!said.isEmpty()) lines.add(said);
+            if (settings) lines.add("可到 " + PATH + " 扫码");
+            if (!note.isEmpty()) lines.add(note);
+            return String.join("\n", lines);
+        }
+    }
+
     /** What the screen says once lines were refused for want of a login; empty if none was. */
     public static String loginText(java.util.Collection<LoginNeeded> needed) {
-        if (needed.isEmpty()) return "";
+        return loginNotice(needed, false, "").text();
+    }
+
+    public static Notice loginNotice(java.util.Collection<LoginNeeded> needed, boolean settings, String note) {
+        if (needed.isEmpty()) return new Notice("", "", false, note);
         List<String> never = new ArrayList<>();
         List<String> lost = new ArrayList<>();
         String said = "";
@@ -270,8 +294,7 @@ public final class DriveLogins {
         List<String> lines = new ArrayList<>();
         if (!never.isEmpty()) lines.add(String.join("、", never) + "还没有登录");
         if (!lost.isEmpty()) lines.add(String.join("、", lost) + "的登录可能已失效");
-        if (!said.isEmpty()) lines.add("源提示：" + said);
-        return String.join("\n", lines);
+        return new Notice(String.join("\n", lines), said.isEmpty() ? "" : "源提示：" + said, settings, note);
     }
 
     private static synchronized void record(String flag, boolean ok) {

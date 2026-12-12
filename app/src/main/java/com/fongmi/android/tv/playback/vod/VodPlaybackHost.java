@@ -74,6 +74,11 @@ public interface VodPlaybackHost {
 
     void resetPlaybackForError(String msg);
 
+    /** Lines refused for want of a drive login; a screen that lays the parts out overrides this. */
+    default void resetPlaybackForLogin(com.fongmi.android.tv.cloudlogin.DriveLogins.Notice notice) {
+        resetPlaybackForError(notice.text());
+    }
+
     void replay(long position);
 
     void startPlayback(Result result, boolean useParse, long startPositionMs, MediaMetadata metadata);

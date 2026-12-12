@@ -286,13 +286,10 @@ public class VodPlaybackController {
             recordPlaybackHealth(playback.request(), health);
             preloader.clear();
             boolean login = loginNeeded(playback);
-            String text = login ? DriveLogins.loginText(state.getLoginNeeded()) + com.fongmi.android.tv.cloudlogin.DriveLoginEntry.hint()
-                    : withLoginHint(health == ResourceHealth.Status.INVALID ? "此线路暂时没有可播放内容" : "此线路暂时无法连接");
-            if (keepPickedLine("address")) {
-                host.resetPlaybackForError(text + PICKED_LINE_HINT);
-                return;
-            }
-            host.resetPlaybackForError(text);
+            boolean kept = keepPickedLine("address");
+            if (login) host.resetPlaybackForLogin(DriveLogins.loginNotice(state.getLoginNeeded(), com.fongmi.android.tv.cloudlogin.DriveLoginEntry.offered(), kept ? PICKED_LINE_HINT.trim() : ""));
+            else host.resetPlaybackForError(withLoginHint(health == ResourceHealth.Status.INVALID ? "此线路暂时没有可播放内容" : "此线路暂时无法连接") + (kept ? PICKED_LINE_HINT : ""));
+            if (kept) return;
             quickHandOver = quick;
             fallbackPolicy.playbackError();
             quickHandOver = false;

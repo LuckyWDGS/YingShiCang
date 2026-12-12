@@ -40,9 +40,9 @@ public final class DriveLoginEntry {
         return site() != null;
     }
 
-    /** What a refused line adds on the TV, where Settings has the row; nothing elsewhere. */
-    public static String hint() {
-        return "leanback".equals(BuildConfig.FLAVOR) && available() ? "\n可到 设置 › 片源 › 网盘登录 扫码" : "";
+    /** Whether a refused line may point to Settings: on the TV, where the row is, with that source. */
+    public static boolean offered() {
+        return "leanback".equals(BuildConfig.FLAVOR) && available();
     }
 
     private static Site site() {
