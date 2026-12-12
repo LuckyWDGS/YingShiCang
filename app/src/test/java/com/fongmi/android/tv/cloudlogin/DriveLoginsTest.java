@@ -191,4 +191,17 @@ public class DriveLoginsTest {
                 new DriveLogins.Status("百度", true, true),
                 new DriveLogins.Status("UC", false, true))));
     }
+
+    @Test
+    public void theRefusalComesInPartsForAScreenThatLaysThemOut() {
+        DriveLogins.LoginNeeded quark = DriveLogins.loginNeeded("夸父原1", new Exception("未扫码登录无法观看"));
+        DriveLogins.Notice notice = DriveLogins.loginNotice(List.of(quark), true, "已停在你选的线路，可重试或改选其他线路");
+        assertEquals("夸克网盘还没有登录", notice.headline());
+        assertEquals("源提示：未扫码登录无法观看", notice.said());
+        assertEquals(true, notice.settings());
+        // A screen with one text shows the same lines as before the parts were split.
+        assertEquals("夸克网盘还没有登录\n源提示：未扫码登录无法观看\n可到 设置 › 片源 › 网盘登录 扫码\n已停在你选的线路，可重试或改选其他线路", notice.text());
+        assertEquals("夸克网盘还没有登录\n源提示：未扫码登录无法观看", DriveLogins.loginNotice(List.of(quark), false, "").text());
+        assertEquals("", DriveLogins.loginNotice(List.of(), true, "").headline());
+    }
 }

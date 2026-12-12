@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <item name="cloud_login_chooser_styled" type="id" />
+    <item name="drive_login_window_styled" type="id" />
     <item name="cloud_login_chooser_polling" type="id" />
 </resources>

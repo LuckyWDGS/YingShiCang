@@ -628,6 +628,13 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     @Override
+    public void resetPlaybackForLogin(com.fongmi.android.tv.cloudlogin.DriveLogins.Notice notice) {
+        cancelPendingSeek();
+        PlaybackReset.afterError(player(), () -> mClock.setCallback(null));
+        showLogin(notice);
+    }
+
+    @Override
     public void replay(long position) {
         cancelPendingSeek();
         player().replay(position);
@@ -1621,9 +1628,43 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     private void showError(String text) {
         PlaybackAction.hideSpeedHint(mBinding.widget.message);
+        errorLook(false, text.length());
         mBinding.widget.error.setVisibility(View.VISIBLE);
         mBinding.widget.text.setText(text);
         hideProgress();
+    }
+
+    /** A line refused for want of a drive login: which drive stands out, where to scan has a line of its own. */
+    private void showLogin(com.fongmi.android.tv.cloudlogin.DriveLogins.Notice notice) {
+        if (notice.headline().isEmpty()) {
+            showError(notice.text());
+            return;
+        }
+        PlaybackAction.hideSpeedHint(mBinding.widget.message);
+        errorLook(true, notice.headline().length());
+        mBinding.widget.error.setVisibility(View.VISIBLE);
+        mBinding.widget.text.setText(notice.headline());
+        part(mBinding.widget.loginSaid, notice.said());
+        part(mBinding.widget.loginPath, notice.settings() ? com.fongmi.android.tv.cloudlogin.DriveLogins.Notice.PATH + "  扫码" : "");
+        part(mBinding.widget.loginNote, notice.note());
+        hideProgress();
+    }
+
+    private void part(android.widget.TextView view, String text) {
+        view.setText(text);
+        view.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    /** The error box as it always was, or with the login design's icon and headline. */
+    private void errorLook(boolean login, int length) {
+        mBinding.widget.errorIcon.setImageResource(login ? R.drawable.ic_drive_login : R.drawable.ic_widget_error);
+        // One drive's name fits large; two or more are set smaller so the line stays whole in the preview.
+        mBinding.widget.text.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, !login ? 16 : length > 11 ? 19 : 24);
+        mBinding.widget.text.setTypeface(login ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
+        if (login) return;
+        part(mBinding.widget.loginSaid, "");
+        part(mBinding.widget.loginPath, "");
+        part(mBinding.widget.loginNote, "");
     }
 
     private void hideError() {

@@ -94,6 +94,7 @@
         tools:visibility="visible">
 
         <androidx.appcompat.widget.AppCompatImageView
+            android:id="@+id/errorIcon"
             android:layout_width="56dp"
             android:layout_height="56dp"
             android:src="@drawable/ic_widget_error" />
@@ -107,6 +108,43 @@
             android:textColor="@color/white"
             android:textSize="16sp"
             tools:text="@string/error_play_url" />
+
+        <!-- A line refused for want of a drive login (design of 2026-12-12): the three below show only then. -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/loginSaid"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="2"
+            android:textColor="#AAAAAA"
+            android:textSize="15sp"
+            android:visibility="gone" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/loginPath"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/shape_drive_login_path"
+            android:gravity="center"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
+            android:singleLine="true"
+            android:textColor="#F2F2F2"
+            android:textSize="16sp"
+            android:visibility="gone" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/loginNote"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center"
+            android:textColor="#AAAAAA"
+            android:textSize="14sp"
+            android:visibility="gone" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
 
