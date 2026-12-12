@@ -286,7 +286,7 @@ public class VodPlaybackController {
             recordPlaybackHealth(playback.request(), health);
             preloader.clear();
             boolean login = loginNeeded(playback);
-            String text = login ? DriveLogins.loginText(state.getLoginNeeded())
+            String text = login ? DriveLogins.loginText(state.getLoginNeeded()) + com.fongmi.android.tv.cloudlogin.DriveLoginEntry.hint()
                     : withLoginHint(health == ResourceHealth.Status.INVALID ? "此线路暂时没有可播放内容" : "此线路暂时无法连接");
             if (keepPickedLine("address")) {
                 host.resetPlaybackForError(text + PICKED_LINE_HINT);
@@ -324,7 +324,7 @@ public class VodPlaybackController {
     private boolean loginNeeded(PlaybackResult<VodPlayRequest> playback) {
         DriveLogins.LoginNeeded login = DriveLogins.loginNeeded(playback.request().getFlag(), playback.error());
         if (login == null) return false;
-        if (state.addLoginNeeded(login)) DiagnosticLog.write(App.get(), "drive_login_needed", "family=" + login.family() + " kind=" + (login.missing() ? "missing" : "expired") + " lines=" + DriveLogins.describe(state.getFlags()) + " center=" + hasLoginCenter());
+        if (state.addLoginNeeded(login)) DiagnosticLog.write(App.get(), "drive_login_needed", "family=" + login.family() + " kind=" + (login.missing() ? "missing" : "expired") + " lines=" + DriveLogins.describe(state.getFlags()) + " center=" + hasLoginCenter() + " entry=" + com.fongmi.android.tv.cloudlogin.DriveLoginEntry.available());
         return true;
     }
 
