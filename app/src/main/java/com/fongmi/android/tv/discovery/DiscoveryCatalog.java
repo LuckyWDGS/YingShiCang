@@ -93,6 +93,12 @@ public final class DiscoveryCatalog {
             return changed;
         }
 
+        /** Takes over another state's choices for the same tab, all but the adult scope, which is never put back. */
+        public void set(State other) {
+            if (other.tab != tab) return;
+            other.values.forEach((key, value) -> { if (!key.equals("content")) values.put(key, value); });
+        }
+
         public String serialize() {
             JsonObject object = new JsonObject();
             // Adult content is an explicit choice for this visit, never a saved preference.

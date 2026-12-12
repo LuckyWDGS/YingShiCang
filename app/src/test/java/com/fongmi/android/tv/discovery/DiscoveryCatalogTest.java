@@ -297,6 +297,24 @@ public class DiscoveryCatalogTest {
         assertFalse(state.clear());
     }
 
+    @Test public void goingBackTakesTheEarlierChoicesButNeverTheAdultScope() {
+        DiscoveryCatalog.State good = new DiscoveryCatalog.State(5);
+        good.select("tv_form", "古装"); good.select("region", "韩国"); good.select("content", "情色");
+        DiscoveryCatalog.State now = new DiscoveryCatalog.State(5);
+        now.select("show_form", "真人秀"); now.select("platform", "Netflix");
+        now.set(good);
+        assertEquals("电视剧", now.value("type"));
+        assertEquals("古装", now.value("tv_form"));
+        assertEquals("", now.value("show_form"));
+        assertEquals("韩国", now.value("region"));
+        assertEquals("", now.value("platform"));
+        assertEquals("", now.value("content"));
+        // Another tab's choices are not this tab's.
+        DiscoveryCatalog.State movie = new DiscoveryCatalog.State(4);
+        movie.set(good);
+        assertEquals("", movie.value("region"));
+    }
+
     @Test public void aSavedChoiceClearedAtStartLeavesOnlyTheSort() {
         DiscoveryCatalog.State saved = new DiscoveryCatalog.State(4);
         saved.select("genre", "西部"); saved.select("year", "60年代"); saved.select("sort", "R");

@@ -167,6 +167,15 @@ public final class SourceDiscoveryRunner {
     public boolean owns(Vod item) {
         return current() && item.getSite() != null && sources.stream().anyMatch(slot -> slot.site == item.getSite());
     }
+    /** The categories of every source that has answered so far, for {@link SourceFilterReach}. */
+    public List<List<SourceDiscoveryPlanner.Category>> metadata() {
+        List<List<SourceDiscoveryPlanner.Category>> known = new ArrayList<>();
+        for (SourceSlot slot : sources) {
+            MetadataCache.Metadata cached = cache.get(revision, slot.signature);
+            if (cached != null) known.add(cached.categories());
+        }
+        return known;
+    }
     /** Retry budget belongs to the failed source/page, not to healthy paging rounds. */
     public int retryAttempt() {
         return sources.stream().filter(slot -> slot.failed && slot.available())
