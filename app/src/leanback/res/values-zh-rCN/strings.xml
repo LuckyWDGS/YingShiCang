@@ -21,5 +21,6 @@
     <!-- Push -->
     <string name="push_clip">推送剪贴板内容</string>
     <string name="push_info">使用手机扫描二维码，或于浏览器访问地址\n<xliff:g name="name">%s</xliff:g></string>
+    <string name="push_no_browser">本机没有浏览器，请用手机扫描二维码</string>
 
 </resources>

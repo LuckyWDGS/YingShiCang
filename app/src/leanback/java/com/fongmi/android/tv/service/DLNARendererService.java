@@ -87,10 +87,30 @@ public class DLNARendererService extends AndroidUpnpServiceImpl implements Servi
     public void onCreate() {
         super.onCreate();
         // The app's status notification: says casting is available, and shows update progress while one runs.
-        StatusNotification.service(true);
-        startForeground(StatusNotification.ID, StatusNotification.idle(this));
+        if (!enterForeground()) return;
         upnpService.startup();
         registerLocalDevice();
+    }
+
+    /**
+     * The service is sticky, so after the system ends the process in the background it creates the service
+     * again there. Android 12+ refuses the foreground state to a start from the background and the refusal,
+     * thrown out of onCreate, ended the new process: twice in a row on a Hisense TV (Android 14, 3.7.1,
+     * 2026-12-11), four seconds apart, with the app not on screen. The service now stops itself instead;
+     * Home starts it again when it is next shown.
+     */
+    private boolean enterForeground() {
+        try {
+            startForeground(StatusNotification.ID, StatusNotification.idle(this));
+            StatusNotification.service(true);
+            return true;
+        } catch (IllegalStateException refused) {
+            // ForegroundServiceStartNotAllowedException (API 31) is an IllegalStateException.
+            DiagnosticLog.write(this, "dlna_start_refused", refused.getClass().getSimpleName() + " where=foreground");
+            started = false;
+            stopSelf();
+            return false;
+        }
     }
 
     private void registerLocalDevice() {
