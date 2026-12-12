@@ -20,6 +20,8 @@ import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.discovery.AiDramaCatalog;
 import com.fongmi.android.tv.discovery.AiDramaRunner;
 import com.fongmi.android.tv.discovery.SourceDiscoveryRunner;
+import com.fongmi.android.tv.discovery.SourceEmptyNotice;
+import com.fongmi.android.tv.discovery.SourceFilterReach;
 import com.fongmi.android.tv.discovery.SourcePageCursor;
 import com.fongmi.android.tv.discovery.DiscoveryScanBudget;
 import com.fongmi.android.tv.utils.ResUtil;
@@ -56,6 +58,17 @@ public final class HomeDiscovery {
     private List<FilterGroup> displayedGroups = List.of();
     private final Map<Integer, DiscoveryCatalog.State> states = new HashMap<>();
     private final Map<Integer, List<FilterGroup>> catalogGroups = new HashMap<>();
+    // 电影筛选 / 电视筛选 list only the choices some source can be asked for (SourceFilterReach). What was found
+    // last (reach) is taken over (shownReach) only while the panel is closed, so its rows never change under
+    // the remote.
+    private final Map<Integer, Set<String>> reach = new HashMap<>();
+    private final Map<Integer, Set<String>> shownReach = new HashMap<>();
+    private final Map<Integer, List<FilterGroup>> sourceGroups = new HashMap<>();
+    private int reachKnown, reachEpoch;
+    // The choices of the last round that showed cards, per tab, and the choice just picked: a pick that ends
+    // with nothing goes back to them (user 2026-12-11).
+    private final Map<Integer, DiscoveryCatalog.State> lastGood = new HashMap<>();
+    private String picked;
     private List<AiDramaCatalog.Group> declaredAiGroups = List.of();
     private List<FilterGroup> aiGroups = List.of();
     private final SourceDiscoveryRunner.MetadataCache sourceCache = new SourceDiscoveryRunner.MetadataCache();
@@ -315,6 +328,7 @@ public final class HomeDiscovery {
     }
     public void configChanged() {
         cancel(); sourceCache.clear(); aiDramaCache.clear();
+        reach.clear(); shownReach.clear(); sourceGroups.clear(); lastGood.clear(); reachKnown = 0; reachEpoch++;
         for (DiscoveryCatalog.State state : states.values()) state.select("content", "");
         items.clear(); render.accept(new ArrayList<>());
         pendingRefresh = false; more = false; failed = false;
@@ -337,9 +351,73 @@ public final class HomeDiscovery {
             }
             return aiGroups;
         }
+        if (isSourceFilter()) return sourceGroups();
         return catalogGroups.computeIfAbsent(active, tab -> DiscoveryCatalog.groups(tab).stream().filter(group -> !group.key.equals("content"))
                 .map(group -> new FilterGroup(group.key, group.label, group.options.stream()
                         .map(option -> new Choice(option.label, option.value)).toList())).toList());
+    }
+
+    /** The rows of 电影筛选 / 电视筛选 with the choices within reach; a row left with its first choice alone is not listed. */
+    private List<FilterGroup> sourceGroups() {
+        List<FilterGroup> cached = sourceGroups.get(active);
+        if (cached != null) return cached;
+        Set<String> known = shownReach.get(active);
+        List<FilterGroup> rows = new ArrayList<>();
+        for (DiscoveryCatalog.Group group : DiscoveryCatalog.groups(active)) {
+            if (group.key.equals("content")) continue;
+            String selected = state().value(group.key);
+            List<Choice> choices = new ArrayList<>();
+            for (int i = 0; i < group.options.size(); i++) {
+                DiscoveryCatalog.Option option = group.options.get(i);
+                if (SourceFilterReach.listed(known, group.key, i, option.value, selected)) choices.add(new Choice(option.label, option.value));
+            }
+            if (choices.size() > 1) rows.add(new FilterGroup(group.key, group.label, choices));
+        }
+        sourceGroups.put(active, rows);
+        return rows;
+    }
+
+    /** Takes over what the last finished round found. Only called with the panel closed. */
+    private void adoptReach() {
+        if (!isSourceFilter() || reach.get(active) == shownReach.get(active)) return;
+        shownReach.put(active, reach.get(active));
+        sourceGroups.remove(active);
+    }
+
+    private static final java.util.concurrent.ExecutorService REACH = java.util.concurrent.Executors.newSingleThreadExecutor(
+            com.fongmi.android.tv.utils.BackgroundThreads.factory("discovery-reach"));
+
+    /** After a round: works out again, off the main thread, which choices can be asked for once more sources have answered. */
+    private void updateReach() {
+        if (sourceRunner == null) return;
+        List<List<com.fongmi.android.tv.discovery.SourceDiscoveryPlanner.Category>> known = sourceRunner.metadata();
+        if (known.isEmpty() || known.size() == reachKnown) return;
+        reachKnown = known.size();
+        int epoch = reachEpoch;
+        REACH.execute(() -> {
+            long start = SystemClock.elapsedRealtime();
+            Set<String> movie = SourceFilterReach.of(4, known), tv = SourceFilterReach.of(5, known);
+            App.post(() -> {
+                if (epoch != reachEpoch || activity.isDestroyed()) return;
+                reach.put(4, movie); reach.put(5, tv);
+                DiagnosticLog.write(activity, "filter_reach", "sources=" + known.size() + " movie=" + movie.size() + " tv=" + tv.size()
+                        + " ms=" + (SystemClock.elapsedRealtime() - start));
+            });
+        });
+    }
+
+    /** A pick ended with nothing while an earlier choice had cards: back to that one, saying which pick it was. */
+    private boolean revertPick(String label) {
+        DiscoveryCatalog.State good = lastGood.get(active);
+        if (good == null || good.serialize().equals(state().serialize())) return false;
+        DiagnosticLog.write(activity, "filter_revert", "tab=" + names[active]);
+        state().set(good);
+        persist();
+        // The rows stay as they are: they list these choices already, since a round found cards under them.
+        updateOptions();
+        com.fongmi.android.tv.utils.Notify.show("「" + label + "」暂时没有内容，已回到之前的筛选");
+        load(0);
+        return true;
     }
 
     private long roundStart, roundFirst;
@@ -370,10 +448,18 @@ public final class HomeDiscovery {
         if (selected != null) preferences.edit().putString("ai_drama", selected.serialize()).apply();
     }
 
+    // 电影筛选 / 电视筛选 start each app run on every row's first choice, the sort kept (user 2026-12-11). A choice
+    // no source of the configuration can answer leaves the tab empty, and saved it met the user again at every
+    // launch with the panel closed (an iFFALCON TV, 3.6.10: 17 choices in a row empty, then both tabs opened
+    // empty four more times).
+    private static final Set<Integer> SOURCE_FILTERS_RESET = new HashSet<>();
+
     private DiscoveryCatalog.State state() {
         return states.computeIfAbsent(active, tab -> {
             DiscoveryCatalog.State value = new DiscoveryCatalog.State(tab);
             value.restore(preferences.getString("tab_" + tab, ""));
+            if ((tab == 4 || tab == 5) && SOURCE_FILTERS_RESET.add(tab) && value.clear())
+                preferences.edit().putString("tab_" + tab, value.serialize()).apply();
             return value;
         });
     }
@@ -545,6 +631,7 @@ public final class HomeDiscovery {
     }
 
     private void showFilters(boolean visible) {
+        if (visible && binding.filterPanel.getVisibility() != View.VISIBLE) adoptReach();
         boolean filterable = visible && (active == AI_DRAMA || !filterGroups().isEmpty());
         if (filterable) { ensureFilters(); updateOptionSelections(); }
         binding.filterPanel.setVisibility(filterable ? View.VISIBLE : View.GONE);
@@ -648,6 +735,8 @@ public final class HomeDiscovery {
                     persist();
                     updateOptions();
                     load(0);
+                    // After load(): starting a round ends the one before it, and with it that round's pick.
+                    if (isSourceFilter() && !group.key.equals("sort")) picked = option.label;
                 });
                 values.addView(view);
                 controls.add(view);
@@ -909,12 +998,32 @@ public final class HomeDiscovery {
             render.accept(new ArrayList<>(items));
             binding.recycler.setContentDescription("片单，共" + items.size() + "部");
             more = batch.more();
-            if (roundFirst < 0 && items.size() > before) roundFirst = SystemClock.elapsedRealtime() - roundStart;
+            if (roundFirst < 0 && items.size() > before) {
+                roundFirst = SystemClock.elapsedRealtime() - roundStart;
+                lastGood.put(active, state().snapshot());
+            }
             if (!batch.finished()) return;
-            logRound(before, batch.failed() ? "partial_failed" : null);
+            updateReach();
+            // No source at all (no configuration yet, or one still loading) is not "nothing matches".
+            boolean configured = !android.text.TextUtils.isEmpty(com.fongmi.android.tv.api.config.VodConfig.getUrl());
+            boolean sites = !com.fongmi.android.tv.api.config.VodConfig.get().getSites().isEmpty();
+            String noSource = SourceEmptyNotice.text(configured, sites);
+            boolean narrowed = noSource == null && state().narrowed();
+            logRound(before, batch.failed() ? "partial_failed" : noSource != null ? SourceEmptyNotice.outcome(configured, sites)
+                    : narrowed && items.isEmpty() ? "filtered_empty" : null);
             busy = false; failed = batch.failed(); page++;
             if (failed) scheduleAutoRetry(token, sourceRunner.retryAttempt(), () -> loadSource(false, true));
             else cancelAutoRetry();
+            // A pick lasts until its cards show or the looking ends: an empty round with pages left is followed
+            // by another, and a failed one by its retries (on LDPlayer the first round ended empty with more
+            // set, the second 165ms later with nothing left, and the pick had been forgotten in between).
+            if (!items.isEmpty()) picked = null;
+            else if (picked != null && !failed && !more) {
+                // Nothing, and nothing more to look through: not a page to leave the user on after a pick.
+                String pick = picked;
+                picked = null;
+                if (revertPick(pick)) return;
+            }
             boolean adult = !state().value("content").isEmpty();
             // Retrying an unchanged failed cursor did not scan a healthy page.
             // Only actual page rounds consume its empty-result budget; recovery
@@ -931,6 +1040,7 @@ public final class HomeDiscovery {
                 // without scanning hundreds of source pages in the background.
                 if (scanMore) message = "";
             }
+            if (!failed && noSource != null && items.isEmpty()) message = noSource;
             if (failed && !items.isEmpty()) {
                 // Partial failures stay silent while usable cards remain.
                 // Keep the independent scan-pause recovery reachable.
@@ -1043,6 +1153,7 @@ public final class HomeDiscovery {
         cancelAutoRetry();
         statusAction = null;
         continueAction = null;
+        picked = null;
         if (aiDramaRunner != null) aiDramaRunner.cancel();
         aiDramaRunner = null;
         if (sourceRunner != null) sourceRunner.cancel();
