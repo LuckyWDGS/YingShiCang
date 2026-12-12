@@ -371,12 +371,29 @@ public final class HomeDiscovery {
         if (selected != null) preferences.edit().putString("ai_drama", selected.serialize()).apply();
     }
 
+    // 电影筛选 / 电视筛选 start each app run on every row's first choice, the sort kept (user 2026-12-11). A choice
+    // no source of the configuration can answer leaves the tab empty, and saved it met the user again at every
+    // launch with the panel closed (an iFFALCON TV, 3.6.10: 17 choices in a row empty, then both tabs opened
+    // empty four more times).
+    private static final Set<Integer> SOURCE_FILTERS_RESET = new HashSet<>();
+
     private DiscoveryCatalog.State state() {
         return states.computeIfAbsent(active, tab -> {
             DiscoveryCatalog.State value = new DiscoveryCatalog.State(tab);
             value.restore(preferences.getString("tab_" + tab, ""));
+            if ((tab == 4 || tab == 5) && SOURCE_FILTERS_RESET.add(tab) && value.clear())
+                preferences.edit().putString("tab_" + tab, value.serialize()).apply();
             return value;
         });
+    }
+
+    /** 清除筛选 on an empty 电影筛选 / 电视筛选 page: every row but the sort back to its first choice. */
+    private void clearFilters() {
+        if (!isSourceFilter() || !state().clear()) return;
+        DiagnosticLog.write(activity, "filter_clear", "tab=" + names[active]);
+        persist();
+        updateOptions();
+        load(0);
     }
 
     private void persist() {
@@ -916,7 +933,9 @@ public final class HomeDiscovery {
             boolean configured = !android.text.TextUtils.isEmpty(com.fongmi.android.tv.api.config.VodConfig.getUrl());
             boolean sites = !com.fongmi.android.tv.api.config.VodConfig.get().getSites().isEmpty();
             String noSource = SourceEmptyNotice.text(configured, sites);
-            logRound(before, batch.failed() ? "partial_failed" : SourceEmptyNotice.outcome(configured, sites));
+            boolean narrowed = noSource == null && state().narrowed();
+            logRound(before, batch.failed() ? "partial_failed" : noSource != null ? SourceEmptyNotice.outcome(configured, sites)
+                    : narrowed && items.isEmpty() ? "filtered_empty" : null);
             busy = false; failed = batch.failed(); page++;
             if (failed) scheduleAutoRetry(token, sourceRunner.retryAttempt(), () -> loadSource(false, true));
             else cancelAutoRetry();
@@ -944,6 +963,12 @@ public final class HomeDiscovery {
                     cancelAutoRetry(); scanBudget.reset(); loadSource(false, false);
                 });
                 else status("");
+            } else if (!failed && narrowed && items.isEmpty() && !scanMore) {
+                // Nothing under these choices: one press goes back to everything. While the scan can go on
+                // (paused with pages left) 继续查找 stays beside it.
+                boolean paused = scanBudget.paused() && more;
+                status(paused ? "暂未找到符合条件的内容" : message, "清除筛选", this::clearFilters,
+                        paused ? () -> { scanBudget.reset(); loadSource(false, false); } : null);
             } else outcome(scanMore && !failed && items.isEmpty() ? "" : message,
                     () -> loadSource(false, true, true), () -> loadSource(false, false));
             if (scanMore) binding.recycler.post(() -> {

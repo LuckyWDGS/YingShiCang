@@ -79,6 +79,20 @@ public final class DiscoveryCatalog {
             return !previous.equals(values);
         }
 
+        /** True when a row other than the sort is off its first choice, so the list is narrowed. */
+        public boolean narrowed() {
+            for (Group group : groups(tab))
+                if (!group.key.equals("sort") && !value(group.key).equals(group.options.get(0).value)) return true;
+            return false;
+        }
+
+        /** Every row but the sort back to its first choice; false when they already were. */
+        public boolean clear() {
+            boolean changed = narrowed();
+            for (Group group : groups(tab)) if (!group.key.equals("sort")) values.put(group.key, group.options.get(0).value);
+            return changed;
+        }
+
         public String serialize() {
             JsonObject object = new JsonObject();
             // Adult content is an explicit choice for this visit, never a saved preference.

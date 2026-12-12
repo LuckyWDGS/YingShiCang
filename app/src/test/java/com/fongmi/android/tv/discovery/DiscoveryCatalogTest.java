@@ -278,4 +278,35 @@ public class DiscoveryCatalogTest {
         assertNull(series.fallback);
         assertSame(series, series.effective());
     }
+
+    @Test public void clearingGoesBackToEverythingAndKeepsTheSort() {
+        DiscoveryCatalog.State state = new DiscoveryCatalog.State(5);
+        assertFalse(state.narrowed());
+        assertFalse(state.clear());
+        // The sort alone never empties a list: it is neither a narrowing choice nor cleared.
+        state.select("sort", "S");
+        assertFalse(state.narrowed());
+        state.select("tv_form", "古装"); state.select("region", "韩国"); state.select("year", "2019");
+        state.select("platform", "Netflix"); state.select("content", "情色");
+        assertTrue(state.narrowed());
+        assertTrue(state.clear());
+        assertFalse(state.narrowed());
+        for (String key : List.of("content", "type", "tv_form", "show_form", "region", "year", "platform"))
+            assertEquals(key, "", state.value(key));
+        assertEquals("S", state.value("sort"));
+        assertFalse(state.clear());
+    }
+
+    @Test public void aSavedChoiceClearedAtStartLeavesOnlyTheSort() {
+        DiscoveryCatalog.State saved = new DiscoveryCatalog.State(4);
+        saved.select("genre", "西部"); saved.select("year", "60年代"); saved.select("sort", "R");
+        DiscoveryCatalog.State restored = new DiscoveryCatalog.State(4);
+        restored.restore(saved.serialize());
+        assertTrue(restored.narrowed());
+        assertTrue(restored.clear());
+        DiscoveryCatalog.State next = new DiscoveryCatalog.State(4);
+        next.restore(restored.serialize());
+        assertFalse(next.narrowed());
+        assertEquals("R", next.value("sort"));
+    }
 }
