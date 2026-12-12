@@ -44,12 +44,15 @@
     <string name="setting_home_live_home_hint">进入直播时先用哪个频道来源。</string>
     <string name="setting_home_manual">手动配置地址</string>
     <string name="setting_home_manual_hint">自己填写配置地址，或者选一个本地文件当配置。</string>
-    <string name="setting_home_drive_hint">扫码请在播放网盘影片时完成，这里只显示状态，仅供参考。</string>
-    <string name="setting_home_drive_count">已扫码 %d 个</string>
-    <string name="setting_home_drive_none">未扫码</string>
-    <string name="setting_home_drive_scanned">已扫码</string>
+    <string name="setting_home_drive_hint">按确认键打开片源插件自己的登录窗口，在那里选网盘扫码，不用边播边扫。下面的状态读自插件保存的登录，仅供参考。</string>
+    <string name="setting_home_drive_hint_status">当前配置的插件没有自己的登录窗口，请在播放网盘影片时扫码。下面的状态读自插件保存的登录，仅供参考。</string>
+    <string name="setting_home_drive_count">已登录 %d 个</string>
+    <string name="setting_home_drive_none">未登录</string>
+    <string name="setting_home_drive_scanned">已登录</string>
     <string name="setting_home_drive_failing">可能已失效</string>
-    <string name="setting_home_drive_unknown">状态未知</string>
+    <string name="setting_home_drive_opening">正在打开插件的登录窗口…</string>
+    <string name="setting_home_drive_no_entry">当前配置的插件没有自己的登录窗口，请在播放网盘影片时扫码</string>
+    <string name="setting_home_drive_failed">插件的登录窗口没有打开，请稍后再试</string>
 
     <string name="setting_home_group_player">播放器</string>
     <string name="setting_home_group_playing">播放时</string>

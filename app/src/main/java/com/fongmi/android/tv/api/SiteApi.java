@@ -541,6 +541,8 @@ public class SiteApi {
             net.end();
             SPIDER_MS.remove();
             CloudLoginChooser.watch(false);
+            // The plugin drops or stores a login inside this call; the log says when one came or went.
+            com.fongmi.android.tv.cloudlogin.DriveLogins.note();
         }
     }
 
