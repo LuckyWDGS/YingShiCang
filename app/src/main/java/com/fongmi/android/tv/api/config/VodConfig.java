@@ -10,13 +10,16 @@ import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.api.Decoder;
 import com.fongmi.android.tv.api.loader.BaseLoader;
 import com.fongmi.android.tv.bean.Config;
-import com.fongmi.android.tv.bean.Depot;
 import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.bean.Rule;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.Callback;
+import com.fongmi.android.tv.source.Catalog;
+import com.fongmi.android.tv.source.CatalogBook;
+import com.fongmi.android.tv.source.CatalogFetch;
+import com.fongmi.android.tv.source.CatalogStore;
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.github.catvod.bean.Doh;
 import com.github.catvod.bean.Header;
@@ -107,7 +110,8 @@ public class VodConfig extends BaseConfig {
                     BaseLoader.get().setRecent(home.getKey(), home.getApi(), home.getJar());
                     RuleConfig.get().invalidate();
                 }
-                callback.error("切换失败，已保留原线路。" + message);
+                // With no line before (a new installation) there is nothing kept to speak of.
+                callback.error((previous.isLoaded() ? "切换失败，已保留原线路。" : "加载失败：") + message);
             }
         });
     }
@@ -221,7 +225,7 @@ public class VodConfig extends BaseConfig {
         if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
         if (loaded.cached()) {
             config.setNotice("网络暂时不可用，已使用上次成功获取的配置");
-        } else if (!loaded.object().has("urls")) {
+        } else if (!VodConfigFetch.catalogOnly(loaded.object())) {
             // Save complete parsed metadata only; plugin artifacts have their own successful-load cache.
             config.setJson(VodConfigFetch.snapshot(url, loaded.object(), System.currentTimeMillis()));
             config.save();
@@ -260,22 +264,63 @@ public class VodConfig extends BaseConfig {
     }
 
     private void checkJson(Config config, JsonObject object) throws Throwable {
-        if (object.has("msg")) {
-            throw new Exception(object.get("msg").getAsString());
-        } else if (object.has("urls")) {
-            parseDepot(config, object);
-        } else {
+        if (object.has("msg")) throw new Exception(object.get("msg").getAsString());
+        Catalog.Listing listing = Catalog.read(UrlUtil.convert(config.getUrl()), object);
+        if (!listing.isCatalog()) {
             parseConfig(config, object);
+            return;
         }
+        String name = config.getName();
+        CatalogStore.edit(book -> book.register(config.getUrl(), name, listing, System.currentTimeMillis()));
+        // An address that is a configuration as well stays one; its catalog is offered in 线路.
+        if (listing.sites()) parseConfig(config, object);
+        else parseCatalog(config, listing);
     }
 
-    private void parseDepot(Config config, JsonObject object) throws Throwable {
-        List<Depot> items = Depot.arrayFrom(object.getAsJsonArray("urls").toString());
-        List<Config> configs = new ArrayList<>();
-        for (Depot item : items) configs.add(Config.find(item, VOD));
-        if (configs.isEmpty()) throw new Exception("Depot urls is empty");
-        load(this.config = configs.get(0));
-        Config.delete(config.getUrl());
+    private int catalogDepth;
+
+    /**
+     * A catalog (#57, user 2026-12-15: try one line, let the user pick when it fails): the line that last worked,
+     * else the first line of the first store that has one (reading at most three stores to find it). Only that line
+     * is loaded; when it fails, the error says so and the previous configuration stays (switchWithRollback), while
+     * the catalog is kept for 线路. Before, the first "urls" entry was loaded and the catalog's own address deleted
+     * (with any live configuration of the same address), so a failing first line left nothing to change to.
+     */
+    private void parseCatalog(Config config, Catalog.Listing listing) throws Throwable {
+        if (catalogDepth > 0) throw new IllegalArgumentException("这条线路是一个目录，不是可用的配置");
+        String subscription = config.getUrl();
+        long started = SystemClock.elapsedRealtime();
+        CatalogBook.Candidate candidate = CatalogStore.candidate(subscription);
+        for (int reads = 0; reads < 3 && candidate != null && candidate.line() == null && candidate.store() != null; reads++) {
+            CatalogFetch.readStore(subscription, candidate.store().url, TAG);
+            if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+            candidate = CatalogStore.candidate(subscription);
+        }
+        String lines = "lines=" + listing.lines().size() + " stores=" + listing.stores().size();
+        if (candidate == null || candidate.line() == null) {
+            DiagnosticLog.write(App.get(), "catalog_load", lines + " outcome=no_line ms=" + (SystemClock.elapsedRealtime() - started));
+            throw new IllegalArgumentException("目录里没有读到可用线路，请在「线路」里选择");
+        }
+        CatalogBook.Line line = candidate.line();
+        boolean last = line.url.equals(candidate.subscription().lastLine);
+        Config child = Config.find(line.url, line.name, VOD);
+        catalogDepth++;
+        try {
+            load(this.config = child);
+        } catch (Throwable e) {
+            DiagnosticLog.write(App.get(), "catalog_load", lines + " tried=" + (last ? "last" : "first") + " outcome=" + e.getClass().getSimpleName() + " ms=" + (SystemClock.elapsedRealtime() - started));
+            throw e;
+        } finally {
+            catalogDepth--;
+        }
+        String store = candidate.store().url;
+        CatalogStore.edit(book -> {
+            book.remember(subscription, store, line.url);
+            return null;
+        });
+        // The line is the configuration in use from now on (the catalog's own address never is).
+        child.update();
+        DiagnosticLog.write(App.get(), "catalog_load", lines + " tried=" + (last ? "last" : "first") + " outcome=ok ms=" + (SystemClock.elapsedRealtime() - started));
     }
 
     private void parseConfig(Config config, JsonObject object) {

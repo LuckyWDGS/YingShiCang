@@ -321,12 +321,19 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
      * Two launches in a row ended while this configuration loaded: it loads again only when asked. When the
      * load the user asked for ended the same way, the message says so and points at changing the configuration.
      */
+    /** 更换配置: the lines there are to pick from (another hand-added one, a catalog's), else the add dialog. */
+    private void changeConfig() {
+        boolean others = !com.fongmi.android.tv.source.CatalogStore.isEmpty() || Config.getAll(0).size() > 1;
+        if (others) com.fongmi.android.tv.ui.dialog.SourceLineDialog.showOn(this);
+        else com.fongmi.android.tv.ui.dialog.SourceConfigDialog.showOn(this);
+    }
+
     private void showPaused() {
         if (isFinishing() || isDestroyed() || pausedDialog != null && pausedDialog.isShowing()) return;
         pausedDialog = new androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle(R.string.config_paused_title)
                 .setMessage(StartupGuard.retryFailed() ? R.string.config_paused_after_retry : R.string.config_paused_after_crashes)
-                .setNeutralButton(R.string.config_paused_change, (dialog, which) -> com.fongmi.android.tv.ui.dialog.SourceConfigDialog.showOn(this))
+                .setNeutralButton(R.string.config_paused_change, (dialog, which) -> changeConfig())
                 .setNegativeButton(R.string.config_paused_later, null)
                 .setPositiveButton(R.string.config_paused_reload, (dialog, which) -> VodConfig.get().init().load(getCallback()))
                 .show();

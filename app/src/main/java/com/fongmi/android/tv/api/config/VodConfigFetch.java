@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.api.config;
 
+import com.fongmi.android.tv.source.Catalog;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -55,18 +56,28 @@ public final class VodConfigFetch {
         }
         // Explicit provider responses and valid empty configurations must not resurrect stale sites.
         if (object.has("msg")) throw new IllegalArgumentException(object.get("msg").toString());
-        if (object.has("urls")) {
-            if (!object.get("urls").isJsonArray() || object.getAsJsonArray("urls").isEmpty())
+        // A catalog ("urls" lines, "storeHouse" stores; #57) is an answer when it lists something, or when the
+        // address is a configuration as well. A pure "storeHouse" was refused here as having no sites.
+        if (Catalog.declares(object)) {
+            if (!nonEmpty(object, "urls") && !nonEmpty(object, "storeHouse") && !Catalog.hasSites(object))
                 throw new IllegalArgumentException("配置中没有可用线路");
-        } else if (!object.has("sites") || !object.get("sites").isJsonArray() || object.getAsJsonArray("sites").isEmpty()
-                || object.getAsJsonArray("sites").asList().stream().anyMatch(e -> !e.isJsonObject())) {
+        } else if (!Catalog.hasSites(object)) {
             throw new IllegalArgumentException("配置中没有可用站点");
         }
         return object;
     }
 
+    private static boolean nonEmpty(JsonObject object, String key) {
+        return object.has(key) && object.get(key).isJsonArray() && !object.getAsJsonArray(key).isEmpty();
+    }
+
+    /** A catalog alone is not kept as the saved copy: its lines are, each as the configuration it is. */
+    static boolean catalogOnly(JsonObject object) {
+        return Catalog.declares(object) && !Catalog.hasSites(object);
+    }
+
     public static String snapshot(String url, JsonObject object, long now) {
-        if (object.has("urls")) return "";
+        if (catalogOnly(object)) return "";
         JsonObject record = new JsonObject();
         record.addProperty("version", 1);
         record.addProperty("url", url);
@@ -115,7 +126,7 @@ public final class VodConfigFetch {
             if (record.get("version").getAsInt() != 1 || !url.equals(record.get("url").getAsString())
                     || age < 0 || age >= maxAge) return null;
             JsonObject object = parse(record.get("payload").toString());
-            return object.has("urls") ? null : object;
+            return catalogOnly(object) ? null : object;
         } catch (Exception ignored) {
             return null;
         }

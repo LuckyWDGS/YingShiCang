@@ -82,6 +82,23 @@ public class VodConfigFetchTest {
             assertEquals(VodConfigFetch.Refresh.REFUSED, VodConfigFetch.refresh(saved, () -> raw).kind());
         assertEquals(VodConfigFetch.Refresh.REFUSED, VodConfigFetch.refresh(saved, () -> { throw new IllegalArgumentException("配置请求失败 HTTP 404"); }).kind());
     }
+    @Test public void storeHouseIsACatalogAndNoLongerRefusedAsSiteless() throws Exception {
+        // #57: a pure storeHouse answered 配置中没有可用站点.
+        String stores = "{\"storeHouse\":[{\"sourceName\":\"甲\",\"sourceUrl\":\"https://a.test/a.json\"}]}";
+        assertNotNull(VodConfigFetch.parse(stores));
+        assertEquals("", VodConfigFetch.snapshot(URL, VodConfigFetch.parse(stores), 100));
+        assertThrows(IllegalArgumentException.class, () -> VodConfigFetch.parse("{\"storeHouse\":[]}"));
+        assertThrows(IllegalArgumentException.class, () -> VodConfigFetch.parse("{\"urls\":[]}"));
+        assertThrows(IllegalArgumentException.class, () -> VodConfigFetch.parse("{\"msg\":\"expired\",\"storeHouse\":[{\"sourceUrl\":\"https://a.test/a.json\"}]}"));
+    }
+    @Test public void aConfigurationWithACatalogIsKeptAsTheSavedCopy() throws Exception {
+        // An empty catalog beside valid sites is a configuration (it was 配置中没有可用线路).
+        String both = JSON.replace("{\"sites", "{\"urls\":[],\"sites");
+        assertNotNull(VodConfigFetch.parse(both));
+        String saved = VodConfigFetch.snapshot(URL, VodConfigFetch.parse(both), 100);
+        assertFalse(saved.isEmpty());
+        assertNotNull(VodConfigFetch.saved(URL, saved, 200));
+    }
     @Test public void depotAndCommentedTvBoxJsonRemainSupported() throws Exception {
         assertNotNull(VodConfigFetch.parse("{\"urls\":[{\"url\":\"https://test/config\"}]}"));
         assertNotNull(VodConfigFetch.parse(JSON.replace("{\"sites", "{\n// TVBox\n\"sites")));

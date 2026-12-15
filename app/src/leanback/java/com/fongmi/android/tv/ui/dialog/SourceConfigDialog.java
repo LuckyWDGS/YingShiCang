@@ -13,6 +13,7 @@ import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.databinding.DialogSourceConfigBinding;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.server.Server;
+import com.fongmi.android.tv.source.CatalogStore;
 import com.fongmi.android.tv.source.SourceManager;
 import com.fongmi.android.tv.utils.QRCode;
 import com.fongmi.android.tv.utils.ResUtil;
@@ -77,8 +78,25 @@ public class SourceConfigDialog extends DialogFragment {
         if (item.getUrl().equals(VodConfig.getUrl())) { saving = false; status("正在使用「" + item.getDesc() + "」",false); idle(); closeSoon(); return; }
         status("已添加，正在切换到「" + item.getDesc() + "」…",false);
         SourceManager.activate(item,new Callback(){
-            @Override public void success(){ saving = false; if(isAdded()){ status("已切换至「"+VodConfig.getDesc()+"」",false); idle(); closeSoon(); } }
-            @Override public void error(String message){ saving = false; if(isAdded()){ status("已添加，但切换失败："+message,true); idle(); } }
+            @Override public void success(){
+                saving = false;
+                if(!isAdded()) return;
+                boolean catalog = CatalogStore.contains(item.getUrl());
+                status(catalog ? "已导入「"+item.getDesc()+"」，正在使用「"+VodConfig.getDesc()+"」，可在「线路」里换" : "已切换至「"+VodConfig.getDesc()+"」",false);
+                idle(); closeSoon();
+            }
+            @Override public void error(String message){
+                saving = false;
+                if(!isAdded()) return;
+                // A catalog's first line failed (#57: try one, then let the user pick): its lines are shown.
+                if (CatalogStore.contains(item.getUrl())) {
+                    FragmentActivity host = requireActivity();
+                    dismissAllowingStateLoss();
+                    SourceLineDialog.showOn(host, item.getUrl(), "已导入「"+item.getDesc()+"」，先试的线路没有连上，请换一条。"+message);
+                    return;
+                }
+                status("已添加，但切换失败："+message,true); idle();
+            }
         });
     }
     // Long enough to read the status line, then the dialog gets out of the way.
