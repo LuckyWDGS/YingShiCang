@@ -33,6 +33,7 @@ public abstract class BaseActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        RestoredState.prepare(this, savedInstanceState);
         super.onCreate(savedInstanceState);
         setContentView(getBinding().getRoot());
         EventBus.getDefault().register(this);
@@ -40,6 +41,12 @@ public abstract class BaseActivity extends AppCompatActivity {
         Util.hideSystemUI(this);
         setBackCallback();
         initEvent();
+    }
+
+    /** The window's view states, read with the app's class loader; one that cannot be read is dropped (RestoredState). */
+    @Override
+    protected void onRestoreInstanceState(@NonNull Bundle savedInstanceState) {
+        RestoredState.restore(this, () -> super.onRestoreInstanceState(savedInstanceState));
     }
 
     protected FragmentActivity getActivity() {
