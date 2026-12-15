@@ -23,9 +23,9 @@ function buttons() {
   $("refresh").disabled = saving || listRequest !== null;
 }
 
-async function request(path, fields, controller = new AbortController()) {
+async function request(path, fields, controller = new AbortController(), timeout = 12000) {
   let timedOut = false;
-  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 12000);
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeout);
   try {
     const response = await fetch(path, {
       method: fields ? "POST" : "GET",
@@ -120,11 +120,12 @@ $("sourceForm").addEventListener("submit", async event => {
   }
   saving = true;
   buttons();
-  message("正在识别名称并保存…");
+  message("正在保存，电视切换好后会显示结果…");
   try {
-    const data = await request("/api/sources", { url });
+    // The TV answers once the switch ended (a catalog tries one of its lines), up to 75s.
+    const data = await request("/api/sources", { url }, new AbortController(), 90000);
     connection(true);
-    message(data.message || "已保存，电视正在切换到该线路");
+    message(data.message || "已保存，电视正在切换到该线路", data.failed === true);
     if ($("sourceUrl").value === input) $("sourceUrl").value = "";
     await refresh();
   } catch (error) {

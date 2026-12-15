@@ -1,0 +1,60 @@
+package com.fongmi.android.tv.source;
+
+import com.fongmi.android.tv.api.Decoder;
+import com.fongmi.android.tv.utils.UrlUtil;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.io.IOException;
+
+/** Reads a catalog or one of its stores: the configuration request (platform-checked HTTPS, its decoding), 10s. */
+public final class CatalogFetch {
+
+    public static final String TAG = "Catalog";
+    public static final long TIMEOUT_MS = 10_000;
+
+    private CatalogFetch() {
+    }
+
+    /** @throws IllegalArgumentException the address refused (its own message, or an HTTP refusal) */
+    public static Catalog.Listing read(String url, String tag) throws Exception {
+        String json = Decoder.getJson(UrlUtil.convert(url), tag, TIMEOUT_MS);
+        JsonElement element;
+        try {
+            element = JsonParser.parseString(json);
+        } catch (RuntimeException e) {
+            throw new IOException("不是有效的配置", e);
+        }
+        if (!element.isJsonObject()) throw new IOException("不是有效的配置");
+        JsonObject object = element.getAsJsonObject();
+        if (object.has("msg")) throw new IllegalArgumentException(object.get("msg").isJsonPrimitive() ? object.get("msg").getAsString() : "地址拒绝了请求");
+        return Catalog.read(url, object);
+    }
+
+    /** Reads one store into the book; the failure, if any, is kept for the screen. Off the main thread. */
+    public static void readStore(String subscription, String store, String tag) {
+        Catalog.Listing listing = null;
+        String error = null;
+        try {
+            listing = read(store, tag);
+        } catch (Exception e) {
+            if (Thread.currentThread().isInterrupted()) return;
+            error = message(e);
+        }
+        Catalog.Listing result = listing;
+        String failure = error;
+        CatalogStore.edit(book -> {
+            book.read(subscription, store, result, failure);
+            return null;
+        });
+    }
+
+    public static String message(Throwable e) {
+        String text = e.getMessage();
+        if (text == null || text.isEmpty()) return "连接失败";
+        // Never an address in what the screen shows.
+        text = text.replaceAll("https?://\\S+", "").trim();
+        return text.length() > 80 ? text.substring(0, 80) : text;
+    }
+}
