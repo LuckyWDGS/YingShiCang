@@ -28,6 +28,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import okhttp3.Dns;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -46,9 +48,9 @@ public class OkProxySelectorTest {
     public void redirectChainCarriesProxyAcrossIpTargets() throws Exception {
         java.net.Proxy proxy = proxy(java.net.Proxy.Type.HTTP, 8080);
         addRule("ott.example.com", proxy);
-        OkProxySelector.Policy source = selector.policy(new URI("http://ott.example.com/live"), null);
-        OkProxySelector.Policy first = selector.policy(new URI("http://233.1.2.3/stream"), source);
-        OkProxySelector.Policy second = selector.policy(new URI("http://233.1.2.4/stream"), first);
+        OkProxySelector.Policy source = selector.policy(HttpUrl.get("http://ott.example.com/live"), null);
+        OkProxySelector.Policy first = selector.policy(HttpUrl.get("http://233.1.2.3/stream"), source);
+        OkProxySelector.Policy second = selector.policy(HttpUrl.get("http://233.1.2.4/stream"), first);
 
         assertEquals(List.of(proxy), first.select(new URI("http://233.1.2.3/stream")));
         assertEquals(List.of(proxy), second.select(new URI("http://233.1.2.4/stream")));
@@ -61,9 +63,9 @@ public class OkProxySelectorTest {
         java.net.Proxy targetProxy = proxy(java.net.Proxy.Type.SOCKS, 1080);
         addRule("ott.example.com", sourceProxy);
         addRule("cdn.example.com", targetProxy);
-        OkProxySelector.Policy source = selector.policy(new URI("http://ott.example.com/live"), null);
-        OkProxySelector.Policy target = selector.policy(new URI("http://cdn.example.com/stream"), source);
-        OkProxySelector.Policy next = selector.policy(new URI("http://233.1.2.3/stream"), target);
+        OkProxySelector.Policy source = selector.policy(HttpUrl.get("http://ott.example.com/live"), null);
+        OkProxySelector.Policy target = selector.policy(HttpUrl.get("http://cdn.example.com/stream"), source);
+        OkProxySelector.Policy next = selector.policy(HttpUrl.get("http://233.1.2.3/stream"), target);
 
         assertEquals(List.of(targetProxy), target.select(new URI("http://cdn.example.com/stream")));
         assertEquals(List.of(targetProxy), next.select(new URI("http://233.1.2.3/stream")));
@@ -76,12 +78,12 @@ public class OkProxySelectorTest {
         java.net.Proxy secondProxy = proxy(java.net.Proxy.Type.HTTP, 8081);
         addRule("first.example.com", firstProxy);
         addRule("second.example.com", secondProxy);
-        URI target = new URI("http://233.1.2.3/stream");
-        OkProxySelector.Policy first = selector.policy(target, selector.policy(new URI("http://first.example.com/live"), null));
-        OkProxySelector.Policy second = selector.policy(target, selector.policy(new URI("http://second.example.com/live"), null));
+        HttpUrl target = HttpUrl.get("http://233.1.2.3/stream");
+        OkProxySelector.Policy first = selector.policy(target, selector.policy(HttpUrl.get("http://first.example.com/live"), null));
+        OkProxySelector.Policy second = selector.policy(target, selector.policy(HttpUrl.get("http://second.example.com/live"), null));
 
-        assertEquals(List.of(firstProxy), first.select(target));
-        assertEquals(List.of(secondProxy), second.select(target));
+        assertEquals(List.of(firstProxy), first.select(target.uri()));
+        assertEquals(List.of(secondProxy), second.select(target.uri()));
         assertNotEquals(first, second);
     }
 
@@ -89,8 +91,8 @@ public class OkProxySelectorTest {
     public void redirectDoesNotProxyLoopbackTarget() throws Exception {
         java.net.Proxy proxy = proxy(java.net.Proxy.Type.HTTP, 8080);
         addRule("ott.example.com", proxy);
-        OkProxySelector.Policy source = selector.policy(new URI("http://ott.example.com/live"), null);
-        OkProxySelector.Policy target = selector.policy(new URI("http://127.0.0.1/stream"), source);
+        OkProxySelector.Policy source = selector.policy(HttpUrl.get("http://ott.example.com/live"), null);
+        OkProxySelector.Policy target = selector.policy(HttpUrl.get("http://127.0.0.1/stream"), source);
 
         assertNull(target.rule());
         assertNotEquals(List.of(proxy), target.select(new URI("http://127.0.0.1/stream")));
@@ -100,13 +102,45 @@ public class OkProxySelectorTest {
     public void clearOnAnotherThreadInvalidatesInheritedRule() throws Exception {
         java.net.Proxy proxy = proxy(java.net.Proxy.Type.HTTP, 8080);
         addRule("ott.example.com", proxy);
-        OkProxySelector.Policy source = selector.policy(new URI("http://ott.example.com/live"), null);
+        OkProxySelector.Policy source = selector.policy(HttpUrl.get("http://ott.example.com/live"), null);
         Thread thread = new Thread(selector::clear);
         thread.start();
         thread.join();
         addRule("other.example.com", proxy);
 
-        assertNull(selector.policy(new URI("http://233.1.2.3/stream"), source).rule());
+        assertNull(selector.policy(HttpUrl.get("http://233.1.2.3/stream"), source).rule());
+    }
+
+    @Test
+    public void aHostJavaUriDoesNotTakeGetsNoProxyAndDoesNotThrow() throws Exception {
+        // OkHttp takes a_b.example.com as a host; java.net.URI gives it no host (a Skyworth box, 2026-12-13:
+        // NullPointerException in Policy at the start of playback).
+        java.net.Proxy proxy = proxy(java.net.Proxy.Type.HTTP, 8080);
+        addRule("ott.example.com", proxy);
+        HttpUrl url = HttpUrl.get("http://a_b.example.com/live");
+        assertNull(url.uri().getHost());
+
+        OkProxySelector.Policy alone = selector.policy(url, null);
+        OkProxySelector.Policy redirected = selector.policy(url, selector.policy(HttpUrl.get("http://ott.example.com/live"), null));
+
+        assertNull(alone.rule());
+        assertEquals(List.of(java.net.Proxy.NO_PROXY), alone.select(url.uri()));
+        assertNull(redirected.rule());
+        assertEquals(List.of(java.net.Proxy.NO_PROXY), redirected.select(url.uri()));
+    }
+
+    @Test
+    public void aRequestToAHostJavaUriDoesNotTakeGoesDirectAsOkHttpWould() throws Exception {
+        try (DirectServer direct = new DirectServer(); ProxyServer server = new ProxyServer()) {
+            addRule("ott.example.com", server.proxy());
+            Dns dns = host -> "a_b.example.com".equals(host) ? List.of(InetAddress.getByName("127.0.0.2")) : Dns.SYSTEM.lookup(host);
+            OkHttpClient client = client().newBuilder().dns(dns).build();
+            try (Response response = client.newCall(new Request.Builder().url(direct.url().replace("127.0.0.2", "a_b.example.com")).build()).execute()) {
+                assertEquals(200, response.code());
+            }
+            assertEquals(List.of("GET /stream HTTP/1.1"), direct.requests());
+            assertEquals(List.of(), server.requests());
+        }
     }
 
     @Test
