@@ -20,6 +20,8 @@
 # Catalog subscriptions (#57) are kept in the preferences as JSON by Gson reflection: their field names are the
 # stored keys, so they must not change between releases (an update would lose every subscription).
 -keep class com.fongmi.android.tv.source.CatalogBook$* { *; }
+# config_load names a failure by its class (outcome=): Refused and Unusable read so in a release build too.
+-keepnames class com.fongmi.android.tv.api.config.ConfigFailure$*
 
 # SimpleXML
 -keep interface org.simpleframework.xml.core.Label { public *; }
