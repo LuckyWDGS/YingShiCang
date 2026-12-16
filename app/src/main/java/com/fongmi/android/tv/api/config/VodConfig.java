@@ -423,9 +423,16 @@ public class VodConfig extends BaseConfig {
         stage = name;
     }
 
+    /** The name the time since the last part goes under: the step a failure came in, else rest. */
+    private String trailing = "rest";
+
     @Override
     protected String detail(boolean failed) {
-        if (failed) return " stage=" + (stage.isEmpty() ? "none" : stage);
+        if (failed) {
+            String name = stage.isEmpty() ? "none" : stage;
+            trailing = name;
+            return " stage=" + name;
+        }
         return fetchFailure == null ? "" : " fetch=" + fetchFailure;
     }
 
@@ -439,7 +446,8 @@ public class VodConfig extends BaseConfig {
     @Override
     protected String timing() {
         if (parts.length() == 0) return "";
-        part("rest");
+        part(trailing);
+        trailing = "rest";
         String text = " parts=" + parts;
         parts.setLength(0);
         return text;
