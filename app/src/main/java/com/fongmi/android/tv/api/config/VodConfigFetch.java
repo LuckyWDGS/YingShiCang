@@ -14,7 +14,8 @@ public final class VodConfigFetch {
     public static final long CACHE_TTL_MS = 24 * 60 * 60 * 1000L;
 
     public interface Transport { String fetch() throws Exception; }
-    public record Loaded(JsonObject object, boolean cached) {}
+    /** failure: why the address gave nothing usable when the saved copy stands in (for the log), else null. */
+    public record Loaded(JsonObject object, boolean cached, Throwable failure) {}
 
     private VodConfigFetch() {}
 
@@ -25,7 +26,7 @@ public final class VodConfigFetch {
             try {
                 JsonObject object = parse(transport.fetch());
                 checkCanceled();
-                return new Loaded(object, false);
+                return new Loaded(object, false, null);
             } catch (IOException e) {
                 checkCanceled();
                 if ("Canceled".equals(e.getMessage())) throw e;
@@ -37,7 +38,7 @@ public final class VodConfigFetch {
         // on after four days had nothing at all for 4.5 minutes while its address timed out (2026-11-23);
         // the 24 hours only decide whether a start may skip asking first.
         JsonObject saved = cached(url, cache, now, Long.MAX_VALUE);
-        if (saved != null) return new Loaded(saved, true);
+        if (saved != null) return new Loaded(saved, true, failure);
         throw failure;
     }
 
@@ -52,17 +53,17 @@ public final class VodConfigFetch {
             if (!element.isJsonObject()) throw new IllegalArgumentException();
             object = element.getAsJsonObject();
         } catch (RuntimeException e) {
-            throw new IOException("源地址未返回有效的 TVBox 配置", e);
+            throw ConfigFailure.notConfig(ConfigFailure.NOT_CONFIG, e);
         }
         // Explicit provider responses and valid empty configurations must not resurrect stale sites.
-        if (object.has("msg")) throw new IllegalArgumentException(object.get("msg").toString());
+        if (object.has("msg")) throw ConfigFailure.refused(object.get("msg").toString());
         // A catalog ("urls" lines, "storeHouse" stores; #57) is an answer when it lists something, or when the
         // address is a configuration as well. A pure "storeHouse" was refused here as having no sites.
         if (Catalog.declares(object)) {
             if (!nonEmpty(object, "urls") && !nonEmpty(object, "storeHouse") && !Catalog.hasSites(object))
-                throw new IllegalArgumentException("配置中没有可用线路");
+                throw ConfigFailure.noLines();
         } else if (!Catalog.hasSites(object)) {
-            throw new IllegalArgumentException("配置中没有可用站点");
+            throw ConfigFailure.noSites();
         }
         return object;
     }
@@ -105,17 +106,18 @@ public final class VodConfigFetch {
         REFUSED
     }
 
-    public record Refreshed(Refresh kind, JsonObject fresh) {}
+    /** failure: why, when UNREACHABLE or REFUSED (for the log). */
+    public record Refreshed(Refresh kind, JsonObject fresh, Throwable failure) {}
 
     /** Checks the address in the background after a start from the saved copy, once. */
     public static Refreshed refresh(JsonObject saved, Transport transport) {
         try {
             JsonObject fresh = parse(transport.fetch());
-            return new Refreshed(fresh.equals(saved) ? Refresh.SAME : Refresh.CHANGED, fresh);
+            return new Refreshed(fresh.equals(saved) ? Refresh.SAME : Refresh.CHANGED, fresh, null);
         } catch (IOException | CancellationException e) {
-            return new Refreshed(Refresh.UNREACHABLE, null);
+            return new Refreshed(Refresh.UNREACHABLE, null, e);
         } catch (Exception e) {
-            return new Refreshed(Refresh.REFUSED, null);
+            return new Refreshed(Refresh.REFUSED, null, e);
         }
     }
 

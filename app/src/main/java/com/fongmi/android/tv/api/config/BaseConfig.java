@@ -72,6 +72,11 @@ abstract class BaseConfig {
     protected void onDemand() {
     }
 
+    /** More for config_load (VodConfig: the step a failure came in, or why the saved copy was used), or nothing. */
+    protected String detail(boolean failed) {
+        return "";
+    }
+
     /** " parts=name:ms,..." for the log, or nothing. */
     protected String timing() {
         return "";
@@ -159,7 +164,7 @@ abstract class BaseConfig {
             OkHttp.cancel(getTag());
             load(config);
             if (taskId.get() != id) return;
-            DiagnosticLog.write(App.get(), "config_load", "type=" + logType() + " ms=" + (SystemClock.elapsedRealtime() - started) + " outcome=ok saved=" + !TextUtils.isEmpty(config.getNotice()) + (startedFromSaved() ? " first=saved" : "") + timing());
+            DiagnosticLog.write(App.get(), "config_load", "type=" + logType() + " ms=" + (SystemClock.elapsedRealtime() - started) + " outcome=ok saved=" + !TextUtils.isEmpty(config.getNotice()) + (startedFromSaved() ? " first=saved" : "") + detail(false) + timing());
             if (config.equals(this.config)) config.update();
             App.post(() -> Notify.show(config.getNotice()));
             App.post(callback::success);
@@ -173,7 +178,9 @@ abstract class BaseConfig {
                 return;
             }
             // A new install has no address yet (HONOR and Lenovo first launches logged NullPointerException).
-            DiagnosticLog.write(App.get(), "config_load", "type=" + logType() + " ms=" + (SystemClock.elapsedRealtime() - started) + " outcome=" + (TextUtils.isEmpty(config.getUrl()) ? "unconfigured" : e.getClass().getSimpleName()));
+            boolean unconfigured = TextUtils.isEmpty(config.getUrl());
+            DiagnosticLog.write(App.get(), "config_load", "type=" + logType() + " ms=" + (SystemClock.elapsedRealtime() - started) + " outcome=" + (unconfigured ? "unconfigured" : e.getClass().getSimpleName()
+                    + " kind=" + ConfigFailure.kind(e) + detail(true) + timing()));
             if (TextUtils.isEmpty(config.getUrl())) App.post(() -> callback.error(""));
             else App.post(() -> callback.error(Notify.getError(R.string.error_config_get, e)));
         } finally {

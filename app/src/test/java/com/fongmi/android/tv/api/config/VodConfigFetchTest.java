@@ -82,6 +82,28 @@ public class VodConfigFetchTest {
             assertEquals(VodConfigFetch.Refresh.REFUSED, VodConfigFetch.refresh(saved, () -> raw).kind());
         assertEquals(VodConfigFetch.Refresh.REFUSED, VodConfigFetch.refresh(saved, () -> { throw new IllegalArgumentException("配置请求失败 HTTP 404"); }).kind());
     }
+    @Test public void theSavedCopyStandingInSaysWhy() throws Exception {
+        var loaded = VodConfigFetch.load(URL, cache(100), 200, () -> { throw ConfigFailure.httpUnavailable(503); });
+        assertTrue(loaded.cached());
+        assertEquals("http_503", ConfigFailure.kind(loaded.failure()));
+        assertNull(VodConfigFetch.load(URL, null, 100, () -> JSON).failure());
+    }
+    @Test public void refusalsAndBackgroundChecksNameTheirKind() throws Exception {
+        var refused = assertThrows(IllegalArgumentException.class, () -> VodConfigFetch.parse("{\"msg\":\"expired\"}"));
+        assertEquals("refused", ConfigFailure.kind(refused));
+        var html = assertThrows(IOException.class, () -> VodConfigFetch.parse("<html></html>"));
+        assertEquals("not_config", ConfigFailure.kind(html));
+        assertEquals("no_sites", ConfigFailure.kind(assertThrows(IllegalArgumentException.class, () -> VodConfigFetch.parse("{\"sites\":[]}"))));
+        JsonObjectHolder saved = new JsonObjectHolder(VodConfigFetch.parse(JSON));
+        var gone = VodConfigFetch.refresh(saved.object, () -> { throw ConfigFailure.httpRefused(404); });
+        assertEquals(VodConfigFetch.Refresh.REFUSED, gone.kind());
+        assertEquals("http_404", ConfigFailure.kind(gone.failure()));
+        var away = VodConfigFetch.refresh(saved.object, () -> { throw new java.net.SocketTimeoutException(); });
+        assertEquals(VodConfigFetch.Refresh.UNREACHABLE, away.kind());
+        assertEquals("timeout", ConfigFailure.kind(away.failure()));
+        assertNull(VodConfigFetch.refresh(saved.object, () -> JSON).failure());
+    }
+    private record JsonObjectHolder(com.google.gson.JsonObject object) {}
     @Test public void storeHouseIsACatalogAndNoLongerRefusedAsSiteless() throws Exception {
         // #57: a pure storeHouse answered 配置中没有可用站点.
         String stores = "{\"storeHouse\":[{\"sourceName\":\"甲\",\"sourceUrl\":\"https://a.test/a.json\"}]}";
