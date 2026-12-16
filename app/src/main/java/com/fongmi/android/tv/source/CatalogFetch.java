@@ -1,12 +1,12 @@
 package com.fongmi.android.tv.source;
 
 import com.fongmi.android.tv.api.Decoder;
+import com.fongmi.android.tv.api.config.ConfigFailure;
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-import java.io.IOException;
 
 /** Reads a catalog or one of its stores: the configuration request (platform-checked HTTPS, its decoding), 10s. */
 public final class CatalogFetch {
@@ -24,23 +24,28 @@ public final class CatalogFetch {
         try {
             element = JsonParser.parseString(json);
         } catch (RuntimeException e) {
-            throw new IOException("不是有效的配置", e);
+            throw ConfigFailure.notConfig("不是有效的配置", e);
         }
-        if (!element.isJsonObject()) throw new IOException("不是有效的配置");
+        if (!element.isJsonObject()) throw ConfigFailure.notConfig("不是有效的配置", null);
         JsonObject object = element.getAsJsonObject();
-        if (object.has("msg")) throw new IllegalArgumentException(object.get("msg").isJsonPrimitive() ? object.get("msg").getAsString() : "地址拒绝了请求");
+        if (object.has("msg")) throw ConfigFailure.refused(object.get("msg").isJsonPrimitive() ? object.get("msg").getAsString() : "地址拒绝了请求");
         return Catalog.read(url, object);
     }
 
-    /** Reads one store into the book; the failure, if any, is kept for the screen. Off the main thread. */
-    public static void readStore(String subscription, String store, String tag) {
+    /**
+     * Reads one store into the book; the failure, if any, is kept for the screen. Off the main thread.
+     * @return the failure's kind for the log (ConfigFailure), or null when the store was read
+     */
+    public static String readStore(String subscription, String store, String tag) {
         Catalog.Listing listing = null;
         String error = null;
+        String kind = null;
         try {
             listing = read(store, tag);
         } catch (Exception e) {
-            if (Thread.currentThread().isInterrupted()) return;
+            if (Thread.currentThread().isInterrupted()) return null;
             error = message(e);
+            kind = ConfigFailure.kind(e);
         }
         Catalog.Listing result = listing;
         String failure = error;
@@ -48,6 +53,7 @@ public final class CatalogFetch {
             book.read(subscription, store, result, failure);
             return null;
         });
+        return kind;
     }
 
     public static String message(Throwable e) {

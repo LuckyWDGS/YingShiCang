@@ -1,5 +1,7 @@
 package com.fongmi.android.tv.api;
 
+import com.fongmi.android.tv.api.config.ConfigFailure;
+
 import android.util.Base64;
 
 import com.fongmi.android.tv.utils.UrlUtil;
@@ -9,7 +11,6 @@ import com.github.catvod.utils.Json;
 import com.github.catvod.utils.Util;
 
 import java.nio.charset.StandardCharsets;
-import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -32,10 +33,10 @@ public class Decoder {
         try (Response res = call.execute()) {
             if (!res.isSuccessful()) {
                 if (res.code() == 408 || res.code() == 429 || res.code() >= 500)
-                    throw new IOException("配置请求失败 HTTP " + res.code());
-                throw new IllegalArgumentException("配置请求失败 HTTP " + res.code());
+                    throw ConfigFailure.httpUnavailable(res.code());
+                throw ConfigFailure.httpRefused(res.code());
             }
-            if (res.body() == null) throw new IOException("配置响应为空");
+            if (res.body() == null) throw ConfigFailure.empty();
             HttpUrl httpUrl = res.request().url();
             int size = HttpUrl.parse(url).querySize();
             if (httpUrl.querySize() == size) url = httpUrl.toString();
@@ -46,7 +47,7 @@ public class Decoder {
     public static String decodeConfig(String url, String data) throws Exception { return verify(url, data); }
 
     private static String verify(String url, String data) throws Exception {
-        if (data.isEmpty()) throw new IOException("配置响应为空");
+        if (data.isEmpty()) throw ConfigFailure.empty();
         if (Json.isObj(data)) return fix(url, data);
         if (data.contains("**")) data = base64(data);
         if (data.startsWith("2423")) data = cbc(data.replaceAll("\\s+", ""));

@@ -208,6 +208,8 @@ public class VodConfig extends BaseConfig {
         startedSaved = false;
         parts.setLength(0);
         mark = SystemClock.elapsedRealtime();
+        fetchFailure = null;
+        step("copy");
         JsonObject saved = trySaved ? VodConfigFetch.saved(url, config.getJson(), System.currentTimeMillis()) : null;
         part("copy");
         if (saved != null) {
@@ -218,9 +220,11 @@ public class VodConfig extends BaseConfig {
             checkLater(config, url, saved);
             return;
         }
+        step("fetch");
         VodConfigFetch.Loaded loaded = VodConfigFetch.load(url, config.getJson(), System.currentTimeMillis(),
                 () -> Decoder.getJson(url, TAG, VodConfigFetch.ATTEMPT_TIMEOUT_MS));
         part("fetch");
+        if (loaded.failure() != null) fetchFailure = ConfigFailure.kind(loaded.failure());
         checkJson(config, loaded.object());
         if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
         if (loaded.cached()) {
@@ -254,7 +258,8 @@ public class VodConfig extends BaseConfig {
                 }
             }
             DiagnosticLog.write(App.get(), "config_refresh", "ms=" + (SystemClock.elapsedRealtime() - started)
-                    + " outcome=" + result.kind().name().toLowerCase(java.util.Locale.ROOT) + (current ? "" : " stale"));
+                    + " outcome=" + result.kind().name().toLowerCase(java.util.Locale.ROOT)
+                    + (result.failure() == null ? "" : " kind=" + ConfigFailure.kind(result.failure())) + (current ? "" : " stale"));
         });
     }
 
@@ -264,7 +269,8 @@ public class VodConfig extends BaseConfig {
     }
 
     private void checkJson(Config config, JsonObject object) throws Throwable {
-        if (object.has("msg")) throw new Exception(object.get("msg").getAsString());
+        step("config");
+        if (object.has("msg")) throw ConfigFailure.refused(object.get("msg").getAsString());
         Catalog.Listing listing = Catalog.read(UrlUtil.convert(config.getUrl()), object);
         if (!listing.isCatalog()) {
             parseConfig(config, object);
@@ -287,19 +293,24 @@ public class VodConfig extends BaseConfig {
      * (with any live configuration of the same address), so a failing first line left nothing to change to.
      */
     private void parseCatalog(Config config, Catalog.Listing listing) throws Throwable {
-        if (catalogDepth > 0) throw new IllegalArgumentException("这条线路是一个目录，不是可用的配置");
+        if (catalogDepth > 0) throw ConfigFailure.nested("这条线路是一个目录，不是可用的配置");
+        step("catalog");
         String subscription = config.getUrl();
         long started = SystemClock.elapsedRealtime();
         CatalogBook.Candidate candidate = CatalogStore.candidate(subscription);
+        // Why the stores read on the way failed (kinds only), for the log.
+        StringBuilder storeFailures = new StringBuilder();
         for (int reads = 0; reads < 3 && candidate != null && candidate.line() == null && candidate.store() != null; reads++) {
-            CatalogFetch.readStore(subscription, candidate.store().url, TAG);
+            String failed = CatalogFetch.readStore(subscription, candidate.store().url, TAG);
+            if (failed != null) storeFailures.append(storeFailures.length() == 0 ? "" : ",").append(failed);
             if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
             candidate = CatalogStore.candidate(subscription);
         }
-        String lines = "lines=" + listing.lines().size() + " stores=" + listing.stores().size();
+        String lines = "lines=" + listing.lines().size() + " stores=" + listing.stores().size()
+                + (storeFailures.length() == 0 ? "" : " store_failures=" + storeFailures);
         if (candidate == null || candidate.line() == null) {
             DiagnosticLog.write(App.get(), "catalog_load", lines + " outcome=no_line ms=" + (SystemClock.elapsedRealtime() - started));
-            throw new IllegalArgumentException("目录里没有读到可用线路，请在「线路」里选择");
+            throw ConfigFailure.noLine("目录里没有读到可用线路，请在「线路」里选择");
         }
         CatalogBook.Line line = candidate.line();
         boolean last = line.url.equals(candidate.subscription().lastLine);
@@ -308,7 +319,10 @@ public class VodConfig extends BaseConfig {
         try {
             load(this.config = child);
         } catch (Throwable e) {
-            DiagnosticLog.write(App.get(), "catalog_load", lines + " tried=" + (last ? "last" : "first") + " outcome=" + e.getClass().getSimpleName() + " ms=" + (SystemClock.elapsedRealtime() - started));
+            // The line's own load set the stage it failed in; it is marked as the catalog's line.
+            stage = "line_" + stage;
+            DiagnosticLog.write(App.get(), "catalog_load", lines + " tried=" + (last ? "last" : "first") + " outcome=" + e.getClass().getSimpleName()
+                    + " stage=" + stage + " kind=" + ConfigFailure.kind(e) + " ms=" + (SystemClock.elapsedRealtime() - started));
             throw e;
         } finally {
             catalogDepth--;
@@ -325,7 +339,8 @@ public class VodConfig extends BaseConfig {
 
     private void parseConfig(Config config, JsonObject object) {
         if (!object.has("sites") || !object.get("sites").isJsonArray() || object.getAsJsonArray("sites").isEmpty())
-            throw new IllegalArgumentException("配置中没有可用站点");
+            throw ConfigFailure.noSites();
+        step("lists");
         initList(object);
         initSite(config, object);
         initParse(config, object);
@@ -365,6 +380,7 @@ public class VodConfig extends BaseConfig {
     private void initSite(Config config, JsonObject object) {
         String spider = Json.safeString(object, "spider");
         part("lists");
+        step("jar");
         try {
             BaseLoader.get().parseJar(spider, true, fromSaved);
             part("jar");
@@ -379,11 +395,13 @@ public class VodConfig extends BaseConfig {
             // A failed warm-up must not erase valid site metadata or block independent HTTP sources.
             // Site.spider() retries on demand; unsuccessful artifacts are never cached as loaded.
         }
+        step("sites");
         setSites(Json.safeListElement(object, "sites").stream().map(e -> Site.objectFrom(e, spider)).distinct().collect(Collectors.toCollection(ArrayList::new)));
         Map<String, Site> items = Site.findAll().stream().collect(Collectors.toMap(Site::getKey, Function.identity()));
         getSites().forEach(site -> site.sync(items.get(site.getKey())));
         setHome(config, getSites().isEmpty() ? new Site() : getSites().stream().filter(item -> item.getKey().equals(config.getHome())).findFirst().orElse(getSites().get(0)), false);
         part("sites");
+        step("rest");
     }
 
     // Where a load's time went, for the log: copy/fetch (the configuration), lists, jar (the plugin
@@ -391,6 +409,25 @@ public class VodConfig extends BaseConfig {
     private final StringBuilder parts = new StringBuilder();
     private long mark;
     private boolean fromSaved;
+
+    /**
+     * The step a load is in, for a failure's line (stage=): copy (the saved copy), fetch (the address and its
+     * answer), config (what the answer is), catalog (a catalog's stores), lists, jar (the plugin package), sites,
+     * rest; line_X: the catalog's line failed in its step X. With the failure's kind (ConfigFailure).
+     */
+    private volatile String stage = "";
+    /** Why the address gave nothing usable when the saved copy was used instead. */
+    private volatile String fetchFailure;
+
+    private void step(String name) {
+        stage = name;
+    }
+
+    @Override
+    protected String detail(boolean failed) {
+        if (failed) return " stage=" + (stage.isEmpty() ? "none" : stage);
+        return fetchFailure == null ? "" : " fetch=" + fetchFailure;
+    }
 
     private void part(String name) {
         long now = SystemClock.elapsedRealtime();
