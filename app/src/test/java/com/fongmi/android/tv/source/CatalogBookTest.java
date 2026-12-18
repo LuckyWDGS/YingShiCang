@@ -139,10 +139,132 @@ public class CatalogBookTest {
         CatalogBook book = CatalogBook.empty();
         book.register(SUB, "订阅", stores(), 1);
         book.read(SUB, A, listing(A, "{\"urls\":[]}"), null);
-        book.read(SUB, B, listing(B, "{\"storeHouse\":[{\"sourceUrl\":\"https://c.example/c.json\"}]}"), null);
+        book.read(SUB, B, listing(B, "{\"urls\":[]}"), null);
         CatalogBook.Candidate candidate = book.candidate(SUB);
         assertNull(candidate.line());
         assertNull(candidate.store());
-        assertEquals("仓库里又是仓库，暂不支持", book.find(SUB).store(B).error);
+        assertEquals("没有可用线路", book.find(SUB).store(B).error);
+    }
+
+    private static final String C = "https://c.example/c.json";
+    private static final String D = "https://d.example/d.json";
+
+    private static Catalog.Listing storesOf(String base, String... urls) {
+        StringBuilder json = new StringBuilder("{\"storeHouse\":[");
+        for (int i = 0; i < urls.length; i++) json.append(i == 0 ? "" : ",").append("{\"sourceName\":\"仓").append(i + 1).append("\",\"sourceUrl\":\"").append(urls[i]).append("\"}");
+        return listing(base, json.append("]}").toString());
+    }
+
+    private static List<String> order(CatalogBook book) {
+        return book.find(SUB).stores.stream().map(s -> s.url).toList();
+    }
+
+    @Test
+    public void aStoreOfStoresOpensItsStoresAfterIt() {
+        CatalogBook book = CatalogBook.empty();
+        book.register(SUB, "订阅", stores(), 1);
+        book.read(SUB, A, storesOf(A, C, D), null);
+        CatalogBook.Subscription item = book.find(SUB);
+        assertEquals(List.of(A, C, D, B), order(book));
+        assertEquals(A, item.store(C).parent);
+        assertEquals(1, item.depth(item.store(C)));
+        assertEquals(0, item.depth(item.store(A)));
+        assertTrue(item.store(A).isRead());
+        assertNull(item.store(A).error);
+        assertEquals(List.of(C, D), item.inside(item.store(A)).stream().map(s -> s.url).toList());
+
+        // The first unread store is the first one inside: it is read next, and its line is tried.
+        CatalogBook.Candidate candidate = book.candidate(SUB);
+        assertEquals(C, candidate.store().url);
+        assertNull(candidate.line());
+        book.read(SUB, C, lines(C, "https://c.example/1.json"), null);
+        assertEquals("https://c.example/1.json", book.candidate(SUB).line().url);
+        assertTrue(book.listedLines().contains("https://c.example/1.json"));
+    }
+
+    @Test
+    public void storesAlreadyListedAreNotOpenedTwice() {
+        CatalogBook book = CatalogBook.empty();
+        book.register(SUB, "订阅", stores(), 1);
+        // Itself, the catalog, a store the catalog lists: nothing new.
+        book.read(SUB, A, storesOf(A, A, SUB, B), null);
+        assertEquals(List.of(A, B), order(book));
+        assertEquals("里面的仓库都已列出", book.find(SUB).store(A).error);
+        // A store inside that lists its parent ends there too.
+        book.read(SUB, B, storesOf(B, C), null);
+        book.read(SUB, C, storesOf(C, B, A), null);
+        assertEquals(List.of(A, B, C), order(book));
+        assertEquals("里面的仓库都已列出", book.find(SUB).store(C).error);
+    }
+
+    @Test
+    public void storesGoTwoLevelsDeepAtMost() {
+        CatalogBook book = CatalogBook.empty();
+        book.register(SUB, "订阅", storesOf(SUB, A), 1);
+        book.read(SUB, A, storesOf(A, B), null);
+        book.read(SUB, B, storesOf(B, C), null);
+        book.read(SUB, C, storesOf(C, D), null);
+        CatalogBook.Subscription item = book.find(SUB);
+        assertEquals(List.of(A, B, C), order(book));
+        assertEquals(CatalogBook.MAX_DEPTH, item.depth(item.store(C)));
+        assertEquals("仓库套得太深，暂不支持", item.store(C).error);
+    }
+
+    @Test
+    public void aRefreshKeepsTheStoresOpenedInsideAndWhatTheyRead() {
+        CatalogBook book = CatalogBook.empty();
+        book.register(SUB, "订阅", stores(), 1);
+        book.read(SUB, A, storesOf(A, C), null);
+        book.read(SUB, C, lines(C, "https://c.example/1.json"), null);
+        book.remember(SUB, C, "https://c.example/1.json");
+
+        book.register(SUB, "订阅", stores(), 2);
+        assertEquals(List.of(A, C, B), order(book));
+        assertEquals(1, book.find(SUB).store(C).lines.size());
+        assertEquals("https://c.example/1.json", book.candidate(SUB).line().url);
+
+        // Every store is read again; the one that held the last line comes first.
+        book.forget(SUB);
+        assertEquals(List.of(A, C, B), order(book));
+        assertEquals(C, book.candidate(SUB).store().url);
+
+        // Survives the saved form.
+        CatalogBook copy = CatalogBook.from(book.toJson());
+        assertEquals(A, copy.find(SUB).store(C).parent);
+    }
+
+    @Test
+    public void aStoreOfStoresThatTurnsIntoLinesDropsWhatWasOpened() {
+        CatalogBook book = CatalogBook.empty();
+        book.register(SUB, "订阅", stores(), 1);
+        book.read(SUB, A, storesOf(A, C, D), null);
+        book.read(SUB, A, lines(A, "https://a.example/1.json"), null);
+        assertEquals(List.of(A, B), order(book));
+        assertEquals("https://a.example/1.json", book.candidate(SUB).line().url);
+    }
+
+    @Test
+    public void reopeningKeepsWhatTheStoresInsideRead() {
+        CatalogBook book = CatalogBook.empty();
+        book.register(SUB, "订阅", stores(), 1);
+        book.read(SUB, A, storesOf(A, C, D), null);
+        book.read(SUB, D, lines(D, "https://d.example/1.json"), null);
+        book.read(SUB, A, storesOf(A, D), null);
+        assertEquals(List.of(A, D, B), order(book));
+        assertEquals(1, book.find(SUB).store(D).lines.size());
+    }
+
+    @Test
+    public void aLiveAddressIsAConfigurationByItsLives() {
+        Catalog.Listing live = Catalog.read(SUB, JsonParser.parseString("{\"lives\":[{\"name\":\"直播\"}],\"urls\":[{\"url\":\"" + A + "\"}]}").getAsJsonObject(), "lives");
+        assertTrue(live.sites());
+        assertTrue(live.isCatalog());
+        Catalog.Listing vod = Catalog.read(SUB, JsonParser.parseString("{\"lives\":[{\"name\":\"直播\"}],\"urls\":[{\"url\":\"" + A + "\"}]}").getAsJsonObject());
+        assertFalse(vod.sites());
+        // A store that answers one live configuration is its own line.
+        CatalogBook book = CatalogBook.empty();
+        book.register(SUB, "直播订阅", stores(), 1);
+        book.read(SUB, A, Catalog.read(A, JsonParser.parseString("{\"lives\":[{\"name\":\"x\"}]}").getAsJsonObject(), "lives"), null);
+        assertEquals(A, book.candidate(SUB).line().url);
     }
 }

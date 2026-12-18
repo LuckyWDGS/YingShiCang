@@ -19,6 +19,11 @@ public final class CatalogFetch {
 
     /** @throws IllegalArgumentException the address refused (its own message, or an HTTP refusal) */
     public static Catalog.Listing read(String url, String tag) throws Exception {
+        return read(url, tag, CatalogStore.VOD);
+    }
+
+    /** @param type CatalogStore.VOD or LIVE: what makes the answer a configuration of its own (sites, lives) */
+    public static Catalog.Listing read(String url, String tag, int type) throws Exception {
         String json = Decoder.getJson(UrlUtil.convert(url), tag, TIMEOUT_MS);
         JsonElement element;
         try {
@@ -29,7 +34,7 @@ public final class CatalogFetch {
         if (!element.isJsonObject()) throw ConfigFailure.notConfig("不是有效的配置", null);
         JsonObject object = element.getAsJsonObject();
         if (object.has("msg")) throw ConfigFailure.refused(object.get("msg").isJsonPrimitive() ? object.get("msg").getAsString() : "地址拒绝了请求");
-        return Catalog.read(url, object);
+        return Catalog.read(url, object, type == CatalogStore.LIVE ? "lives" : "sites");
     }
 
     /**
@@ -37,11 +42,15 @@ public final class CatalogFetch {
      * @return the failure's kind for the log (ConfigFailure), or null when the store was read
      */
     public static String readStore(String subscription, String store, String tag) {
+        return readStore(CatalogStore.VOD, subscription, store, tag);
+    }
+
+    public static String readStore(int type, String subscription, String store, String tag) {
         Catalog.Listing listing = null;
         String error = null;
         String kind = null;
         try {
-            listing = read(store, tag);
+            listing = read(store, tag, type);
         } catch (Exception e) {
             if (Thread.currentThread().isInterrupted()) return null;
             error = message(e);
@@ -49,7 +58,7 @@ public final class CatalogFetch {
         }
         Catalog.Listing result = listing;
         String failure = error;
-        CatalogStore.edit(book -> {
+        CatalogStore.edit(type, book -> {
             book.read(subscription, store, result, failure);
             return null;
         });

@@ -7,16 +7,21 @@ import com.fongmi.android.tv.api.LiveApi;
 import com.fongmi.android.tv.api.loader.BaseLoader;
 import com.fongmi.android.tv.api.parser.LiveParser;
 import com.fongmi.android.tv.bean.Channel;
+import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.bean.Config;
-import com.fongmi.android.tv.bean.Depot;
 import com.fongmi.android.tv.bean.Group;
 import com.fongmi.android.tv.bean.Keep;
 import com.fongmi.android.tv.bean.Live;
 import com.fongmi.android.tv.bean.Rule;
 import com.fongmi.android.tv.db.AppDatabase;
+import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.setting.LiveSetting;
+import com.fongmi.android.tv.source.Catalog;
+import com.fongmi.android.tv.source.CatalogBook;
+import com.fongmi.android.tv.source.CatalogFetch;
+import com.fongmi.android.tv.source.CatalogStore;
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.github.catvod.bean.Header;
 import com.github.catvod.bean.Proxy;
@@ -39,6 +44,7 @@ public class LiveConfig extends BaseConfig {
     private List<Live> lives;
     private List<Rule> rules;
     private List<String> ads;
+    private int catalogDepth;
 
     public static LiveConfig get() {
         return Loader.INSTANCE;
@@ -117,6 +123,8 @@ public class LiveConfig extends BaseConfig {
         String json = Decoder.getJson(UrlUtil.convert(config.getUrl()), TAG);
         if (Json.isObj(json)) checkJson(config, Json.parse(json).getAsJsonObject());
         else parseText(config, json);
+        // A line picked from a catalog's list by hand is that catalog's last working line from now on.
+        if (catalogDepth == 0) rememberListed(config.getUrl());
     }
 
     @Override
@@ -149,22 +157,86 @@ public class LiveConfig extends BaseConfig {
     }
 
     private void checkJson(Config config, JsonObject object) throws Throwable {
-        if (object.has("msg")) {
-            throw new Exception(object.get("msg").getAsString());
-        } else if (object.has("urls")) {
-            parseDepot(config, object);
-        } else {
+        if (object.has("msg")) throw ConfigFailure.refused(object.get("msg").getAsString());
+        Catalog.Listing listing = Catalog.read(UrlUtil.convert(config.getUrl()), object, "lives");
+        if (!listing.isCatalog()) {
             parseConfig(config, object);
+            return;
         }
+        String name = config.getName();
+        CatalogStore.edit(CatalogStore.LIVE, book -> book.register(config.getUrl(), name, listing, System.currentTimeMillis()));
+        // An address that is a live configuration as well stays one; its catalog is offered in 直播线路.
+        if (listing.sites()) parseConfig(config, object);
+        else parseCatalog(config, listing);
     }
 
-    private void parseDepot(Config config, JsonObject object) throws Throwable {
-        List<Depot> items = Depot.arrayFrom(object.getAsJsonArray("urls").toString());
-        List<Config> configs = new ArrayList<>();
-        for (Depot item : items) configs.add(Config.find(item, LIVE));
-        if (configs.isEmpty()) throw new Exception("Depot urls is empty");
-        load(this.config = configs.get(0));
-        Config.delete(config.getUrl());
+    /**
+     * A live catalog (2026-12-17, user: 做多仓剩下两块), as VodConfig's: the line that last worked, else the first
+     * line of the first store that has one (at most three stores read to find it). Only that line is loaded; when it
+     * fails the caller keeps the live configuration it had, and the catalog stays for 直播线路. Before, the first
+     * "urls" entry was loaded and the catalog's own address deleted; a "storeHouse" gave no channels at all.
+     */
+    private void parseCatalog(Config config, Catalog.Listing listing) throws Throwable {
+        if (catalogDepth > 0) throw ConfigFailure.nested("这条线路是一个目录，不是可用的直播配置");
+        String subscription = config.getUrl();
+        long started = android.os.SystemClock.elapsedRealtime();
+        CatalogBook.Candidate candidate = CatalogStore.candidate(CatalogStore.LIVE, subscription);
+        StringBuilder storeFailures = new StringBuilder();
+        for (int reads = 0; reads < 3 && candidate != null && candidate.line() == null && candidate.store() != null; reads++) {
+            String failed = CatalogFetch.readStore(CatalogStore.LIVE, subscription, candidate.store().url, TAG);
+            if (failed != null) storeFailures.append(storeFailures.length() == 0 ? "" : ",").append(failed);
+            if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+            candidate = CatalogStore.candidate(CatalogStore.LIVE, subscription);
+        }
+        String lines = "type=live lines=" + listing.lines().size() + " stores=" + listing.stores().size()
+                + (storeFailures.length() == 0 ? "" : " store_failures=" + storeFailures);
+        if (candidate == null || candidate.line() == null) {
+            DiagnosticLog.write(App.get(), "catalog_load", lines + " outcome=no_line ms=" + (android.os.SystemClock.elapsedRealtime() - started));
+            throw ConfigFailure.noLine("目录里没有读到可用的直播线路，请在「直播线路」里选择");
+        }
+        CatalogBook.Line line = candidate.line();
+        boolean last = line.url.equals(candidate.subscription().lastLine);
+        Config child = Config.find(line.url, line.name, LIVE);
+        catalogDepth++;
+        try {
+            load(this.config = child);
+        } catch (Throwable e) {
+            DiagnosticLog.write(App.get(), "catalog_load", lines + " tried=" + (last ? "last" : "first") + " outcome=" + e.getClass().getSimpleName()
+                    + " stage=line kind=" + ConfigFailure.kind(e) + " ms=" + (android.os.SystemClock.elapsedRealtime() - started));
+            throw e;
+        } finally {
+            catalogDepth--;
+        }
+        String store = candidate.store().url;
+        CatalogStore.edit(CatalogStore.LIVE, book -> {
+            book.remember(subscription, store, line.url);
+            return null;
+        });
+        // The line is the live configuration in use from now on (the catalog's own address never is).
+        child.update();
+        DiagnosticLog.write(App.get(), "catalog_load", lines + " tried=" + (last ? "last" : "first") + " outcome=ok ms=" + (android.os.SystemClock.elapsedRealtime() - started));
+    }
+
+    /** The catalog and store that list the address, when one does and it is not already their last line. */
+    private static void rememberListed(String url) {
+        if (CatalogStore.isEmpty(CatalogStore.LIVE)) return;
+        CatalogBook book = CatalogStore.read(CatalogStore.LIVE);
+        for (CatalogBook.Subscription item : book.subscriptions()) {
+            for (CatalogBook.Store store : item.stores) {
+                if (store.lines == null) continue;
+                for (CatalogBook.Line line : store.lines) {
+                    if (!line.url.equals(url)) continue;
+                    if (url.equals(item.lastLine) && store.url.equals(item.lastStore)) return;
+                    String subscription = item.url;
+                    String at = store.url;
+                    CatalogStore.edit(CatalogStore.LIVE, edit -> {
+                        edit.remember(subscription, at, url);
+                        return null;
+                    });
+                    return;
+                }
+            }
+        }
     }
 
     private void parseConfig(Config config, JsonObject object) {
