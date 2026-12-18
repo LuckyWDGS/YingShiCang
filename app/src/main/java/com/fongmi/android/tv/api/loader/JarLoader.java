@@ -63,6 +63,7 @@ public class JarLoader {
      */
     private final ConcurrentHashMap<String, String> deterministicFailures;
     private final ConcurrentHashMap<String, Object> locks;
+    private final JarFailures jarFailures = new JarFailures();
     // The package behind each loader, its hash (worked out only when a missing class is in question),
     // the packages that have given at least one source class, and classes found missing before that.
     private final ConcurrentHashMap<String, File> files = new ConcurrentHashMap<>();
@@ -219,6 +220,7 @@ public class JarLoader {
         deterministicFailures.clear();
         missingHere.clear();
         locks.clear();
+        jarFailures.clear();
         files.clear();
         hashes.clear();
         proven.clear();
@@ -309,19 +311,53 @@ public class JarLoader {
             String declared = texts.length > 1 ? texts[1].trim() : "";
             jar = texts[0];
             if (jar.startsWith("http")) {
-                if (preferCached && (declared.isEmpty() || declared.startsWith("http"))) {
-                    File target = Path.jar(jar);
-                    String sha = JarArtifact.cachedHash(target, key, System.currentTimeMillis());
-                    if (sha != null) {
-                        load(key, target, sha);
-                        refreshLater(key, jar, declared);
-                        return;
-                    }
+                long now = android.os.SystemClock.elapsedRealtime();
+                // Inside the lock: the sources waiting behind a failed download take its answer.
+                RuntimeException recent = jarFailures.recent(key, now);
+                if (recent != null) throw new RecentJarFailure(recent);
+                try {
+                    loadOnline(key, jar, declared, preferCached);
+                } catch (IllegalStateException e) {
+                    if (downloadFailed(e)) logAnswered(jarFailures.failed(key, now, e), "failed");
+                    throw e;
                 }
-                fetch(key, jar, checksum(declared), file -> load(key, file));
+                logAnswered(jarFailures.loaded(key), "loaded");
             } else if (jar.startsWith("file")) {
                 load(key, Path.local(jar));
             }
+        }
+    }
+
+    private void loadOnline(String key, String jar, String declared, boolean preferCached) {
+        if (preferCached && (declared.isEmpty() || declared.startsWith("http"))) {
+            File target = Path.jar(jar);
+            String sha = JarArtifact.cachedHash(target, key, System.currentTimeMillis());
+            if (sha != null) {
+                load(key, target, sha);
+                refreshLater(key, jar, declared);
+                return;
+            }
+        }
+        fetch(key, jar, checksum(declared), file -> load(key, file));
+    }
+
+    /** The package could not be fetched (not cancelled, not a bad file): its sources take this answer for a while. */
+    private static boolean downloadFailed(IllegalStateException e) {
+        if (!(e.getCause() instanceof IOException io) || "Canceled".equals(io.getMessage())) return false;
+        if (!"源插件下载失败".equals(e.getMessage()) && !"源插件校验信息获取失败".equals(e.getMessage())) return false;
+        preserveCancellation(e);
+        return !Thread.currentThread().isInterrupted();
+    }
+
+    /** One line for the calls a failed download answered without asking (their own plugin_load_failed is left out). */
+    private static void logAnswered(int answered, String outcome) {
+        if (answered > 0) com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_jar_retry", "answered=" + answered + " outcome=" + outcome);
+    }
+
+    /** A source of a package whose download failed under a minute ago: the same failure, without asking again. */
+    static final class RecentJarFailure extends IllegalStateException {
+        RecentJarFailure(RuntimeException failure) {
+            super(failure.getMessage(), failure.getCause());
         }
     }
 
@@ -490,7 +526,8 @@ public class JarLoader {
                 // Cache only that case; transient download/init/network failures
                 // remain retryable on a later search.
                 if (hasMissingClass(e)) deterministicFailures.putIfAbsent(spKey, message);
-                com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_load_failed", message + " " + cause.getClass().getSimpleName() + " api=" + api);
+                // A package that failed under a minute ago: plugin_jar_retry counts these when it is asked again.
+                if (!(e instanceof RecentJarFailure)) com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_load_failed", message + " " + cause.getClass().getSimpleName() + " api=" + api);
                 throw failure;
             }
         });

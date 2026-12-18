@@ -72,6 +72,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     private boolean scrubbing;
     private boolean redirect;
     private boolean bound;
+    private boolean serviceStarted;
     private boolean stop;
     private boolean lock;
     private boolean wasPlayingBeforeScrub;
@@ -285,10 +286,26 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     }
 
     private void bindPlaybackService() {
-        startService(new Intent(this, PlaybackService.class));
+        startPlaybackService();
         bindService(new Intent(this, PlaybackService.class).setAction(PlaybackService.LOCAL_BIND_ACTION), this, BIND_AUTO_CREATE);
         buildControllerAsync();
         bound = true;
+    }
+
+    /**
+     * Started as well as bound, so playback outlives the binding. Android 12+ refuses the start while the
+     * app counts as in the background (BackgroundServiceStartNotAllowedException, an IllegalStateException):
+     * a Lenovo tablet's player page was created that way and the app ended (3.7.3, 2026-12-15). The binding
+     * still creates the service; the start is asked again when the page is visible (onStart, onResume).
+     */
+    private void startPlaybackService() {
+        if (serviceStarted) return;
+        try {
+            startService(new Intent(this, PlaybackService.class));
+            serviceStarted = true;
+        } catch (IllegalStateException refused) {
+            DiagnosticLog.write(this, "playback_service_refused", refused.getClass().getSimpleName());
+        }
     }
 
     private void buildControllerAsync() {
@@ -681,6 +698,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     @Override
     protected void onStart() {
         super.onStart();
+        startPlaybackService();
         activateService();
     }
 
@@ -694,6 +712,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     @Override
     protected void onResume() {
         super.onResume();
+        startPlaybackService();
         claimBinding();
         setRedirect(false);
         dispatchPendingObservers();
