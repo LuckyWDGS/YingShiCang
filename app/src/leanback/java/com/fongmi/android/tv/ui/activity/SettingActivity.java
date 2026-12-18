@@ -65,6 +65,7 @@ import com.fongmi.android.tv.ui.dialog.PreloadDialog;
 import com.fongmi.android.tv.ui.dialog.RestoreDialog;
 import com.fongmi.android.tv.ui.dialog.SiteDialog;
 import com.fongmi.android.tv.ui.dialog.SourceLineDialog;
+import com.fongmi.android.tv.source.CatalogStore;
 import com.fongmi.android.tv.ui.dialog.UaDialog;
 import com.fongmi.android.tv.utils.FileUtil;
 import com.fongmi.android.tv.utils.Notify;
@@ -300,7 +301,8 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         // the address of the one in use without losing its history (user 2026-12-06).
         sources.rows.add(link(R.string.setting_home_manual, R.string.setting_home_manual_hint, null, () -> ConfigDialog.create().vod().show(this)).hold(() -> ConfigDialog.create().vod().edit().show(this)));
         sources.rows.add(group(R.string.setting_home_group_live));
-        sources.rows.add(link(R.string.setting_home_live, R.string.setting_home_live_hint, () -> or(LiveConfig.getDesc(), R.string.setting_home_unset), () -> ConfigDialog.create().live().show(this)).hold(() -> ConfigDialog.create().live().edit().show(this)));
+        // With a live catalog the row opens 直播线路 (its lines, and 添加 for a new address); else the address dialog.
+        sources.rows.add(link(R.string.setting_home_live, R.string.setting_home_live_hint, () -> or(LiveConfig.getDesc(), R.string.setting_home_unset), this::openLive).hold(() -> ConfigDialog.create().live().edit().show(this)));
         sources.rows.add(link(R.string.setting_home_live_home, R.string.setting_home_live_home_hint, () -> or(LiveConfig.get().getHome().getName(), R.string.setting_home_unselected), () -> LiveDialog.create().action().show(this)));
         sources.rows.add(group(R.string.setting_home_group_drive));
         // The plugin owns the logins: the panel says which drives are in, and OK opens the plugin's own window (user 2026-12-12).
@@ -828,9 +830,41 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
                 VodConfig.load(config, getCallback());
                 break;
             case 1:
-                LiveConfig.load(config, getCallback());
+                LiveConfig.load(config, getLiveCallback(config, LiveConfig.get().getConfig()));
                 break;
         }
+    }
+
+    private void openLive() {
+        if (CatalogStore.isEmpty(CatalogStore.LIVE)) ConfigDialog.create().live().show(this);
+        else SourceLineDialog.showLive(this);
+    }
+
+    /**
+     * A live address that fails gives the channels back to the one before. When it is a catalog (its first line
+     * failed), 直播线路 opens on it to pick another line.
+     */
+    private Callback getLiveCallback(Config requested, Config previous) {
+        return new Callback() {
+            @Override
+            public void start() {
+                Notify.progress(getActivity());
+            }
+
+            @Override
+            public void success() {
+                Notify.dismiss();
+                setCacheText();
+            }
+
+            @Override
+            public void error(String msg) {
+                Notify.dismiss();
+                if (previous != null && !previous.isEmpty() && !previous.getUrl().equals(requested.getUrl())) LiveConfig.load(previous, new Callback());
+                if (CatalogStore.contains(CatalogStore.LIVE, requested.getUrl())) SourceLineDialog.showLive(SettingActivity.this, requested.getUrl(), "先试的直播线路没有连上，请换一条。" + msg);
+                else Notify.show(msg);
+            }
+        };
     }
 
     private Callback getCallback() {

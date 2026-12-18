@@ -28,7 +28,7 @@ public final class Catalog {
     }
 
     /**
-     * @param sites  the answer is also a configuration itself (sites of its own)
+     * @param sites  the answer is also a configuration itself (sites of its own, or lives for a live address)
      * @param lines  configurations listed under "urls"
      * @param stores addresses listed under "storeHouse"
      */
@@ -47,15 +47,25 @@ public final class Catalog {
     }
 
     public static boolean hasSites(JsonObject object) {
-        JsonElement sites = object.get("sites");
-        if (sites == null || !sites.isJsonArray() || sites.getAsJsonArray().isEmpty()) return false;
-        for (JsonElement site : sites.getAsJsonArray()) if (!site.isJsonObject()) return false;
+        return hasList(object, "sites");
+    }
+
+    /** A non-empty array of objects under the key: "sites" for a VOD configuration, "lives" for a live one. */
+    public static boolean hasList(JsonObject object, String key) {
+        JsonElement items = object.get(key);
+        if (items == null || !items.isJsonArray() || items.getAsJsonArray().isEmpty()) return false;
+        for (JsonElement item : items.getAsJsonArray()) if (!item.isJsonObject()) return false;
         return true;
     }
 
     /** @param base the address that answered, for relative entries */
     public static Listing read(String base, JsonObject object) {
-        return new Listing(hasSites(object), entries(base, object.get("urls")), entries(base, object.get("storeHouse")));
+        return read(base, object, "sites");
+    }
+
+    /** @param own the list that makes the answer a configuration of its own: "sites", or "lives" for a live address */
+    public static Listing read(String base, JsonObject object, String own) {
+        return new Listing(hasList(object, own), entries(base, object.get("urls")), entries(base, object.get("storeHouse")));
     }
 
     static List<Entry> entries(String base, JsonElement element) {

@@ -58,6 +58,8 @@ import com.fongmi.android.tv.ui.adapter.GroupAdapter;
 import com.fongmi.android.tv.ui.custom.CustomKeyDownLive;
 import com.fongmi.android.tv.ui.custom.CustomLiveListView;
 import com.fongmi.android.tv.ui.dialog.HistoryDialog;
+import com.fongmi.android.tv.ui.dialog.SourceLineDialog;
+import com.fongmi.android.tv.source.CatalogStore;
 import com.fongmi.android.tv.ui.dialog.LiveDialog;
 import com.fongmi.android.tv.ui.dialog.PassDialog;
 import com.fongmi.android.tv.ui.dialog.PlayerEngineDialog;
@@ -397,7 +399,9 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     }
 
     private void onConfig() {
-        HistoryDialog.create().live().readOnly().show(this);
+        // With a live catalog: 直播线路 (the hand-added addresses and the catalogs' lines); else the address history.
+        if (CatalogStore.isEmpty(CatalogStore.LIVE)) HistoryDialog.create().live().readOnly().show(this);
+        else SourceLineDialog.showLive(this);
         hideControl();
     }
 
@@ -843,10 +847,11 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     @Override
     public void setConfig(Config config) {
         Config current = LiveConfig.get().getConfig();
-        LiveConfig.load(config, getCallback(current));
+        LiveConfig.load(config, getCallback(current, config));
     }
 
-    private Callback getCallback(Config config) {
+    /** @param requested the address asked for: a catalog whose first line failed opens 直播线路 on it */
+    private Callback getCallback(Config config, Config requested) {
         return new Callback() {
             @Override
             public void start() {
@@ -861,7 +866,8 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
             @Override
             public void error(String msg) {
                 LiveConfig.load(config, new Callback());
-                Notify.show(msg);
+                if (requested != null && CatalogStore.contains(CatalogStore.LIVE, requested.getUrl())) SourceLineDialog.showLive(LiveActivity.this, requested.getUrl(), "先试的直播线路没有连上，请换一条。" + msg);
+                else Notify.show(msg);
                 hideProgress();
             }
         };
