@@ -16,8 +16,16 @@ import java.util.Set;
  * the catalog's order and each store's lines (read when first needed), and the line that last worked. Lines become
  * configurations (Config rows, with their history and favourites) only when used, by their address, so a refresh or
  * removing the catalog never deletes one. Pure data, read and written as JSON by CatalogStore.
+ * <p>
+ * A store that answers stores again is opened in place: the stores it lists follow it in the catalog's list, marked
+ * with it as their parent, two levels deep at most (a catalog, its store, a store in that, one more). Addresses already
+ * in the list are not added twice, so a store listing itself or its parent ends there. Before, such a store showed
+ * 仓库里又是仓库，暂不支持 (2026-12-17, user: 做多仓剩下两块).
  */
 public final class CatalogBook {
+
+    /** How deep stores found inside stores go: 0 is a store the catalog lists. */
+    public static final int MAX_DEPTH = 2;
 
     public static final class Line {
         public String name;
@@ -39,6 +47,8 @@ public final class CatalogBook {
         public List<Line> lines;
         /** The last read's failure, for the screen. */
         public String error;
+        /** The store this one was found in; null for a store the catalog lists (or the catalog's own lines). */
+        public String parent;
 
         public boolean isRead() {
             return lines != null;
@@ -58,6 +68,18 @@ public final class CatalogBook {
         public Store store(String url) {
             for (Store store : stores) if (store.url.equals(url)) return store;
             return null;
+        }
+
+        /** 0 for a store the catalog lists, one more for each store it was found in. */
+        public int depth(Store store) {
+            int depth = 0;
+            for (Store at = store; at != null && at.parent != null && depth <= MAX_DEPTH; depth++) at = store(at.parent);
+            return depth;
+        }
+
+        /** The stores found in this one, then theirs, in the list's order. */
+        public List<Store> inside(Store store) {
+            return descendants(stores, store.url, 0);
         }
     }
 
@@ -150,13 +172,18 @@ public final class CatalogBook {
             store.lines = old == null ? null : old.lines;
             store.error = old == null ? null : old.error;
             stores.add(store);
+            // The stores opened inside it stay with it, as they were read.
+            if (old != null) for (Store inner : descendants(item.stores, old.url, 0)) if (seen.add(inner.url)) stores.add(inner);
         }
         item.stores = stores;
         item.time = now;
         return item;
     }
 
-    /** What reading one store gave: its lines, or (an address that is one configuration) the store itself. */
+    /**
+     * What reading one store gave: its lines, (an address that is one configuration) the store itself, or (a store
+     * of stores) the stores it lists, opened after it.
+     */
     public void read(String subscription, String store, Catalog.Listing listing, String error) {
         Subscription item = find(subscription);
         Store target = item == null ? null : item.store(store);
@@ -167,21 +194,76 @@ public final class CatalogBook {
             return;
         }
         if (!listing.lines().isEmpty()) {
+            close(item, target);
             target.lines = lines(listing.lines());
             target.error = null;
         } else if (listing.sites()) {
+            close(item, target);
             Line self = new Line();
             self.name = target.name;
             self.url = target.url;
             target.lines = new ArrayList<>(List.of(self));
             target.error = null;
-        } else {
+        } else if (listing.stores().isEmpty()) {
+            close(item, target);
             target.lines = new ArrayList<>();
-            target.error = listing.stores().isEmpty() ? "没有可用线路" : "仓库里又是仓库，暂不支持";
+            target.error = "没有可用线路";
+        } else if (item.depth(target) >= MAX_DEPTH) {
+            close(item, target);
+            target.lines = new ArrayList<>();
+            target.error = "仓库套得太深，暂不支持";
+        } else {
+            open(item, target, listing.stores());
         }
     }
 
-    /** Forgets the lines read for each store, so the next look reads them again. */
+    /** The stores a store of stores lists, after it; those read before keep what was read, and their own stores. */
+    private static void open(Subscription item, Store target, List<Catalog.Entry> entries) {
+        List<Store> before = descendants(item.stores, target.url, 0);
+        item.stores.removeAll(before);
+        Set<String> taken = new LinkedHashSet<>();
+        taken.add(item.url);
+        for (Store other : item.stores) taken.add(other.url);
+        List<Store> opened = new ArrayList<>();
+        for (Catalog.Entry entry : entries) {
+            if (item.stores.size() + opened.size() >= Catalog.MAX_ENTRIES) break;
+            if (!taken.add(entry.url())) continue;
+            Store old = null;
+            for (Store candidate : before) if (target.url.equals(candidate.parent) && candidate.url.equals(entry.url())) old = candidate;
+            Store store = new Store();
+            store.name = entry.name();
+            store.url = entry.url();
+            store.parent = target.url;
+            if (old != null) {
+                store.lines = old.lines;
+                store.error = old.error;
+            }
+            opened.add(store);
+            if (old != null) for (Store inner : descendants(before, old.url, 0)) if (taken.add(inner.url)) opened.add(inner);
+        }
+        item.stores.addAll(item.stores.indexOf(target) + 1, opened);
+        target.lines = new ArrayList<>();
+        // Every store it lists is in the list already (itself, its parent, another store).
+        target.error = opened.isEmpty() ? "里面的仓库都已列出" : null;
+    }
+
+    /** A store that is no longer a store of stores: what was opened inside it goes. */
+    private static void close(Subscription item, Store target) {
+        item.stores.removeAll(descendants(item.stores, target.url, 0));
+    }
+
+    private static List<Store> descendants(List<Store> stores, String url, int depth) {
+        List<Store> result = new ArrayList<>();
+        if (depth > MAX_DEPTH) return result;
+        for (Store store : stores) {
+            if (!url.equals(store.parent)) continue;
+            result.add(store);
+            result.addAll(descendants(stores, store.url, depth + 1));
+        }
+        return result;
+    }
+
+    /** Forgets the lines read for each store, so the next look reads them again; stores opened inside stay listed. */
     public void forget(String subscription) {
         Subscription item = find(subscription);
         if (item == null) return;
@@ -215,6 +297,8 @@ public final class CatalogBook {
             Store last = item.lastStore == null ? null : item.store(item.lastStore);
             Line line = last == null ? null : line(last, item.lastLine);
             if (line != null) return new Candidate(item, last, line);
+            // After a refresh the stores are read again: the one that held the last line first.
+            if (last != null && !last.isRead()) return new Candidate(item, last, null);
             for (Store store : item.stores) {
                 line = line(store, item.lastLine);
                 if (line != null) return new Candidate(item, store, line);

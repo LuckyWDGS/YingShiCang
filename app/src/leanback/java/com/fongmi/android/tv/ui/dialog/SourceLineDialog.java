@@ -19,9 +19,12 @@ import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.FragmentActivity;
 
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Config;
+import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.Callback;
+import com.fongmi.android.tv.impl.ConfigListener;
 import com.fongmi.android.tv.source.Catalog;
 import com.fongmi.android.tv.source.CatalogBook;
 import com.fongmi.android.tv.source.CatalogFetch;
@@ -58,6 +61,8 @@ public class SourceLineDialog extends DialogFragment {
     private ScrollView storeScroll, lineScroll;
     private TextView status, count, add, refresh, remove, close;
     private CatalogBook book;
+    /** CatalogStore.VOD, or LIVE for the live addresses (直播线路, 2026-12-17). */
+    private int type = CatalogStore.VOD;
     /** MANUAL, or the subscription address and the store address joined by a newline. */
     private String selected = MANUAL;
     private String pendingMessage;
@@ -71,13 +76,36 @@ public class SourceLineDialog extends DialogFragment {
 
     /** Opens on a catalog's store (the one with its first line) with a message, after a catalog's first line failed. */
     public static void showOn(FragmentActivity activity, String subscription, String message) {
+        show(activity, CatalogStore.VOD, subscription, message);
+    }
+
+    /** The live addresses: the hand-added ones and the live catalogs. */
+    public static void showLive(FragmentActivity activity) {
+        showLive(activity, null, null);
+    }
+
+    public static void showLive(FragmentActivity activity, String subscription, String message) {
+        show(activity, CatalogStore.LIVE, subscription, message);
+    }
+
+    private static void show(FragmentActivity activity, int type, String subscription, String message) {
         if (activity.getSupportFragmentManager().findFragmentByTag(TAG) != null) return;
         SourceLineDialog dialog = new SourceLineDialog();
         Bundle args = new Bundle();
+        args.putInt("type", type);
         args.putString("subscription", subscription);
         args.putString("message", message);
         dialog.setArguments(args);
         dialog.show(activity.getSupportFragmentManager(), TAG);
+    }
+
+    private boolean live() {
+        return type == CatalogStore.LIVE;
+    }
+
+    /** The address in use: VOD's, or the live one. */
+    private String currentUrl() {
+        return live() ? LiveConfig.getUrl() : VodConfig.getUrl();
     }
 
     private int dp(int value) {
@@ -108,6 +136,8 @@ public class SourceLineDialog extends DialogFragment {
     @NonNull
     @Override
     public Dialog onCreateDialog(Bundle state) {
+        Bundle args = getArguments();
+        type = args == null ? CatalogStore.VOD : args.getInt("type", CatalogStore.VOD);
         AppCompatDialog dialog = new AppCompatDialog(requireContext());
         root = new LinearLayout(requireContext());
         root.setOrientation(LinearLayout.VERTICAL);
@@ -117,7 +147,7 @@ public class SourceLineDialog extends DialogFragment {
         LinearLayout header = new LinearLayout(requireContext());
         header.setGravity(Gravity.CENTER_VERTICAL);
         root.addView(header, new LinearLayout.LayoutParams(-1, dp(34)));
-        header.addView(text("线路", 22, color(R.color.tv_theme_text)));
+        header.addView(text(live() ? "直播线路" : "线路", 22, color(R.color.tv_theme_text)));
         count = text("", 12, color(R.color.tv_theme_text_secondary));
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
         cp.leftMargin = dp(10);
@@ -130,8 +160,12 @@ public class SourceLineDialog extends DialogFragment {
         add.setOnClickListener(v -> {
             FragmentActivity host = requireActivity();
             dismiss();
-            SourceConfigDialog.showOn(host);
+            // A live address is typed in the configuration dialog; the screen behind it loads it.
+            if (live()) ConfigDialog.create().live().show(host);
+            else SourceConfigDialog.showOn(host);
         });
+        // Only a screen that takes an address (Settings, the live screen) can add a live one.
+        if (live() && !(requireActivity() instanceof ConfigListener)) add.setVisibility(View.GONE);
         close = headerButton(header, "×", 32);
         close.setTextSize(24);
         close.setContentDescription("关闭");
@@ -161,10 +195,9 @@ public class SourceLineDialog extends DialogFragment {
         root.addView(status, sp);
         dialog.setContentView(root);
 
-        Bundle args = getArguments();
         String subscription = args == null ? null : args.getString("subscription");
         pendingMessage = args == null ? null : args.getString("message");
-        book = CatalogStore.read();
+        book = CatalogStore.read(type);
         selected = initialSelection(subscription);
         render();
         if (!TextUtils.isEmpty(pendingMessage)) message(pendingMessage);
@@ -200,7 +233,7 @@ public class SourceLineDialog extends DialogFragment {
 
     /** The store holding the line in use; else the catalog asked for; else the hand-added lines. */
     private String initialSelection(String subscription) {
-        String current = VodConfig.getUrl();
+        String current = currentUrl();
         for (CatalogBook.Subscription item : book.subscriptions()) {
             for (CatalogBook.Store store : item.stores) {
                 if (store.lines == null) continue;
@@ -280,7 +313,7 @@ public class SourceLineDialog extends DialogFragment {
 
     private void focusStart() {
         if (lines == null) return;
-        View current = lines.findViewWithTag("line:" + VodConfig.getUrl());
+        View current = lines.findViewWithTag("line:" + currentUrl());
         if (current != null && current.isEnabled()) {
             current.requestFocus();
             return;
@@ -303,8 +336,9 @@ public class SourceLineDialog extends DialogFragment {
                 stores.addView(title, new LinearLayout.LayoutParams(-1, -2));
             }
             for (CatalogBook.Store store : subscription.stores) {
-                String size = store.lines == null ? "" : store.lines.size() + "";
-                storeRow(key(subscription, store), own ? subscription.name : store.name, size);
+                int inner = children(subscription, store);
+                String size = inner > 0 ? inner + " 仓" : store.lines == null ? "" : store.lines.size() + "";
+                storeRow(key(subscription, store), own ? subscription.name : store.name, size, subscription.depth(store));
             }
             if (subscription.stores.isEmpty()) {
                 TextView empty = text("目录里没有仓库", 13, color(R.color.tv_theme_text_secondary));
@@ -314,10 +348,22 @@ public class SourceLineDialog extends DialogFragment {
         }
     }
 
+    /** The stores opened inside this one (a store that answered stores). */
+    private static int children(CatalogBook.Subscription subscription, CatalogBook.Store store) {
+        int count = 0;
+        for (CatalogBook.Store other : subscription.stores) if (store.url.equals(other.parent)) count++;
+        return count;
+    }
+
     private void storeRow(String key, String name, String size) {
+        storeRow(key, name, size, 0);
+    }
+
+    /** @param depth 0 for a store the catalog lists; a store found inside another is set in under it */
+    private void storeRow(String key, String name, String size, int depth) {
         LinearLayout row = new LinearLayout(requireContext());
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(12), 0, dp(12), 0);
+        row.setPadding(dp(12 + 16 * depth), 0, dp(12), 0);
         row.setBackgroundResource(R.drawable.source_sidebar_selector);
         row.setFocusable(true);
         row.setFocusableInTouchMode(false);
@@ -325,8 +371,8 @@ public class SourceLineDialog extends DialogFragment {
         row.setId(View.generateViewId());
         row.setSelected(key.equals(selected));
         row.setEnabled(!busy);
-        row.setContentDescription("仓库 " + name);
-        TextView label = text(name, 15, color(R.color.tv_theme_text));
+        row.setContentDescription((depth > 0 ? "仓库里的仓库 " : "仓库 ") + name);
+        TextView label = text(depth > 0 ? "└ " + name : name, 15, color(R.color.tv_theme_text));
         label.setSingleLine(true);
         label.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
@@ -344,8 +390,19 @@ public class SourceLineDialog extends DialogFragment {
             if (pendingShow != null) handler.removeCallbacks(pendingShow);
             if (!key.equals(selected)) select(key);
             View target = firstFocusable(lines);
+            // A store of stores has no lines: OK goes down to the first store inside it.
+            if (target == null) target = firstInner();
             if (target != null) target.requestFocus();
         });
+    }
+
+    private View firstInner() {
+        CatalogBook.Subscription subscription = selectedSubscription();
+        CatalogBook.Store store = selectedStore();
+        if (subscription == null || store == null) return null;
+        for (CatalogBook.Store other : subscription.stores)
+            if (store.url.equals(other.parent)) return stores.findViewWithTag("store:" + key(subscription, other));
+        return null;
     }
 
     private static View firstFocusable(View view) {
@@ -375,7 +432,7 @@ public class SourceLineDialog extends DialogFragment {
             hidden.addAll(book.listedLines());
         }
         List<Config> result = new ArrayList<>();
-        for (Config item : Config.getAll(0)) if (!hidden.contains(item.getUrl())) result.add(item);
+        for (Config item : Config.getAll(type)) if (!hidden.contains(item.getUrl())) result.add(item);
         return result;
     }
 
@@ -393,7 +450,7 @@ public class SourceLineDialog extends DialogFragment {
         for (Config item : items) {
             LinearLayout row = lineRow(item.getUrl(), item.getDesc(), null);
             ImageView delete = new ImageView(requireContext());
-            boolean current = item.getUrl().equals(VodConfig.getUrl());
+            boolean current = item.getUrl().equals(currentUrl());
             delete.setImageResource(R.drawable.ic_source_trash);
             delete.setColorFilter(color(R.color.tv_theme_text));
             delete.setPadding(dp(10), dp(10), dp(10), dp(10));
@@ -407,7 +464,7 @@ public class SourceLineDialog extends DialogFragment {
             delete.setEnabled(!busy && !current);
             delete.setAlpha(current ? .28f : 1);
             delete.setContentDescription(current ? "当前线路，请先切换再删除" : "删除线路 " + item.getDesc());
-            delete.setOnClickListener(v -> new MaterialAlertDialogBuilder(requireContext()).setTitle("删除「" + item.getDesc() + "」？").setMessage("会同时删除此线路的播放历史和收藏；其他线路不受影响。")
+            delete.setOnClickListener(v -> new MaterialAlertDialogBuilder(requireContext()).setTitle("删除「" + item.getDesc() + "」？").setMessage(live() ? "只删除这条直播线路；其他线路不受影响。" : "会同时删除此线路的播放历史和收藏；其他线路不受影响。")
                     .setNegativeButton("取消", null).setPositiveButton("删除", (d, w) -> {
                         item.delete();
                         render();
@@ -432,11 +489,18 @@ public class SourceLineDialog extends DialogFragment {
             lines.addView(wait);
             return 1;
         }
+        int inner = children(subscription, store);
+        if (inner > 0) {
+            TextView note = text("「" + store.name + "」里是 " + inner + " 个仓库，已列在左侧，选一个看它的线路", 14, color(R.color.tv_theme_text_secondary));
+            note.setPadding(dp(14), dp(18), dp(14), dp(18));
+            lines.addView(note);
+            return 1;
+        }
         int shown = 0;
         for (CatalogBook.Line line : store.lines) {
-            boolean last = line.url.equals(subscription.lastLine) && !line.url.equals(VodConfig.getUrl());
+            boolean last = line.url.equals(subscription.lastLine) && !line.url.equals(currentUrl());
             LinearLayout row = lineRow(line.url, line.name, last ? "上次成功" : null);
-            row.findViewWithTag("line:" + line.url).setOnClickListener(v -> activate(Config.find(line.url, line.name, 0), subscription.url, store.url));
+            row.findViewWithTag("line:" + line.url).setOnClickListener(v -> activate(Config.find(line.url, line.name, type), subscription.url, store.url));
             shown++;
         }
         if (store.error != null) {
@@ -449,7 +513,7 @@ public class SourceLineDialog extends DialogFragment {
             lines.addView(retry, params);
             retry.setEnabled(!busy);
             retry.setOnClickListener(v -> {
-                CatalogStore.edit(book -> {
+                CatalogStore.edit(type, book -> {
                     CatalogBook.Subscription item = book.find(subscription.url);
                     CatalogBook.Store target = item == null ? null : item.store(store.url);
                     if (target != null && !target.url.equals(item.url)) {
@@ -472,7 +536,7 @@ public class SourceLineDialog extends DialogFragment {
 
     /** One line: its name, 使用中 or another note; the clickable part is tagged "line:" + address. */
     private LinearLayout lineRow(String url, String name, String note) {
-        boolean current = url.equals(VodConfig.getUrl());
+        boolean current = url.equals(currentUrl());
         LinearLayout row = new LinearLayout(requireContext());
         row.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, dp(60));
@@ -520,7 +584,7 @@ public class SourceLineDialog extends DialogFragment {
     private void readStore(String subscription, String store) {
         if (!reading.add(store)) return;
         Task.execute(() -> {
-            CatalogFetch.readStore(subscription, store, CatalogFetch.TAG);
+            CatalogFetch.readStore(type, subscription, store, CatalogFetch.TAG);
             handler.post(() -> reading.remove(store));
         });
     }
@@ -535,11 +599,11 @@ public class SourceLineDialog extends DialogFragment {
         Task.execute(() -> {
             String result;
             try {
-                Catalog.Listing listing = CatalogFetch.read(url, CatalogFetch.TAG);
+                Catalog.Listing listing = CatalogFetch.read(url, CatalogFetch.TAG, type);
                 if (!listing.isCatalog()) {
                     result = "「" + name + "」现在不是目录了，已保留原来的目录";
                 } else {
-                    CatalogStore.edit(book -> {
+                    CatalogStore.edit(type, book -> {
                         book.register(url, name, listing, System.currentTimeMillis());
                         book.forget(url);
                         return null;
@@ -553,7 +617,7 @@ public class SourceLineDialog extends DialogFragment {
             handler.post(() -> {
                 if (!isAdded()) return;
                 controls(false);
-                book = CatalogStore.read();
+                book = CatalogStore.read(type);
                 render();
                 message(text);
             });
@@ -564,19 +628,19 @@ public class SourceLineDialog extends DialogFragment {
         CatalogBook.Subscription subscription = selectedSubscription();
         if (subscription == null || busy) return;
         new MaterialAlertDialogBuilder(requireContext()).setTitle("移除订阅「" + subscription.name + "」？")
-                .setMessage("只移除这个订阅的目录。用过的线路连同它们的播放历史和收藏会留在「手动添加」里。")
+                .setMessage(live() ? "只移除这个订阅的目录。用过的直播线路会留在「手动添加」里。" : "只移除这个订阅的目录。用过的线路连同它们的播放历史和收藏会留在「手动添加」里。")
                 .setNegativeButton("取消", null).setPositiveButton("移除", (d, w) -> {
                     String url = subscription.url;
-                    CatalogStore.edit(book -> book.remove(url));
+                    CatalogStore.edit(type, book -> book.remove(url));
                     // The catalog's own address was never a line of its own: it goes with the catalog. So do its
                     // lines that were tried and never worked (no time: never loaded, so no history either).
-                    if (!subscription.sites && !url.equals(VodConfig.getUrl())) Config.delete(url, 0);
+                    if (!subscription.sites && !url.equals(currentUrl())) Config.delete(url, type);
                     Set<String> listed = new HashSet<>();
                     for (CatalogBook.Store store : subscription.stores) if (store.lines != null) for (CatalogBook.Line line : store.lines) listed.add(line.url);
-                    Set<String> others = CatalogStore.read().listedLines();
-                    for (Config item : Config.getAll(0))
-                        if (listed.contains(item.getUrl()) && !others.contains(item.getUrl()) && item.getTime() == 0 && !item.getUrl().equals(VodConfig.getUrl())) Config.delete(item.getUrl(), 0);
-                    book = CatalogStore.read();
+                    Set<String> others = CatalogStore.read(type).listedLines();
+                    for (Config item : Config.getAll(type))
+                        if (listed.contains(item.getUrl()) && !others.contains(item.getUrl()) && item.getTime() == 0 && !item.getUrl().equals(currentUrl())) Config.delete(item.getUrl(), type);
+                    book = CatalogStore.read(type);
                     selected = MANUAL;
                     render();
                     message("已移除订阅「" + subscription.name + "」");
@@ -597,8 +661,8 @@ public class SourceLineDialog extends DialogFragment {
     }
 
     private void activate(Config item, String subscription, String store) {
-        if (busy || SourceManager.busy()) return;
-        if (item.getUrl().equals(VodConfig.getUrl())) {
+        if (busy || !live() && SourceManager.busy()) return;
+        if (item.getUrl().equals(currentUrl())) {
             message("正在使用「" + item.getDesc() + "」");
             return;
         }
@@ -606,18 +670,18 @@ public class SourceLineDialog extends DialogFragment {
         controls(true);
         render();
         message("正在切换到「" + name + "」…");
-        SourceManager.activate(item, new Callback() {
+        Callback callback = new Callback() {
             @Override
             public void success() {
-                if (subscription != null) CatalogStore.edit(book -> {
+                if (subscription != null) CatalogStore.edit(type, book -> {
                     book.remember(subscription, store, item.getUrl());
                     return null;
                 });
                 if (!isAdded()) return;
                 controls(false);
-                book = CatalogStore.read();
+                book = CatalogStore.read(type);
                 render();
-                message("已切换至「" + VodConfig.getDesc() + "」");
+                message("已切换至「" + (live() ? LiveConfig.getDesc() : VodConfig.getDesc()) + "」");
                 View row = lines.findViewWithTag("line:" + item.getUrl());
                 if (row != null) row.requestFocus();
             }
@@ -626,12 +690,35 @@ public class SourceLineDialog extends DialogFragment {
             public void error(String message) {
                 if (!isAdded()) return;
                 controls(false);
-                book = CatalogStore.read();
+                book = CatalogStore.read(type);
                 render();
                 message("「" + name + "」：" + message);
                 // Focus stays on the line that failed: the next one is a key away.
                 View row = lines.findViewWithTag("line:" + item.getUrl());
                 if (row != null) row.requestFocus();
+            }
+        };
+        if (live()) activateLive(item, callback);
+        else SourceManager.activate(item, callback);
+    }
+
+    /**
+     * A live address is loaded in place of the one in use; when it fails the one before is loaded again (as the live
+     * screen does for an address typed in), so the channels never stay empty. The live screen redraws on success.
+     */
+    private static void activateLive(Config item, Callback callback) {
+        Config previous = LiveConfig.get().getConfig();
+        LiveConfig.load(item, new Callback() {
+            @Override
+            public void success() {
+                RefreshEvent.live();
+                callback.success();
+            }
+
+            @Override
+            public void error(String message) {
+                if (previous != null && !previous.isEmpty() && !previous.getUrl().equals(item.getUrl())) LiveConfig.load(previous, new Callback());
+                callback.error(message);
             }
         });
     }
@@ -643,8 +730,8 @@ public class SourceLineDialog extends DialogFragment {
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void changed(CatalogStore.Changed event) {
-        if (busy || lines == null) return;
-        book = CatalogStore.read();
+        if (busy || lines == null || event.type() != type) return;
+        book = CatalogStore.read(type);
         render();
     }
 
