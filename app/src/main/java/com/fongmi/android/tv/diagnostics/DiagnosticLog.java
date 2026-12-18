@@ -31,7 +31,7 @@ public final class DiagnosticLog {
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
             // Bounded emergency write; preserve the platform/upstream crash handler.
             append("uncaught", crashSummary(error));
-            markCrash();
+            requestUpload(AutoUploadState.CRASH);
             if (previous != null) previous.uncaughtException(thread, error);
             else Process.killProcess(Process.myPid());
         });
@@ -39,14 +39,25 @@ public final class DiagnosticLog {
             try {
                 android.app.ActivityManager manager = context.getSystemService(android.app.ActivityManager.class);
                 long seen = com.github.catvod.utils.Prefers.getLong(CRASH_EXIT_SEEN), newest = seen;
-                java.util.List<android.app.ApplicationExitInfo> exits = manager.getHistoricalProcessExitReasons(null, 0, 3);
+                // Sixteen: enough to count a day's ends for want of memory; only those after the last launch are logged.
+                java.util.List<android.app.ApplicationExitInfo> exits = manager.getHistoricalProcessExitReasons(null, 0, 16);
+                int lowMemory = 0;
+                boolean newLowMemory = false;
+                long dayAgo = System.currentTimeMillis() - 86_400_000L;
                 // The trail is the last main process's: tell it with that process's exit, if it was not a normal one.
                 android.app.ApplicationExitInfo last = null;
                 for (android.app.ApplicationExitInfo exit : exits)
                     if (context.getPackageName().equals(exit.getProcessName()) && (last == null || exit.getTimestamp() > last.getTimestamp())) last = exit;
                 for (android.app.ApplicationExitInfo exit : exits) {
+                    boolean mine = context.getPackageName().equals(exit.getProcessName());
+                    if (mine && exit.getReason() == android.app.ApplicationExitInfo.REASON_LOW_MEMORY && exit.getTimestamp() > dayAgo) {
+                        lowMemory++;
+                        newLowMemory |= exit.getTimestamp() > seen;
+                    }
                     // An exit already logged by an earlier launch (each launch used to repeat the last three).
                     if (exit.getTimestamp() <= seen) continue;
+                    // The system ended the app as not responding: uploaded by itself like a crash (user 2026-12-17).
+                    if (mine && exit.getReason() == android.app.ApplicationExitInfo.REASON_ANR) requestUpload(AutoUploadState.ANR);
                     append("process_exit", "time=" + exit.getTimestamp() + " reason=" + exit.getReason() + " status=" + exit.getStatus());
                     if (exit == last && abnormal(exit.getReason())) {
                         String trail = CrashTrail.left(exit.getTimestamp());
@@ -54,7 +65,7 @@ public final class DiagnosticLog {
                     }
                     // Native (MPV/FFmpeg) crashes bypass the Java handler; mark them from the exit record.
                     if (exit.getReason() == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE && exit.getTimestamp() > seen) {
-                        markCrash();
+                        requestUpload(AutoUploadState.CRASH);
                         // Android 12+ keeps the tombstone: record the signal and the crashing thread's top frames.
                         if (android.os.Build.VERSION.SDK_INT >= 31) {
                             try {
@@ -68,6 +79,11 @@ public final class DiagnosticLog {
                     newest = Math.max(newest, exit.getTimestamp());
                 }
                 if (newest > seen) com.github.catvod.utils.Prefers.put(CRASH_EXIT_SEEN, newest);
+                // Three ends for want of memory within a day, one of them new: a TV that keeps losing the app.
+                if (lowMemory >= 3 && newLowMemory) {
+                    append("low_memory_exits", "count=" + lowMemory + " hours=24");
+                    requestUpload(AutoUploadState.LOW_MEMORY);
+                }
             } catch (Exception ignored) {}
         });
         // Older systems keep no exit records: say what was still running, whatever ended the process.
@@ -95,7 +111,7 @@ public final class DiagnosticLog {
 
     public static void write(Context context, String event, String detail) {
         String safeEvent = LogSanitizer.clean(event);
-        String safeDetail = LogSanitizer.clean(detail);
+        String safeDetail = LogSanitizer.clean(LogCompactor.compact(event, detail));
         WRITER.execute(() -> append(safeEvent, safeDetail));
     }
     private static void append(String event, String detail) {
@@ -104,14 +120,21 @@ public final class DiagnosticLog {
         try { log.append(Instant.now() + "\t" + LogSanitizer.clean(event) + "\t" + LogSanitizer.clean(detail)); }
         catch (Exception ignored) { /* An unavailable disk must not break playback. */ }
     }
-    /** Flags a crash so the next launch uploads the log automatically; a new crash resets the retry count. */
-    private static void markCrash() {
+    /**
+     * Adds {@code reason} to what waits for an automatic upload (AutoUploadState): sent 15s after this launch or the
+     * next one. Synchronous and small: the crash handler calls it with the process about to end.
+     */
+    public static synchronized void requestUpload(String reason) {
         File marker = crashMarker;
         if (marker == null) return;
-        try (java.io.FileOutputStream out = new java.io.FileOutputStream(marker)) { out.write('0'); }
+        String text = "";
+        try { if (marker.isFile()) text = new String(java.nio.file.Files.readAllBytes(marker.toPath()), java.nio.charset.StandardCharsets.US_ASCII); }
         catch (Exception ignored) {}
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(marker)) {
+            out.write(AutoUploadState.add(text, reason).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        } catch (Exception ignored) {}
     }
-    /** Present while a crash log still waits for automatic upload; null before {@link #install}. */
+    /** Present while a log still waits for automatic upload (AutoUploadState); null before {@link #install}. */
     public static File crashMarker() {
         return crashMarker;
     }

@@ -1,28 +1,39 @@
-"""List, download and de-obfuscate diagnostic logs that devices uploaded to OSS.
+"""List, download and de-obfuscate diagnostic logs that devices uploaded, to R2 and to Aliyun OSS.
 
-Read-only: uses the ysc-log-reader RAM user whose key is in OSS_ACCESS_KEY_ID /
-OSS_ACCESS_KEY_SECRET (process environment first, then the Windows user environment,
-so a fresh `setx` works without restarting), or else in log-reader.properties (Git-ignored;
-log-reader.example.properties is the template) in this checkout or the main one.
-Credentials are only handed to the SDK.
+Builds after 3.7.4 upload to the R2 bucket first (service/r2_logs) and to OSS when R2 cannot be reached; older
+builds upload to OSS only. Every command reads both stores, each one whose read-only key is set:
+  R2:  r2.account, r2.accessKeyId, r2.secretAccessKey (an R2 token that may only read ysc-logs), r2.bucket
+  OSS: the ysc-log-reader RAM user, OSS_ACCESS_KEY_ID / OSS_ACCESS_KEY_SECRET (process environment first, then
+       the Windows user environment, so a fresh `setx` works without restarting) or oss.accessKeyId/-Secret
+in log-reader.properties (Git-ignored; log-reader.example.properties is the template) in this checkout or the
+main one. Keys are never printed. OSS is asked without the shell's proxy (it fails through it), R2 with it.
 Downloads go to .codex/session/logs/, which Git ignores.
 
   python scripts/fetch_logs.py latest [-n 5] [--download]
   python scripts/fetch_logs.py device K7Q2-9MZD [-n 5] [--download]
   python scripts/fetch_logs.py report <report id>
+  python scripts/fetch_logs.py routes [--days 14]   which devices could not reach R2 and fell back to Aliyun
 """
 import argparse
 import datetime
 import gzip
+import importlib.util
 import json
 import os
 import pathlib
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
 
 ENDPOINT = "https://oss-cn-beijing.aliyuncs.com"
 BUCKET = "ying-shi-cang"
+R2_BUCKET = "ysc-logs"
+# Builds after this version try R2 first: their uploads on Aliyun fell back (the device facts say why).
+R2_AFTER = (3, 7, 4)
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / ".codex" / "session" / "logs"
 DEVICE = re.compile(r"[0-9A-Z]{4}-[0-9A-Z]{4}")
@@ -94,37 +105,145 @@ def credential(name):
         return None
 
 
-def open_bucket():
-    try:
-        import oss2
-    except ImportError:
-        sys.exit("缺少阿里云 OSS SDK：python -m pip install oss2")
+def version_of(text):
+    """(3, 7, 5) for "3.7.5"; (0,) for anything that is not a dotted number."""
+    parts = re.findall(r"\d+", text.split("-")[0])
+    return tuple(int(part) for part in parts) if parts else (0,)
+
+
+class OssStore:
+    name, label = "aliyun", "阿里云"
+
+    def __init__(self, oss2, bucket):
+        self.oss2, self.bucket = oss2, bucket
+
+    def uploads(self, prefix="logs/"):
+        found = []
+        for item in self.oss2.ObjectIteratorV2(self.bucket, prefix=prefix):
+            match = LOG.fullmatch(item.key)
+            if match:
+                found.append(dict(match.groupdict(), key=item.key, size=item.size, modified=item.last_modified, store=self))
+        return found
+
+    def read(self, key):
+        try:
+            return self.bucket.get_object(key).read()
+        except self.oss2.exceptions.NoSuchKey:
+            return None
+
+
+def load_r2_sync():
+    """service/update_mirror/r2_sync.py, for its request signing (standard library only, no side effects)."""
+    spec = importlib.util.spec_from_file_location("r2_sync", ROOT / "service" / "update_mirror" / "r2_sync.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class R2Store:
+    name, label = "r2", "R2"
+
+    def __init__(self, account, bucket, key_id, secret):
+        self.host = account + ".r2.cloudflarestorage.com"
+        self.name_ = bucket
+        self.key_id, self.secret = key_id, secret
+        self.sign = load_r2_sync().sign
+
+    def call(self, key="", query=None):
+        query = query or {}
+        path = "/" + self.name_ + ("/" + key if key else "")
+        empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        sent = self.sign("GET", self.host, path, query, {}, empty, self.key_id, self.secret,
+                         datetime.datetime.now(datetime.timezone.utc))
+        del sent["host"]
+        url = "https://" + self.host + urllib.parse.quote(path, safe="/-_.~")
+        if query:
+            url += "?" + urllib.parse.urlencode(sorted(query.items()), quote_via=urllib.parse.quote, safe="-_.~")
+        sent["User-Agent"] = "YingShiCang-LogReader/1"
+        return urllib.request.urlopen(urllib.request.Request(url, headers=sent), timeout=60)
+
+    def uploads(self, prefix="logs/"):
+        found, token = [], None
+        while True:
+            query = {"list-type": "2", "prefix": prefix}
+            if token:
+                query["continuation-token"] = token
+            with self.call(query=query) as response:
+                items, token = parse_listing(response.read())
+            for key, size, modified in items:
+                match = LOG.fullmatch(key)
+                if match:
+                    found.append(dict(match.groupdict(), key=key, size=size, modified=modified, store=self))
+            if not token:
+                return found
+
+    def read(self, key):
+        try:
+            with self.call(key) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return None
+            raise
+
+
+def parse_listing(xml):
+    """([(key, size, modified seconds)], continuation token or None) of one ListObjectsV2 answer."""
+    root = ET.fromstring(xml)
+    for element in root.iter():
+        element.tag = element.tag.rsplit("}", 1)[-1]
+    items = []
+    for item in root.findall("Contents"):
+        when = datetime.datetime.fromisoformat((item.findtext("LastModified") or "1970-01-01T00:00:00Z").replace("Z", "+00:00"))
+        items.append((item.findtext("Key"), int(item.findtext("Size") or 0), when.timestamp()))
+    more = (root.findtext("IsTruncated") or "").lower() == "true"
+    return items, root.findtext("NextContinuationToken") if more else None
+
+
+def open_stores():
+    """The stores whose read-only key is set: R2 first, then OSS. Exits when there is neither."""
     path, config = read_config()
+    stores, missing = [], []
+    r2 = [config.get(name) for name in ("r2.account", "r2.accessKeyId", "r2.secretAccessKey")]
+    if all(r2):
+        stores.append(R2Store(r2[0], config.get("r2.bucket", R2_BUCKET), r2[1], r2[2]))
+    else:
+        missing.append("R2（r2.account / r2.accessKeyId / r2.secretAccessKey）")
     key_id, secret = credential("OSS_ACCESS_KEY_ID"), credential("OSS_ACCESS_KEY_SECRET")
     if not key_id or not secret:
         key_id, secret = config.get("oss.accessKeyId"), config.get("oss.accessKeySecret")
-    if not key_id or not secret:
-        where = f"（已找到 {shown(path)}，但两个 key 还是空的）" if path else f"（主目录还没有 {CONFIG}，可复制 log-reader.example.properties）"
-        sys.exit(f"缺少只读凭证：在 {CONFIG} 填入 oss.accessKeyId 和 oss.accessKeySecret{where}，"
-                 "或设置用户环境变量 OSS_ACCESS_KEY_ID / OSS_ACCESS_KEY_SECRET（见 docs/日志上传-阿里云OSS部署.md）")
-    endpoint, bucket = config.get("oss.endpoint", ENDPOINT), config.get("oss.bucket", BUCKET)
-    return oss2, oss2.Bucket(oss2.Auth(key_id, secret), endpoint, bucket)
+    if key_id and secret:
+        try:
+            import oss2
+        except ImportError:
+            sys.exit("缺少阿里云 OSS SDK：python -m pip install oss2")
+        session = oss2.Session()
+        # The shell's proxy breaks OSS requests from here (2026-11); R2 still goes through it.
+        if hasattr(session, "session"):
+            session.session.trust_env = False
+        endpoint, bucket = config.get("oss.endpoint", ENDPOINT), config.get("oss.bucket", BUCKET)
+        stores.append(OssStore(oss2, oss2.Bucket(oss2.Auth(key_id, secret), endpoint, bucket, session=session)))
+    else:
+        missing.append("阿里云（oss.accessKeyId / oss.accessKeySecret）")
+    where = f"（已找到 {shown(path)}）" if path else f"（主目录还没有 {CONFIG}，可复制 log-reader.example.properties）"
+    if not stores:
+        sys.exit(f"缺少只读凭证：在 {CONFIG} 填入 {'、'.join(missing)}{where}；"
+                 "见 docs/日志上传-R2部署.md 和 docs/日志上传-阿里云OSS部署.md")
+    for item in missing:
+        print(f"未读 {item}：{CONFIG} 里没有它的只读 key{where}")
+    return stores
 
 
-def uploads(oss2, bucket, prefix="logs/"):
+def uploads(stores, prefix="logs/"):
     found = []
-    for item in oss2.ObjectIteratorV2(bucket, prefix=prefix):
-        match = LOG.fullmatch(item.key)
-        if match:
-            found.append(dict(match.groupdict(), key=item.key, size=item.size, modified=item.last_modified))
+    for store in stores:
+        found += store.uploads(prefix)
     return sorted(found, key=lambda upload: upload["modified"], reverse=True)
 
 
-def read_json(oss2, bucket, key):
-    try:
-        return json.loads(bucket.get_object(key).read().decode("utf-8"))
-    except oss2.exceptions.NoSuchKey:
-        return None
+def read_json(store, key):
+    data = store.read(key)
+    return None if data is None else json.loads(data.decode("utf-8"))
 
 
 def describe(info):
@@ -133,33 +252,82 @@ def describe(info):
     return model, device.get("android", "?"), device.get("app", "")
 
 
-def show(oss2, bucket, rows):
+def show(rows):
     if not rows:
         print("没有找到日志。")
         return
     for row in rows:
-        row["info"] = read_json(oss2, bucket, row["key"][:-4] + ".device.json")
+        row["info"] = read_json(row["store"], row["key"][:-4] + ".device.json")
         model, android, app = describe(row["info"])
         when = datetime.datetime.fromtimestamp(row["modified"]).strftime("%Y-%m-%d %H:%M:%S")
-        print(f"{when}  {row['device']:<9}  {model}  Android {android}  App {app or row['version']}"
-              f"  {row['size'] / 1024:.0f} KB  报告 {row['batch']}")
+        route = ((row["info"] or {}).get("device") or {}).get("upload") or {}
+        fell = f"  （R2 失败：{route.get('why', '?')}）" if route.get("from") == "r2" else ""
+        print(f"{when}  {row['store'].label:<3}  {row['device']:<9}  {model}  Android {android}  App {app or row['version']}"
+              f"  {row['size'] / 1024:.0f} KB  报告 {row['batch']}{fell}")
 
 
-def download(oss2, bucket, row):
+def download(row):
+    store = row["store"]
     target = OUT / row["device"] / row["day"]
     target.mkdir(parents=True, exist_ok=True)
     log = target / pathlib.PurePosixPath(row["key"]).name
     if not (log.is_file() and log.stat().st_size == row["size"]):
-        data = bucket.get_object(row["key"]).read()
+        data = store.read(row["key"])
         # 3.6.6 and later upload the log gzip-compressed; the stored object and the listed size are the compressed bytes.
         if data[:2] == b"\x1f\x8b":
             data = gzip.decompress(data)
         log.write_bytes(data)
-    info = row.get("info") or read_json(oss2, bucket, row["key"][:-4] + ".device.json")
+    info = row.get("info") or read_json(store, row["key"][:-4] + ".device.json")
     if info is not None:
         log.with_suffix(".device.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"已下载 {shown(log)}")
     retrace(log, row["version"], info)
+
+
+def routes(rows, profile_of, since):
+    """
+    Where the uploads of builds that try R2 first went, from day `since` (UTC, "YYYY-MM-DD") on: per device, the
+    uploads R2 took and those that fell back to Aliyun, with why. profile_of(row) reads an Aliyun upload's device
+    facts. Older builds (Aliyun only) and builds without an R2 address (private builds) are counted apart.
+    """
+    devices, old, private = {}, set(), set()
+    for row in rows:
+        if row["day"] < since:
+            continue
+        if row["store"].name == "r2":
+            entry = devices.setdefault(row["device"], {"r2": 0, "fallback": {}, "info": None})
+            entry["r2"] += 1
+        elif version_of(row["version"]) > R2_AFTER:
+            info = profile_of(row) or {}
+            route = (info.get("device") or {}).get("upload") or {}
+            if route.get("from") != "r2":
+                private.add(row["device"])
+                continue
+            entry = devices.setdefault(row["device"], {"r2": 0, "fallback": {}, "info": None})
+            why = route.get("why", "?")
+            entry["fallback"][why] = entry["fallback"].get(why, 0) + 1
+            entry["info"] = entry["info"] or info
+        else:
+            old.add(row["device"])
+    return devices, old - set(devices), private - set(devices)
+
+
+def print_routes(devices, old, private, since):
+    fell = {device: entry for device, entry in devices.items() if entry["fallback"]}
+    direct = [device for device, entry in devices.items() if entry["r2"] and not entry["fallback"]]
+    print(f"{since} 起（UTC），先试 R2 的版本：{len(devices)} 台设备上传过")
+    print(f"  只传到 R2：{len(direct)} 台，{sum(devices[d]['r2'] for d in direct)} 次")
+    print(f"  R2 失败改传阿里云：{len(fell)} 台，{sum(sum(e['fallback'].values()) for e in fell.values())} 次")
+    for device, entry in sorted(fell.items(), key=lambda item: -sum(item[1]["fallback"].values())):
+        model, android, app = describe(entry["info"])
+        why = ", ".join(f"{kind}×{count}" for kind, count in sorted(entry["fallback"].items(), key=lambda kv: -kv[1]))
+        also = f"，也直接传到 R2 {entry['r2']} 次" if entry["r2"] else "，从未传到 R2"
+        print(f"    {device}  {model}  Android {android}  App {app}  原因 {why}{also}")
+    print(f"  旧版本（只传阿里云，不计入）：{len(old)} 台")
+    if private:
+        print(f"  没有 R2 地址的构建（不计入）：{len(private)} 台 {' '.join(sorted(private))}")
+    if devices:
+        print(f"  改传比例：{len(fell)}/{len(devices)} 台设备")
 
 
 def retrace_tool():
@@ -198,13 +366,15 @@ def retrace(log, version, info):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="列出、下载并还原设备上传到 OSS 的诊断日志（只读）")
+    parser = argparse.ArgumentParser(description="列出、下载并还原设备上传到 R2 和阿里云 OSS 的诊断日志（只读）")
     sub = parser.add_subparsers(dest="command", required=True)
     latest = sub.add_parser("latest", help="所有设备中最新的上传")
     device = sub.add_parser("device", help="某台设备的最近上传")
     device.add_argument("device_id", help="设备 ID，例如 K7Q2-9MZD")
     report = sub.add_parser("report", help="按报告编号查找并下载")
     report.add_argument("report_id")
+    route = sub.add_parser("routes", help="哪些设备连不上 R2、改传了阿里云")
+    route.add_argument("--days", type=int, default=14, help="看最近几天（默认 14）")
     for command in (latest, device):
         command.add_argument("-n", type=int, default=5, help="显示条数（默认 5）")
         command.add_argument("--download", action="store_true", help="下载到 .codex/session/logs/")
@@ -214,27 +384,40 @@ def main():
         parser.error("设备 ID 格式应为 XXXX-XXXX（数字和大写字母）")
     if args.command == "report" and not REPORT.fullmatch(args.report_id.lower()):
         parser.error("报告编号应为 36 位 UUID")
-    oss2, bucket = open_bucket()
+    stores = open_stores()
     try:
+        if args.command == "routes":
+            since = (datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=args.days)).isoformat()
+            found = uploads(stores)
+            print_routes(*routes(found, lambda row: read_json(row["store"], row["key"][:-4] + ".device.json"), since), since)
+            if not any(store.name == "r2" for store in stores) or not any(store.name == "aliyun" for store in stores):
+                print("注意：只读了一个存储，结果不完整。")
+            return
         if args.command == "latest":
-            rows = uploads(oss2, bucket)[:args.n]
+            rows = uploads(stores)[:args.n]
         elif args.command == "device":
             device_id = args.device_id.upper()
-            profile = read_json(oss2, bucket, f"logs/{device_id}/device.json")
-            if profile:
+            profiles = [profile for profile in (read_json(store, f"logs/{device_id}/device.json") for store in stores) if profile]
+            if profiles:
+                profile = max(profiles, key=lambda item: item.get("uploadedAt", ""))
                 model, android, app = describe(profile)
                 print(f"设备 {device_id}：{model}，Android {android}，App {app}，最近上传 {profile.get('uploadedAt', '?')}")
-            rows = uploads(oss2, bucket, f"logs/{device_id}/")[:args.n]
+            rows = uploads(stores, f"logs/{device_id}/")[:args.n]
         else:
-            rows = [row for row in uploads(oss2, bucket) if row["batch"] == args.report_id.lower()]
-        show(oss2, bucket, rows)
+            rows = [row for row in uploads(stores) if row["batch"] == args.report_id.lower()]
+        show(rows)
         if args.command == "report" or args.download:
             for row in rows:
-                download(oss2, bucket, row)
-    except oss2.exceptions.AccessDenied as error:
-        sys.exit(f"没有权限（403）：{error.message}。请确认只读用户已授权 ysc-log-oss-read。")
-    except oss2.exceptions.ServerError as error:
-        sys.exit(f"OSS 请求失败（HTTP {error.status}）：{error.message}")
+                download(row)
+    except urllib.error.HTTPError as error:
+        sys.exit(f"R2 请求失败（HTTP {error.code}）：请确认只读令牌可以读 {R2_BUCKET}")
+    except Exception as error:
+        status = getattr(error, "status", None)
+        if status is None or type(error).__module__.split(".")[0] != "oss2":
+            raise
+        if status == 403:
+            sys.exit(f"阿里云没有权限（403）：{getattr(error, 'message', '')}。请确认只读用户已授权 ysc-log-oss-read。")
+        sys.exit(f"OSS 请求失败（HTTP {status}）：{getattr(error, 'message', '')}")
 
 
 if __name__ == "__main__":

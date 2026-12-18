@@ -4,12 +4,12 @@
     python scripts/release.py build              check, signed build, Release/<version>/ with the manifest
     python scripts/release.py publish            GitHub release from Release/<version>/, then the update mirror
 
-The version is the one in app/build.gradle. Signing, the log receiver's address and the update mirror's
-address come from the untracked local.properties and r2-mirror.properties of this checkout or of the main
+The version is the one in app/build.gradle. Signing, the log receivers' addresses (R2 first, Aliyun as the
+fallback) and the update mirror's address come from the untracked local.properties and r2-mirror.properties of this checkout or of the main
 one (a worktree has neither), and reach Gradle through its environment and -P properties; none of their
 values is printed. Before 2026-12-05 these steps were typed by hand from docs/build.md, and a build made
 without r2-mirror.properties came out asking GitHub only, with nothing saying so: `build` now looks for
-both addresses inside the packages it made. Nothing here touches a device: try the packages on LDPlayer
+every address inside the packages it made. Nothing here touches a device: try the packages on LDPlayer
 between `build` and `publish`. Standard library only.
 """
 import argparse
@@ -89,7 +89,8 @@ def settings(environ, local, mirror):
     store_password = pick("YSC_STORE_PASSWORD", "ysc.storePassword")
     return {"store": pick("YSC_KEYSTORE", "ysc.storeFile"), "alias": pick("YSC_KEY_ALIAS", "ysc.keyAlias"),
             "store_password": store_password, "key_password": pick("YSC_KEY_PASSWORD", "ysc.keyPassword") or store_password,
-            "log_url": local.get("ysc.logUploadUrl", "").strip(), "mirror_url": mirror.get("r2.publicUrl", "").strip().rstrip("/"),
+            "log_url": local.get("ysc.logUploadUrl", "").strip(), "log_r2_url": local.get("ysc.logUploadR2Url", "").strip(),
+            "mirror_url": mirror.get("r2.publicUrl", "").strip().rstrip("/"),
             "sdk": pick("ANDROID_HOME", "sdk.dir"), "media3": pick("MEDIA3_DIR", "media3.dir"),
             "media3_repo": pick("MEDIA3_REPO", "media3.repo"), "python": pick("PYTHON_BUILD", "python.build")}
 
@@ -104,6 +105,8 @@ def setting_problems(values, is_file=os.path.isfile):
         problems.append("签名配置不全：ysc.keyAlias、ysc.storePassword")
     if not re.fullmatch(r"https://[^\s/]+\S*", values["log_url"]):
         problems.append("没有日志接收地址：local.properties 的 ysc.logUploadUrl（HTTPS）")
+    if not re.fullmatch(r"https://[^\s/]+\S*", values["log_r2_url"]) or "example." in values["log_r2_url"]:
+        problems.append("没有 R2 日志接收地址：local.properties 的 ysc.logUploadR2Url（HTTPS，docs/日志上传-R2部署.md）")
     if not re.fullmatch(r"https://[^\s/]+\S*", values["mirror_url"]) or "example.com" in values["mirror_url"]:
         problems.append("没有更新镜像地址：r2-mirror.properties 的 r2.publicUrl（HTTPS）；缺了它打出的包只连 GitHub")
     return problems
@@ -251,7 +254,8 @@ def build(arguments):
     gradle = str(ROOT / ("gradlew.bat" if os.name == "nt" else "gradlew"))
     say(f"构建 {version} / versionCode {code} …")
     result = subprocess.run([gradle, ":app:assembleLeanbackRelease", f"-PappVersionCode={code}", f"-PappVersionName={version}",
-                             f"-PlogUploadUrl={values['log_url']}", f"-PupdateMirrorUrl={values['mirror_url']}",
+                             f"-PlogUploadUrl={values['log_url']}", f"-PlogUploadR2Url={values['log_r2_url']}",
+                             f"-PupdateMirrorUrl={values['mirror_url']}",
                              "--console=plain"], cwd=ROOT, env=environment)
     if result.returncode:
         raise ReleaseError("Gradle 构建失败，见上面的输出")
@@ -261,7 +265,8 @@ def build(arguments):
         if not apk.is_file():
             problems.append(f"构建没有生成 {apk.name}")
             continue
-        missing = missing_addresses(apk, {"更新镜像地址": values["mirror_url"], "日志接收地址": values["log_url"]})
+        missing = missing_addresses(apk, {"更新镜像地址": values["mirror_url"], "日志接收地址": values["log_url"],
+                                          "R2 日志接收地址": values["log_r2_url"]})
         if missing:
             problems.append(f"{apk.name} 里没有{'、'.join(missing)}")
     mapping = ROOT / MAPPING

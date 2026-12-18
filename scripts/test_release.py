@@ -12,7 +12,8 @@ GRADLE = """
 """
 NOTES = "### 修复\n• 一处问题\n\n<!-- ysc-min-version: 2.1.0 -->\n<!-- ysc-important: 旧版本无法更新 -->\n"
 COMPLETE = {"ysc.storeFile": "E:/keys/release.jks", "ysc.keyAlias": "ysc", "ysc.storePassword": "secret-one",
-            "ysc.logUploadUrl": "https://logs.example.net", "sdk.dir": "C:/Android/Sdk"}
+            "ysc.logUploadUrl": "https://logs.example.net", "ysc.logUploadR2Url": "https://logs.mirror.test/upload",
+            "sdk.dir": "C:/Android/Sdk"}
 MIRROR = {"r2.publicUrl": "https://dl.mirror.test/"}
 
 
@@ -41,9 +42,9 @@ class SettingsTests(unittest.TestCase):
     def test_each_missing_setting_is_named_and_no_value_is_shown(self):
         values = release.settings({}, {"ysc.storeFile": "E:/keys/release.jks", "ysc.storePassword": "secret-one"}, {})
         problems = release.setting_problems(values, is_file=lambda path: False)
-        self.assertEqual(len(problems), 4)
+        self.assertEqual(len(problems), 5)
         text = "\n".join(problems)
-        for word in ("签名文件不存在", "ysc.keyAlias", "ysc.logUploadUrl", "r2.publicUrl"):
+        for word in ("签名文件不存在", "ysc.keyAlias", "ysc.logUploadUrl", "ysc.logUploadR2Url", "r2.publicUrl"):
             self.assertIn(word, text)
         self.assertNotIn("secret-one", text)
         self.assertNotIn("E:/keys", text)
