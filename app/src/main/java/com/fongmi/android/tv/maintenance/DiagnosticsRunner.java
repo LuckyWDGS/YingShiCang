@@ -81,8 +81,8 @@ public final class DiagnosticsRunner {
     }
 
     public void upload(Context context) {
-        String endpoint = ServiceSettings.logsUrl();
-        if (endpoint.isEmpty()) {
+        java.util.List<LogUploader.Receiver> receivers = LogUploader.receivers();
+        if (receivers.isEmpty()) {
             listener.upload("此版本未内置日志服务地址，无法上传。");
             return;
         }
@@ -94,7 +94,7 @@ public final class DiagnosticsRunner {
         Context app = context.getApplicationContext();
         task = MaintenanceTasks.submit(() -> {
             try {
-                String receipt = current.upload(DiagnosticLog.store(), endpoint, DeviceReport.encode(app), DeviceId.get(app));
+                String receipt = current.upload(DiagnosticLog.store(), receivers, DeviceReport.encode(app), DeviceId.get(app), "manual");
                 App.post(() -> {
                     if (token == operation) listener.upload(receipt);
                 });

@@ -1,6 +1,6 @@
 # Runs the same checks as `python scripts/check.py` on every push and pull request:
-# TV (leanback) JVM unit tests, catvod's tests, the mobile Java compile, the three Python service test roots and
-# the release script's tests.
+# TV (leanback) JVM unit tests, catvod's tests, the mobile Java compile, the three Python service test roots, the
+# R2 log Worker's tests (Node, already on the runner) and the release script's tests.
 # Needs no secrets: no signing, no release, no device. Native MPV/FFmpeg libraries are not built here
 # (scripts/native/README.md), so the Media3 packages it builds hold none, and APK packaging and playback are
 # not covered.

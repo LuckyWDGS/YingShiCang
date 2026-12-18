@@ -31,6 +31,7 @@ android {
         // Optional copy of the releases asked before GitHub (UpdateMirror); empty means GitHub only.
         buildConfigField "String", "UPDATE_MIRROR_URL", groovy.json.JsonOutput.toJson(providers.gradleProperty("updateMirrorUrl").getOrElse(mirrorProps.getProperty("r2.publicUrl", "")).trim())
         buildConfigField "String", "LOG_UPLOAD_URL", groovy.json.JsonOutput.toJson(providers.gradleProperty("logUploadUrl").getOrElse(localProps.getProperty("ysc.logUploadUrl", "")))
+        buildConfigField "String", "LOG_UPLOAD_R2_URL", groovy.json.JsonOutput.toJson(providers.gradleProperty("logUploadR2Url").getOrElse(localProps.getProperty("ysc.logUploadR2Url", "")))
         javaCompileOptions {
             annotationProcessorOptions {
                 arguments = ["room.schemaLocation": "$projectDir/schemas".toString(), "eventBusIndex": "com.fongmi.android.tv.event.EventIndex"]

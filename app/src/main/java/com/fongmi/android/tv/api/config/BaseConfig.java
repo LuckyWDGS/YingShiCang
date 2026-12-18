@@ -165,6 +165,7 @@ abstract class BaseConfig {
             load(config);
             if (taskId.get() != id) return;
             DiagnosticLog.write(App.get(), "config_load", "type=" + logType() + " ms=" + (SystemClock.elapsedRealtime() - started) + " outcome=ok saved=" + !TextUtils.isEmpty(config.getNotice()) + (startedFromSaved() ? " first=saved" : "") + detail(false) + timing());
+            if (this instanceof VodConfig) com.fongmi.android.tv.maintenance.AutoLogUpload.configLoaded(true);
             if (config.equals(this.config)) config.update();
             App.post(() -> Notify.show(config.getNotice()));
             App.post(callback::success);
@@ -174,6 +175,7 @@ abstract class BaseConfig {
             if (taskId.get() != id) return;
             if (e instanceof com.fongmi.android.tv.diagnostics.StartupGuard.Paused) {
                 DiagnosticLog.write(App.get(), "config_load", "type=" + logType() + " ms=" + (SystemClock.elapsedRealtime() - started) + " outcome=paused_after_crashes");
+                if (this instanceof VodConfig) com.fongmi.android.tv.maintenance.AutoLogUpload.request(com.fongmi.android.tv.diagnostics.AutoUploadState.STARTUP_PAUSED);
                 App.post(() -> callback.error(App.get().getString(R.string.config_paused_after_crashes)));
                 return;
             }
@@ -181,6 +183,7 @@ abstract class BaseConfig {
             boolean unconfigured = TextUtils.isEmpty(config.getUrl());
             DiagnosticLog.write(App.get(), "config_load", "type=" + logType() + " ms=" + (SystemClock.elapsedRealtime() - started) + " outcome=" + (unconfigured ? "unconfigured" : e.getClass().getSimpleName()
                     + " kind=" + ConfigFailure.kind(e) + detail(true) + timing()));
+            if (!unconfigured && this instanceof VodConfig) com.fongmi.android.tv.maintenance.AutoLogUpload.configLoaded(false);
             if (TextUtils.isEmpty(config.getUrl())) App.post(() -> callback.error(""));
             else App.post(() -> callback.error(Notify.getError(R.string.error_config_get, e)));
         } finally {

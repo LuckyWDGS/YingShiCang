@@ -71,9 +71,62 @@ public final class DeviceReport {
         // Only whether DNS-over-HTTPS is on: its resolver address is a user setting and never reported.
         report.put("network", "doh=" + (com.fongmi.android.tv.setting.Setting.getDoh().isEmpty() ? "off" : "on"));
         report.put("notifications", androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled() ? "on" : "off");
+        report.put("install", install(context));
+        report.put("webview", webview());
+        report.put("uptime", "boot=" + android.os.SystemClock.elapsedRealtime() / 60_000 + "m");
         report.put("storage", storage(context));
         report.put("decoders", decoders());
         return report;
+    }
+
+    /**
+     * How this copy came (user 2026-12-17): the package name, the installer's package, the first 16 hex digits of the
+     * signing certificate's SHA-256 (a repackaged build signs with another key) and days since installed and updated.
+     */
+    static String install(Context context) {
+        StringBuilder text = new StringBuilder("package=").append(context.getPackageName());
+        try {
+            android.content.pm.PackageManager manager = context.getPackageManager();
+            String name = context.getPackageName();
+            String installer;
+            if (Build.VERSION.SDK_INT >= 30) installer = manager.getInstallSourceInfo(name).getInstallingPackageName();
+            else installer = manager.getInstallerPackageName(name);
+            text.append(" installer=").append(installer == null ? "none" : installer);
+            android.content.pm.Signature[] signatures;
+            if (Build.VERSION.SDK_INT >= 28) {
+                android.content.pm.SigningInfo signing = manager.getPackageInfo(name, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES).signingInfo;
+                signatures = signing == null ? null : signing.getApkContentsSigners();
+            } else {
+                signatures = manager.getPackageInfo(name, android.content.pm.PackageManager.GET_SIGNATURES).signatures;
+            }
+            text.append(" signer=").append(signatures == null || signatures.length == 0 ? "none" : digest(signatures[0].toByteArray()));
+            android.content.pm.PackageInfo info = manager.getPackageInfo(name, 0);
+            long now = System.currentTimeMillis();
+            text.append(" installedDays=").append((now - info.firstInstallTime) / 86_400_000L)
+                    .append(" updatedDays=").append((now - info.lastUpdateTime) / 86_400_000L);
+        } catch (Throwable unreadable) {
+            text.append(" error=").append(unreadable.getClass().getSimpleName());
+        }
+        return text.toString();
+    }
+
+    static String digest(byte[] certificate) throws java.security.NoSuchAlgorithmException {
+        byte[] hash = java.security.MessageDigest.getInstance("SHA-256").digest(certificate);
+        StringBuilder hex = new StringBuilder();
+        for (int i = 0; i < 8; i++) hex.append(String.format(Locale.ROOT, "%02x", hash[i] & 255));
+        return hex.toString();
+    }
+
+    /** The WebView in use (package and version): plugins and the danmaku search lean on it. */
+    static String webview() {
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                android.content.pm.PackageInfo info = android.webkit.WebView.getCurrentWebViewPackage();
+                if (info != null) return info.packageName + " " + info.versionName;
+            }
+        } catch (Throwable ignored) {
+        }
+        return "unknown";
     }
 
     /** Where the app's space goes (MB), so a growing cache can be traced to its source; sizes only, no names. */

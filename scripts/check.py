@@ -1,8 +1,9 @@
-"""Run the repeatable local regression checks: Gradle, the three service test roots, the release script's tests,
-and the size of AGENTS.md."""
+"""Run the repeatable local regression checks: Gradle, the three service test roots, the R2 log Worker's tests
+(Node), the release script's tests, and the size of AGENTS.md."""
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -37,7 +38,14 @@ def main():
                 [sys.executable, '-m', 'unittest', 'discover', '-s', 'service/aliyun_fc', '-v'],
                 [sys.executable, '-m', 'unittest', 'discover', '-s', 'service/update_mirror', '-v'],
                 [sys.executable, '-m', 'unittest', 'discover', '-s', 'scripts', '-v']]
+    # The R2 log receiver is a Cloudflare Worker (JavaScript); Node's own test runner, no packages.
+    node = shutil.which('node')
     failed = not agents_fits()
+    if node:
+        commands.append([node, '--test', 'service/r2_logs/worker.test.mjs'])
+    else:
+        print('Node.js not found: service/r2_logs/worker.test.mjs needs it (https://nodejs.org)')
+        failed = True
     for command in commands:
         result = subprocess.run(command, cwd=ROOT)
         failed |= result.returncode != 0

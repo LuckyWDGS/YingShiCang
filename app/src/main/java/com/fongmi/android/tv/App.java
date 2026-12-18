@@ -18,7 +18,7 @@ import com.fongmi.android.tv.diagnostics.MemorySignal;
 import com.fongmi.android.tv.diagnostics.StartupGuard;
 import com.fongmi.android.tv.diagnostics.PluginCrashGuard;
 import com.fongmi.android.tv.maintenance.CacheJanitor;
-import com.fongmi.android.tv.maintenance.CrashLogUpload;
+import com.fongmi.android.tv.maintenance.AutoLogUpload;
 import com.fongmi.hook.Hook;
 import com.github.catvod.Init;
 import com.google.gson.Gson;
@@ -94,7 +94,7 @@ public class App extends Application implements Application.ActivityLifecycleCal
         // Off the main thread: it asks the system how the last process ended. The main process only: preferences are its own.
         if (StartupGuard.mainProcess()) new Thread(com.fongmi.android.tv.api.loader.JarLoader::rememberDeaths, "plugin-deaths").start();
         DiagnosticLog.write(this, "app_start", BuildConfig.VERSION_NAME + "/" + BuildConfig.FLAVOR);
-        if (DiagnosticLog.crashMarker() != null) CrashLogUpload.schedule(this);
+        if (DiagnosticLog.crashMarker() != null) AutoLogUpload.schedule(this);
         CacheJanitor.schedule(this);
         Notify.createChannel();
         registerActivityLifecycleCallbacks(this);
