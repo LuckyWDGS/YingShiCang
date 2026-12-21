@@ -22,11 +22,13 @@ import androidx.media3.extractor.ExtractorsFactory;
 import androidx.media3.extractor.ts.TsExtractor;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.setting.PreloadSetting;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Path;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.Map;
 
 public class ExoMediaSourceFactory implements MediaSource.Factory {
@@ -112,7 +114,15 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
     @Override
     public MediaSource createMediaSource(@NonNull MediaItem mediaItem) {
         getHttpDataSourceFactory().setDefaultRequestProperties(ExoUtil.extractHeaders(mediaItem));
-        return defaultMediaSourceFactory.createMediaSource(mediaItem);
+        try {
+            return defaultMediaSourceFactory.createMediaSource(mediaItem);
+        } catch (IllegalStateException e) {
+            // A stream type whose Media3 module is not in the package fails as a playback error, not the app.
+            String module = MissingMediaModule.of(e);
+            if (module == null) throw e;
+            if (MissingMediaModule.first(module)) DiagnosticLog.write(App.get(), "playback_module_missing", "module=" + module);
+            return new UnplayableMediaSource(mediaItem, new IOException("Media3 module missing: " + module, e));
+        }
     }
 
     private ExtractorsFactory getExtractorsFactory() {
