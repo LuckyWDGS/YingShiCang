@@ -307,7 +307,12 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         sources.rows.add(group(R.string.setting_home_group_drive));
         // The plugin owns the logins: the panel says which drives are in, and OK opens the plugin's own window (user 2026-12-12).
         Row drive = link(R.string.setting_drive, R.string.setting_home_drive_hint, this::driveValue, this::openDriveLogin);
-        drive.text = () -> getString(DriveLoginEntry.available() ? R.string.setting_home_drive_hint : R.string.setting_home_drive_hint_status);
+        // Until the configuration has loaded its sources are not known: that is not a plugin without the window (#69).
+        drive.text = () -> getString(switch (DriveLoginEntry.state()) {
+            case PRESENT -> R.string.setting_home_drive_hint;
+            case LOADING -> R.string.setting_home_drive_hint_loading;
+            case ABSENT -> R.string.setting_home_drive_hint_status;
+        });
         sources.rows.add(drive.facts(this::driveFacts).status(() -> driveStatus));
 
         String[] engine = ResUtil.getStringArray(R.array.select_engine);
@@ -428,20 +433,24 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         return facts;
     }
 
-    /** The plugin shows its own window over this screen; the first call may wait for the plugin to load. */
+    /**
+     * The plugin shows its own window over this screen; the first call may wait for the plugin to load, and
+     * for the configuration when it has not loaded yet (#69).
+     */
     private void openDriveLogin() {
         if (driveOpening) return;
-        if (!DriveLoginEntry.available()) {
-            driveStatus = getString(R.string.setting_home_drive_no_entry);
-            return;
-        }
         driveOpening = true;
-        driveStatus = getString(R.string.setting_home_drive_opening);
+        driveStatus = getString(DriveLoginEntry.state() == DriveLoginEntry.State.LOADING ? R.string.setting_home_drive_waiting : R.string.setting_home_drive_opening);
         Task.executor().execute(() -> {
-            DriveLoginEntry.Outcome outcome = DriveLoginEntry.open();
+            DriveLoginEntry.Outcome outcome = DriveLoginEntry.open(() -> !isFinishing() && !isDestroyed());
             App.post(() -> {
                 driveOpening = false;
-                driveStatus = outcome == DriveLoginEntry.Outcome.SHOWN ? "" : getString(outcome == DriveLoginEntry.Outcome.FAILED ? R.string.setting_home_drive_failed : R.string.setting_home_drive_no_entry);
+                driveStatus = switch (outcome) {
+                    case SHOWN, LEFT -> "";
+                    case FAILED -> getString(R.string.setting_home_drive_failed);
+                    case NOT_READY -> getString(R.string.setting_home_drive_not_ready);
+                    case NO_SITE, NO_ENTRY -> getString(R.string.setting_home_drive_no_entry);
+                };
                 if (!isFinishing() && !isDestroyed()) refresh();
             });
         });
