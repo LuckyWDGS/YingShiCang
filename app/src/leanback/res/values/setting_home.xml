@@ -53,6 +53,11 @@
     <string name="setting_home_drive_opening">正在打开插件的登录窗口…</string>
     <string name="setting_home_drive_no_entry">当前配置的插件没有自己的登录窗口，请在播放网盘影片时扫码</string>
     <string name="setting_home_drive_failed">插件的登录窗口没有打开，请稍后再试</string>
+    <string name="setting_home_drive_hint_loading">配置还没有加载好，现在看不出片源插件有没有自己的登录窗口。按确认键会先等配置加载，再打开插件的登录窗口。下面的状态读自插件保存的登录，仅供参考。</string>
+    <string name="setting_home_drive_waiting">正在等配置加载，好了就打开插件的登录窗口…</string>
+    <string name="setting_home_drive_not_ready">配置还没有加载好，请回到主页等片源加载完再试</string>
+    <string name="setting_home_drive_hint_skipped">插件放登录窗口的片源（我的云盘）上次加载时让应用退出，已暂时跳过：三天后或插件包更新后再试，这期间打不开它的登录窗口。下面的状态读自插件保存的登录，仅供参考。</string>
+    <string name="setting_home_drive_skipped">我的云盘片源上次加载时让应用退出，已暂时跳过，三天后或插件包更新后再试</string>
 
     <string name="setting_home_group_player">播放器</string>
     <string name="setting_home_group_playing">播放时</string>
