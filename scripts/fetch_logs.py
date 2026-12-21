@@ -336,9 +336,27 @@ def retrace_tool():
     return tools[-1] if tools else None
 
 
+def expand(line):
+    """A one-line crash summary (uncaught) or ANR main-thread summary (anr_trace) as a stack trace retrace can read."""
+    stamp, event, summary = line.split("\t", 2)
+    if event == "anr_trace":
+        trace = summary.replace(" | waits=", "\nwaits=").replace(" holder=", "\nholder=").replace(" at ", "\n\tat ")
+        return f"# {stamp} ANR\n{trace}\n"
+    trace = summary.replace(" | caused by ", "\nCaused by: ").replace(" at ", "\n\tat ")
+    return f"# {stamp}\n{trace}\n"
+
+
+def traced(line):
+    """Java crashes, and ANRs whose main thread was read (from 3.7.6)."""
+    parts = line.split("\t", 2)
+    if len(parts) < 3:
+        return False
+    return parts[1] == "uncaught" or (parts[1] == "anr_trace" and " at " in parts[2])
+
+
 def retrace(log, version, info):
-    """Expand each one-line crash summary into a stack trace and run R8 retrace over it."""
-    crashes = [line for line in log.read_text(encoding="utf-8", errors="replace").splitlines() if "\tuncaught\t" in line]
+    """Expand each one-line crash or ANR summary into a stack trace and run R8 retrace over it."""
+    crashes = [line for line in log.read_text(encoding="utf-8", errors="replace").splitlines() if traced(line)]
     if not crashes:
         return
     flavor = "phone" if "mobile" in describe(info)[2] else "tv"
@@ -346,13 +364,9 @@ def retrace(log, version, info):
     tool = retrace_tool()
     if not mapping.is_file() or tool is None:
         reason = f"没有 {shown(mapping)}" if tool else "未找到 Android SDK 的 retrace"
-        print(f"  {len(crashes)} 条崩溃未还原：{reason}")
+        print(f"  {len(crashes)} 条崩溃或 ANR 未还原：{reason}")
         return
-    expanded = []
-    for line in crashes:
-        stamp, _, summary = line.split("\t", 2)
-        trace = summary.replace(" | caused by ", "\nCaused by: ").replace(" at ", "\n\tat ")
-        expanded.append(f"# {stamp}\n{trace}\n")
+    expanded = [expand(line) for line in crashes]
     raw = log.with_suffix(".crash.txt")
     raw.write_text("\n".join(expanded), encoding="utf-8")
     result = subprocess.run([str(tool), str(mapping), str(raw)], capture_output=True, text=True,
@@ -362,7 +376,7 @@ def retrace(log, version, info):
         return
     out = log.with_suffix(".retraced.log")
     out.write_text(result.stdout, encoding="utf-8")
-    print(f"  {len(crashes)} 条崩溃已还原 -> {shown(out)}")
+    print(f"  {len(crashes)} 条崩溃或 ANR 已还原 -> {shown(out)}")
 
 
 def main():

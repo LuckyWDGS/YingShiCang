@@ -56,3 +56,21 @@ class ListingTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetraceInputTest(unittest.TestCase):
+    def test_crashes_and_read_anrs_become_stack_traces(self):
+        crash = "2026-12-19T23:42:01.555Z\tuncaught\tjava.lang.IllegalStateException: x at a.b(r8-map-id-1:3) | caused by java.io.IOException: y at c.d(r8-map-id-1:4)"
+        anr = ("2026-12-21T01:00:00.000Z\tanr_trace\tkind=Input_dispatching_timed_out state=Blocked at a.b(r8-map-id-1:3)"
+               " | waits=com.example.Store holder=Native at c.d(r8-map-id-1:4)")
+        self.assertTrue(fetch_logs.traced(crash))
+        self.assertTrue(fetch_logs.traced(anr))
+        self.assertFalse(fetch_logs.traced("2026-12-21T01:00:00.000Z\tanr_trace\tnone"))
+        self.assertFalse(fetch_logs.traced("2026-12-21T01:00:00.000Z\tanr_trace\tunreadable IOException"))
+        self.assertFalse(fetch_logs.traced("2026-12-21T01:00:00.000Z\tcrash_context\treason=6 idle=1ms"))
+        self.assertEqual(fetch_logs.expand(crash),
+                         "# 2026-12-19T23:42:01.555Z\njava.lang.IllegalStateException: x\n\tat a.b(r8-map-id-1:3)\n"
+                         "Caused by: java.io.IOException: y\n\tat c.d(r8-map-id-1:4)\n")
+        self.assertEqual(fetch_logs.expand(anr),
+                         "# 2026-12-21T01:00:00.000Z ANR\nkind=Input_dispatching_timed_out state=Blocked\n\tat a.b(r8-map-id-1:3)\n"
+                         "waits=com.example.Store\nholder=Native\n\tat c.d(r8-map-id-1:4)\n")
