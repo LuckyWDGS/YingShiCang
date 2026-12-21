@@ -21922,19 +21922,36 @@ index e2d4120..c2d2f79 100644
        ImmutableList<RtspMediaTrack> tracks = buildTrackList(response, uri);
        if (tracks.isEmpty()) {
 diff --git a/libraries/exoplayer_rtsp/src/main/java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java b/libraries/exoplayer_rtsp/src/main/java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java
-index 587b005..ff16dd5 100644
+index 587b005..a272ea4 100644
 --- a/libraries/exoplayer_rtsp/src/main/java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java
 +++ b/libraries/exoplayer_rtsp/src/main/java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java
-@@ -87,6 +87,8 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -53,10 +53,12 @@ import androidx.media3.extractor.ExtractorOutput;
+ import androidx.media3.extractor.SeekMap;
+ import androidx.media3.extractor.TrackOutput;
+ import com.google.common.collect.ImmutableList;
++import com.google.common.primitives.Ints;
+ import java.io.IOException;
+ import java.net.BindException;
+ import java.util.ArrayList;
+ import java.util.List;
++import java.util.concurrent.CopyOnWriteArrayList;
+ import javax.net.SocketFactory;
+ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+ 
+@@ -87,6 +89,12 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
  
    private @MonotonicNonNull Callback callback;
    private @MonotonicNonNull ImmutableList<TrackGroup> trackGroups;
-+  @Nullable private ImmutableList<RtspLoaderWrapper> flatWrappers;
-+  @Nullable private ImmutableList<SampleQueue> flatSampleQueues;
++  // For each track group: where its wrapper is in rtspLoaderWrappers, and which queue of that wrapper holds it (0 its
++  // own sample queue, j + 1 its extra queue j). Positions, not the wrappers and queues there at preparation:
++  // retryWithRtpTcp replaces every wrapper (same positions, new queues), and reading the replaced, canceled queues
++  // ended the playback at once (YingShiCang, 2026-12-20).
++  @Nullable private int[] trackGroupWrapperIndices;
++  @Nullable private int[] trackGroupQueueIndices;
    @Nullable private IOException preparationError;
    @Nullable private RtspPlaybackException playbackException;
  
-@@ -97,7 +99,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -97,7 +105,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
    private boolean notifyDiscontinuity;
    private boolean released;
    private boolean prepared;
@@ -21943,7 +21960,7 @@ index 587b005..ff16dd5 100644
    private int portBindingRetryCount;
    private boolean isUsingRtpTcp;
  
-@@ -119,7 +121,8 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -119,7 +127,8 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
        Listener listener,
        String userAgent,
        SocketFactory socketFactory,
@@ -21953,7 +21970,7 @@ index 587b005..ff16dd5 100644
      this.allocator = allocator;
      this.rtpDataChannelFactory = rtpDataChannelFactory;
      this.listener = listener;
-@@ -133,7 +136,8 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -133,7 +142,8 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
              /* userAgent= */ userAgent,
              /* uri= */ uri,
              socketFactory,
@@ -21963,7 +21980,7 @@ index 587b005..ff16dd5 100644
      rtspLoaderWrappers = new ArrayList<>();
      selectedLoadInfos = new ArrayList<>();
  
-@@ -207,7 +211,13 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -207,7 +217,13 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
  
        TrackGroup trackGroup = selection.getTrackGroup();
        int trackGroupIndex = checkNotNull(trackGroups).indexOf(trackGroup);
@@ -21971,14 +21988,14 @@ index 587b005..ff16dd5 100644
 +      if (trackGroupIndex == C.INDEX_UNSET) {
 +        continue;
 +      }
-+      RtpLoadInfo loadInfo = checkNotNull(flatWrappers).get(trackGroupIndex).loadInfo;
++      RtpLoadInfo loadInfo = wrapperOf(trackGroupIndex).loadInfo;
 +      if (!selectedLoadInfos.contains(loadInfo)) {
 +        selectedLoadInfos.add(loadInfo);
 +      }
  
        // Find the sampleStreamWrapper that contains this track group.
        if (trackGroups.contains(trackGroup)) {
-@@ -227,7 +237,6 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -227,7 +243,6 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
        }
      }
  
@@ -21986,7 +22003,7 @@ index 587b005..ff16dd5 100644
      if (positionUs != 0) {
        // Track selection is performed only once in RTSP streams.
        requestedSeekPositionUs = positionUs;
-@@ -248,6 +257,12 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -248,6 +263,12 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
        RtspLoaderWrapper loaderWrapper = rtspLoaderWrappers.get(i);
        if (!loaderWrapper.canceled) {
          loaderWrapper.sampleQueue.discardTo(positionUs, toKeyframe, /* stopAtReadPosition= */ true);
@@ -21999,28 +22016,37 @@ index 587b005..ff16dd5 100644
        }
      }
    }
-@@ -390,7 +405,10 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -390,7 +411,12 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
    // SampleStream methods.
  
    /* package */ boolean isReady(int trackGroupIndex) {
 -    return !suppressRead() && rtspLoaderWrappers.get(trackGroupIndex).isSampleQueueReady();
-+    ImmutableList<SampleQueue> queues = checkNotNull(flatSampleQueues);
-+    ImmutableList<RtspLoaderWrapper> wrappers = checkNotNull(flatWrappers);
-+    return !suppressRead()
-+        && queues.get(trackGroupIndex).isReady(wrappers.get(trackGroupIndex).canceled);
++    if (suppressRead()) {
++      return false;
++    }
++    boolean loadingFinished = wrapperOf(trackGroupIndex).canceled;
++    @Nullable SampleQueue queue = sampleQueueOf(trackGroupIndex);
++    return queue == null ? loadingFinished : queue.isReady(loadingFinished);
    }
  
    @ReadDataResult
-@@ -402,14 +420,23 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -402,14 +428,51 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
      if (suppressRead()) {
        return C.RESULT_NOTHING_READ;
      }
 -    return rtspLoaderWrappers.get(sampleQueueIndex).read(formatHolder, buffer, readFlags);
-+    ImmutableList<SampleQueue> queues = checkNotNull(flatSampleQueues);
-+    ImmutableList<RtspLoaderWrapper> wrappers = checkNotNull(flatWrappers);
-+    return queues
-+        .get(sampleQueueIndex)
-+        .read(formatHolder, buffer, readFlags, wrappers.get(sampleQueueIndex).canceled);
++    boolean loadingFinished = wrapperOf(sampleQueueIndex).canceled;
++    @Nullable SampleQueue queue = sampleQueueOf(sampleQueueIndex);
++    if (queue == null) {
++      // The wrapper's extractor has not made this queue (yet): nothing to read, or the end once loading finished.
++      if (!loadingFinished) {
++        return C.RESULT_NOTHING_READ;
++      }
++      buffer.setFlags(C.BUFFER_FLAG_END_OF_STREAM);
++      buffer.timeUs = C.TIME_END_OF_SOURCE;
++      return C.RESULT_BUFFER_READ;
++    }
++    return queue.read(formatHolder, buffer, readFlags, loadingFinished);
    }
  
    /* package */ int skipData(int sampleQueueIndex, long positionUs) {
@@ -22028,52 +22054,73 @@ index 587b005..ff16dd5 100644
        return C.RESULT_NOTHING_READ;
      }
 -    return rtspLoaderWrappers.get(sampleQueueIndex).skipData(positionUs);
-+    ImmutableList<SampleQueue> queues = checkNotNull(flatSampleQueues);
-+    ImmutableList<RtspLoaderWrapper> wrappers = checkNotNull(flatWrappers);
-+    SampleQueue queue = queues.get(sampleQueueIndex);
-+    int skipCount = queue.getSkipCount(positionUs, wrappers.get(sampleQueueIndex).canceled);
++    @Nullable SampleQueue queue = sampleQueueOf(sampleQueueIndex);
++    if (queue == null) {
++      return 0;
++    }
++    int skipCount = queue.getSkipCount(positionUs, wrapperOf(sampleQueueIndex).canceled);
 +    queue.skip(skipCount);
 +    return skipCount;
++  }
++
++  /** The wrapper loading the track group at {@code trackGroupIndex} now. */
++  private RtspLoaderWrapper wrapperOf(int trackGroupIndex) {
++    return rtspLoaderWrappers.get(checkNotNull(trackGroupWrapperIndices)[trackGroupIndex]);
++  }
++
++  /**
++   * The sample queue of the track group at {@code trackGroupIndex} in its wrapper now, or null when that is an extra
++   * queue the wrapper's extractor has not made yet (a wrapper put in by retryWithRtpTcp, before its first packet).
++   */
++  @Nullable
++  private SampleQueue sampleQueueOf(int trackGroupIndex) {
++    RtspLoaderWrapper wrapper = wrapperOf(trackGroupIndex);
++    int queue = checkNotNull(trackGroupQueueIndices)[trackGroupIndex];
++    if (queue == 0) {
++      return wrapper.sampleQueue;
++    }
++    List<SampleQueue> extras = wrapper.extraSampleQueues;
++    return queue - 1 < extras.size() ? extras.get(queue - 1) : null;
    }
  
    private boolean suppressRead() {
-@@ -442,13 +469,33 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -440,15 +503,31 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+       return;
+     }
  
-     // Make sure all sample queues have got format assigned.
+-    // Make sure all sample queues have got format assigned.
++    // One track group for each sample queue of each wrapper, its own queue first, once every queue has its format. One
++    // pass over a copy of each wrapper's queues: the loading thread may add extra queues meanwhile.
++    ImmutableList.Builder<TrackGroup> groups = new ImmutableList.Builder<>();
++    List<Integer> wrapperIndices = new ArrayList<>();
++    List<Integer> queueIndices = new ArrayList<>();
      for (int i = 0; i < rtspLoaderWrappers.size(); i++) {
 -      if (rtspLoaderWrappers.get(i).sampleQueue.getUpstreamFormat() == null) {
+-        return;
 +      RtspLoaderWrapper w = rtspLoaderWrappers.get(i);
-+      if (w.sampleQueue.getUpstreamFormat() == null) {
-         return;
-       }
-+      for (int j = 0; j < w.extraSampleQueues.size(); j++) {
-+        if (w.extraSampleQueues.get(j).getUpstreamFormat() == null) {
++      List<SampleQueue> queues = new ArrayList<>();
++      queues.add(w.sampleQueue);
++      queues.addAll(w.extraSampleQueues);
++      for (int j = 0; j < queues.size(); j++) {
++        @Nullable Format format = queues.get(j).getUpstreamFormat();
++        if (format == null) {
 +          return;
 +        }
-+      }
++        groups.add(new TrackGroup(Integer.toString(wrapperIndices.size()), format));
++        wrapperIndices.add(i);
++        queueIndices.add(j);
+       }
      }
  
      prepared = true;
 -    trackGroups = buildTrackGroups(ImmutableList.copyOf(rtspLoaderWrappers));
-+    ImmutableList<RtspLoaderWrapper> wrapperSnapshot = ImmutableList.copyOf(rtspLoaderWrappers);
-+    trackGroups = buildTrackGroups(wrapperSnapshot);
-+    ImmutableList.Builder<SampleQueue> queuesBuilder = new ImmutableList.Builder<>();
-+    ImmutableList.Builder<RtspLoaderWrapper> wrappersBuilder = new ImmutableList.Builder<>();
-+    for (int i = 0; i < wrapperSnapshot.size(); i++) {
-+      RtspLoaderWrapper w = wrapperSnapshot.get(i);
-+      queuesBuilder.add(w.sampleQueue);
-+      wrappersBuilder.add(w);
-+      for (int j = 0; j < w.extraSampleQueues.size(); j++) {
-+        queuesBuilder.add(w.extraSampleQueues.get(j));
-+        wrappersBuilder.add(w);
-+      }
-+    }
-+    flatSampleQueues = queuesBuilder.build();
-+    flatWrappers = wrappersBuilder.build();
++    trackGroups = groups.build();
++    trackGroupWrapperIndices = Ints.toArray(wrapperIndices);
++    trackGroupQueueIndices = Ints.toArray(queueIndices);
      checkNotNull(callback).onPrepared(/* mediaPeriod= */ this);
    }
  
-@@ -465,16 +512,29 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -465,16 +544,29 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
          return false;
        }
      }
@@ -22104,29 +22151,23 @@ index 587b005..ff16dd5 100644
        rtspClient.setupSelectedTracks(selectedLoadInfos);
      }
    }
-@@ -489,12 +549,18 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
-   private static ImmutableList<TrackGroup> buildTrackGroups(
-       ImmutableList<RtspLoaderWrapper> rtspLoaderWrappers) {
-     ImmutableList.Builder<TrackGroup> listBuilder = new ImmutableList.Builder<>();
--    SampleQueue sampleQueue;
-+    int groupId = 0;
-     for (int i = 0; i < rtspLoaderWrappers.size(); i++) {
--      sampleQueue = rtspLoaderWrappers.get(i).sampleQueue;
-+      RtspLoaderWrapper w = rtspLoaderWrappers.get(i);
-       listBuilder.add(
-           new TrackGroup(
--              /* id= */ Integer.toString(i), checkNotNull(sampleQueue.getUpstreamFormat())));
-+              Integer.toString(groupId++), checkNotNull(w.sampleQueue.getUpstreamFormat())));
-+      for (int j = 0; j < w.extraSampleQueues.size(); j++) {
-+        listBuilder.add(
-+            new TrackGroup(
-+                Integer.toString(groupId++),
-+                checkNotNull(w.extraSampleQueues.get(j).getUpstreamFormat())));
-+      }
+@@ -486,31 +578,25 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
      }
-     return listBuilder.build();
    }
-@@ -502,15 +568,22 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+ 
+-  private static ImmutableList<TrackGroup> buildTrackGroups(
+-      ImmutableList<RtspLoaderWrapper> rtspLoaderWrappers) {
+-    ImmutableList.Builder<TrackGroup> listBuilder = new ImmutableList.Builder<>();
+-    SampleQueue sampleQueue;
+-    for (int i = 0; i < rtspLoaderWrappers.size(); i++) {
+-      sampleQueue = rtspLoaderWrappers.get(i).sampleQueue;
+-      listBuilder.add(
+-          new TrackGroup(
+-              /* id= */ Integer.toString(i), checkNotNull(sampleQueue.getUpstreamFormat())));
+-    }
+-    return listBuilder.build();
+-  }
+-
    // All interactions are on the loading thread
    private final class ExtractorOutputImpl implements ExtractorOutput {
  
@@ -22153,7 +22194,7 @@ index 587b005..ff16dd5 100644
      }
  
      @Override
-@@ -524,6 +597,11 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -524,6 +610,11 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
      }
    }
  
@@ -22165,7 +22206,7 @@ index 587b005..ff16dd5 100644
    private final class InternalListener
        implements Loader.Callback<RtpDataLoadable>,
            UpstreamFormatChangedListener,
-@@ -685,6 +763,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -685,6 +776,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
          RtspLoaderWrapper loaderWrapper =
              new RtspLoaderWrapper(rtspMediaTrack, /* trackId= */ i, rtpDataChannelFactory);
          rtspLoaderWrappers.add(loaderWrapper);
@@ -22173,7 +22214,7 @@ index 587b005..ff16dd5 100644
          loaderWrapper.startLoading();
        }
  
-@@ -700,6 +779,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -700,6 +792,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
    private void retryWithRtpTcp() {
      // Retry should only run once.
      isUsingRtpTcp = true;
@@ -22181,7 +22222,7 @@ index 587b005..ff16dd5 100644
  
      rtspClient.retryWithRtpTcp();
  
-@@ -786,6 +866,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -786,6 +879,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
  
      private final Loader loader;
      private final SampleQueue sampleQueue;
@@ -22189,19 +22230,20 @@ index 587b005..ff16dd5 100644
      private boolean canceled;
      private boolean released;
  
-@@ -798,7 +879,10 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -798,7 +892,11 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
          RtspMediaTrack mediaTrack, int trackId, RtpDataChannel.Factory rtpDataChannelFactory) {
        loader = new Loader("ExoPlayer:RtspMediaPeriod:RtspLoaderWrapper " + trackId);
        sampleQueue = SampleQueue.createWithoutDrm(allocator);
 -      loadInfo = new RtpLoadInfo(mediaTrack, trackId, sampleQueue, rtpDataChannelFactory);
-+      extraSampleQueues = new ArrayList<>();
++      // Added to on the loading thread (the extractor's tracks), read on the playback thread.
++      extraSampleQueues = new CopyOnWriteArrayList<>();
 +      loadInfo =
 +          new RtpLoadInfo(
 +              mediaTrack, trackId, sampleQueue, extraSampleQueues, rtpDataChannelFactory);
        sampleQueue.setUpstreamFormatChangeListener(internalListener);
      }
  
-@@ -807,7 +891,14 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -807,7 +905,14 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
       * has been queued.
       */
      public long getBufferedPositionUs() {
@@ -22217,7 +22259,7 @@ index 587b005..ff16dd5 100644
      }
  
      /** Starts loading. */
-@@ -816,21 +907,6 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -816,21 +921,6 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
            loadInfo.loadable, /* callback= */ internalListener, /* defaultMinRetryCount= */ 0);
      }
  
@@ -22239,7 +22281,7 @@ index 587b005..ff16dd5 100644
      /** Cancels loading. */
      public void cancelLoad() {
        if (!canceled) {
-@@ -856,6 +932,10 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -856,6 +946,10 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
          loadInfo.loadable.resetForSeek();
          sampleQueue.reset();
          sampleQueue.setStartTimeUs(positionUs);
@@ -22250,7 +22292,7 @@ index 587b005..ff16dd5 100644
        }
      }
  
-@@ -866,6 +946,9 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -866,6 +960,9 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
        }
        loader.release();
        sampleQueue.release();
@@ -22260,7 +22302,7 @@ index 587b005..ff16dd5 100644
        released = true;
      }
    }
-@@ -883,7 +966,8 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -883,7 +980,8 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
      public RtpLoadInfo(
          RtspMediaTrack mediaTrack,
          int trackId,
@@ -22270,7 +22312,7 @@ index 587b005..ff16dd5 100644
          RtpDataChannel.Factory rtpDataChannelFactory) {
        this.mediaTrack = mediaTrack;
  
-@@ -903,12 +987,20 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+@@ -903,12 +1001,20 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
              maybeSetupTracks();
            };
  
@@ -22903,6 +22945,220 @@ index 0000000..d9391b0
 +    }
 +  }
 +}
+diff --git a/libraries/exoplayer_rtsp/src/test/java/androidx/media3/exoplayer/rtsp/RtspClientTest.java b/libraries/exoplayer_rtsp/src/test/java/androidx/media3/exoplayer/rtsp/RtspClientTest.java
+index ef260f5..31fb300 100644
+--- a/libraries/exoplayer_rtsp/src/test/java/androidx/media3/exoplayer/rtsp/RtspClientTest.java
++++ b/libraries/exoplayer_rtsp/src/test/java/androidx/media3/exoplayer/rtsp/RtspClientTest.java
+@@ -149,7 +149,8 @@ public final class RtspClientTest {
+             /* userAgent= */ "ExoPlayer:RtspClientTest",
+             RtspTestUtils.getTestUri(rtspServer.startAndGetPortNumber()),
+             socketFactory,
+-            /* debugLoggingEnabled= */ false);
++            /* debugLoggingEnabled= */ false,
++            /* overrideRange= */ null);
+     rtspClient.start();
+     RobolectricUtil.runMainLooperUntil(() -> tracksInSession.get() != null);
+ 
+@@ -195,7 +196,8 @@ public final class RtspClientTest {
+             /* userAgent= */ "ExoPlayer:RtspClientTest",
+             RtspTestUtils.getTestUri(rtspServer.startAndGetPortNumber()),
+             SocketFactory.getDefault(),
+-            /* debugLoggingEnabled= */ false);
++            /* debugLoggingEnabled= */ false,
++            /* overrideRange= */ null);
+     rtspClient.start();
+     RobolectricUtil.runMainLooperUntil(() -> tracksInSession.get() != null);
+ 
+@@ -247,7 +249,8 @@ public final class RtspClientTest {
+             /* userAgent= */ "ExoPlayer:RtspClientTest",
+             RtspTestUtils.getTestUri(rtspServer.startAndGetPortNumber()),
+             SocketFactory.getDefault(),
+-            /* debugLoggingEnabled= */ false);
++            /* debugLoggingEnabled= */ false,
++            /* overrideRange= */ null);
+     rtspClient.start();
+     RobolectricUtil.runMainLooperUntil(() -> tracksInSession.get() != null);
+ 
+@@ -291,7 +294,8 @@ public final class RtspClientTest {
+             /* userAgent= */ "ExoPlayer:RtspClientTest",
+             RtspTestUtils.getTestUri(rtspServer.startAndGetPortNumber()),
+             SocketFactory.getDefault(),
+-            /* debugLoggingEnabled= */ false);
++            /* debugLoggingEnabled= */ false,
++            /* overrideRange= */ null);
+     rtspClient.start();
+     RobolectricUtil.runMainLooperUntil(() -> tracksInSession.get() != null);
+ 
+@@ -338,7 +342,8 @@ public final class RtspClientTest {
+             /* userAgent= */ "ExoPlayer:RtspClientTest",
+             RtspTestUtils.getTestUri(rtspServer.startAndGetPortNumber()),
+             SocketFactory.getDefault(),
+-            /* debugLoggingEnabled= */ false);
++            /* debugLoggingEnabled= */ false,
++            /* overrideRange= */ null);
+     rtspClient.start();
+     RobolectricUtil.runMainLooperUntil(() -> failureMessage.get() != null);
+ 
+@@ -387,7 +392,8 @@ public final class RtspClientTest {
+             /* userAgent= */ "ExoPlayer:RtspClientTest",
+             RtspTestUtils.getTestUri(rtspServer.startAndGetPortNumber()),
+             SocketFactory.getDefault(),
+-            /* debugLoggingEnabled= */ false);
++            /* debugLoggingEnabled= */ false,
++            /* overrideRange= */ null);
+     rtspClient.start();
+ 
+     RobolectricUtil.runMainLooperUntil(timelineRequestFailed::get);
+@@ -451,7 +457,8 @@ public final class RtspClientTest {
+             /* userAgent= */ "ExoPlayer:RtspClientTest",
+             RtspTestUtils.getTestUri(rtspServer.startAndGetPortNumber()),
+             SocketFactory.getDefault(),
+-            /* debugLoggingEnabled= */ false);
++            /* debugLoggingEnabled= */ false,
++            /* overrideRange= */ null);
+     rtspClient.start();
+ 
+     RobolectricUtil.runMainLooperUntil(timelineRequestFailed::get);
+@@ -524,7 +531,8 @@ public final class RtspClientTest {
+             /* userAgent= */ "ExoPlayer:RtspClientTest",
+             RtspTestUtils.getTestUri(rtspServer.startAndGetPortNumber()),
+             SocketFactory.getDefault(),
+-            /* debugLoggingEnabled= */ false);
++            /* debugLoggingEnabled= */ false,
++            /* overrideRange= */ null);
+     rtspClient.start();
+ 
+     RobolectricUtil.runMainLooperUntil(timelineRequestFailed::get);
+diff --git a/libraries/exoplayer_rtsp/src/test/java/androidx/media3/exoplayer/rtsp/RtspMediaPeriodTest.java b/libraries/exoplayer_rtsp/src/test/java/androidx/media3/exoplayer/rtsp/RtspMediaPeriodTest.java
+index 2c54d3a..925b54e 100644
+--- a/libraries/exoplayer_rtsp/src/test/java/androidx/media3/exoplayer/rtsp/RtspMediaPeriodTest.java
++++ b/libraries/exoplayer_rtsp/src/test/java/androidx/media3/exoplayer/rtsp/RtspMediaPeriodTest.java
+@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicReference;
+ import javax.net.SocketFactory;
+ import org.junit.After;
+ import org.junit.Before;
++import org.junit.Ignore;
+ import org.junit.Test;
+ import org.junit.runner.RunWith;
+ 
+@@ -92,7 +93,8 @@ public final class RtspMediaPeriodTest {
+             /* listener= */ timing -> refreshedSourceDurationMs.set(timing.getDurationMs()),
+             /* userAgent= */ "ExoPlayer:RtspPeriodTest",
+             /* socketFactory= */ SocketFactory.getDefault(),
+-            /* debugLoggingEnabled= */ false);
++            /* debugLoggingEnabled= */ false,
++            /* overrideRange= */ null);
+ 
+     mediaPeriod.prepare(mediaPeriodCallback, /* positionUs= */ 0);
+     RobolectricUtil.runMainLooperUntil(() -> trackGroupAtomicReference.get() != null);
+@@ -119,7 +121,8 @@ public final class RtspMediaPeriodTest {
+             /* listener= */ timing -> refreshedSourceDurationMs.set(timing.getDurationMs()),
+             /* userAgent= */ "ExoPlayer:RtspPeriodTest",
+             /* socketFactory= */ SocketFactory.getDefault(),
+-            /* debugLoggingEnabled= */ false);
++            /* debugLoggingEnabled= */ false,
++            /* overrideRange= */ null);
+ 
+     mediaPeriod.prepare(mediaPeriodCallback, /* positionUs= */ 0);
+     RobolectricUtil.runMainLooperUntil(() -> trackGroupAtomicReference.get() != null);
+@@ -143,11 +146,15 @@ public final class RtspMediaPeriodTest {
+             /* listener= */ timing -> {},
+             /* userAgent= */ "ExoPlayer:RtspPeriodTest",
+             /* socketFactory= */ SocketFactory.getDefault(),
+-            /* debugLoggingEnabled= */ false);
++            /* debugLoggingEnabled= */ false,
++            /* overrideRange= */ null);
+ 
+     assertThat(mediaPeriod.isLoading()).isFalse();
+   }
+ 
++  // The FongMi overlay sets up every track as soon as the session is described, before any track
++  // selection (RtspMediaPeriod.onSessionTimelineUpdated), so a prepared period may be loading.
++  @Ignore("Upstream behaviour the FongMi overlay changed on purpose")
+   @Test
+   public void isLoading_afterPrepare_returnsFalse() throws Exception {
+     rtspServer =
+@@ -164,7 +171,8 @@ public final class RtspMediaPeriodTest {
+             /* listener= */ timing -> {},
+             /* userAgent= */ "ExoPlayer:RtspPeriodTest",
+             /* socketFactory= */ SocketFactory.getDefault(),
+-            /* debugLoggingEnabled= */ false);
++            /* debugLoggingEnabled= */ false,
++            /* overrideRange= */ null);
+ 
+     mediaPeriod.prepare(mediaPeriodCallback, /* positionUs= */ 0);
+     RobolectricUtil.runMainLooperUntil(() -> trackGroupAtomicReference.get() != null);
+@@ -189,7 +197,8 @@ public final class RtspMediaPeriodTest {
+             /* listener= */ timing -> {},
+             /* userAgent= */ "ExoPlayer:RtspPeriodTest",
+             /* socketFactory= */ SocketFactory.getDefault(),
+-            /* debugLoggingEnabled= */ false);
++            /* debugLoggingEnabled= */ false,
++            /* overrideRange= */ null);
+     mediaPeriod.prepare(mediaPeriodCallback, /* positionUs= */ 0);
+     RobolectricUtil.runMainLooperUntil(() -> trackGroupAtomicReference.get() != null);
+ 
+diff --git a/libraries/exoplayer_rtsp/src/test/java/androidx/media3/exoplayer/rtsp/RtspPlaybackTest.java b/libraries/exoplayer_rtsp/src/test/java/androidx/media3/exoplayer/rtsp/RtspPlaybackTest.java
+index 2fcd3d4..bd2c19d 100644
+--- a/libraries/exoplayer_rtsp/src/test/java/androidx/media3/exoplayer/rtsp/RtspPlaybackTest.java
++++ b/libraries/exoplayer_rtsp/src/test/java/androidx/media3/exoplayer/rtsp/RtspPlaybackTest.java
+@@ -184,6 +184,47 @@ public final class RtspPlaybackTest {
+     DumpFileAsserts.assertOutput(applicationContext, playbackOutput, "playbackdumps/rtsp/aac.dump");
+   }
+ 
++  @Test
++  public void prepare_withUdpRefusedAfterTracksSelected_fallsbackToTcpAndPlaysUntilEnd()
++      throws Exception {
++    // The server answers the UDP SETUP late, so the period is prepared and its tracks selected
++    // before it moves to TCP, as with a real server on a network. The FongMi overlay's period kept
++    // reading the replaced UDP sample queue then, and the playback ended at once (YingShiCang,
++    // 2026-12-20).
++    FakeTcpDataSourceRtpDataChannel fakeTcpRtpDataChannel = new FakeTcpDataSourceRtpDataChannel();
++    RtpDataChannel.Factory rtpTcpDataChannelFactory = (trackId) -> fakeTcpRtpDataChannel;
++    ResponseProviderSupportingOnlyTcp responseProvider =
++        new ResponseProviderSupportingOnlyTcp(
++            clock, ImmutableList.of(aacRtpPacketStreamDump), fakeTcpRtpDataChannel) {
++          @Override
++          public RtspResponse getSetupResponse(Uri requestedUri, RtspHeaders headers) {
++            if (!checkNotNull(headers.get(RtspHeaders.TRANSPORT)).contains("TCP")) {
++              try {
++                Thread.sleep(500);
++              } catch (InterruptedException e) {
++                Thread.currentThread().interrupt();
++              }
++            }
++            return super.getSetupResponse(requestedUri, headers);
++          }
++        };
++    ForwardingRtpDataChannelFactory forwardingRtpDataChannelFactory =
++        new ForwardingRtpDataChannelFactory(
++            new UdpDataSourceRtpDataChannelFactory(DEFAULT_TIMEOUT_MS), rtpTcpDataChannelFactory);
++    rtspServer = new RtspServer(responseProvider);
++    ExoPlayer player =
++        createExoPlayer(rtspServer.startAndGetPortNumber(), forwardingRtpDataChannelFactory);
++
++    PlaybackOutput playbackOutput = PlaybackOutput.register(player, capturingRenderersFactory);
++    player.prepare();
++    player.play();
++    TestPlayerRunHelper.runUntilPlaybackState(player, Player.STATE_ENDED);
++    player.release();
++
++    assertThat(responseProvider.getDumpsForSetUpTracks()).containsExactly(aacRtpPacketStreamDump);
++    DumpFileAsserts.assertOutput(applicationContext, playbackOutput, "playbackdumps/rtsp/aac.dump");
++  }
++
+   @Test
+   public void prepare_withUdpUnsupportedWithoutFallback_throwsRtspPlaybackException()
+       throws Exception {
+@@ -415,7 +456,7 @@ public final class RtspPlaybackTest {
+     }
+   }
+ 
+-  private static final class ResponseProviderSupportingOnlyTcp extends ResponseProvider {
++  private static class ResponseProviderSupportingOnlyTcp extends ResponseProvider {
+ 
+     /**
+      * Creates a new instance.
 diff --git a/libraries/exoplayer_smoothstreaming/src/main/java/androidx/media3/exoplayer/smoothstreaming/DefaultSsChunkSource.java b/libraries/exoplayer_smoothstreaming/src/main/java/androidx/media3/exoplayer/smoothstreaming/DefaultSsChunkSource.java
 index 93e13d7..6bce5cd 100644
 --- a/libraries/exoplayer_smoothstreaming/src/main/java/androidx/media3/exoplayer/smoothstreaming/DefaultSsChunkSource.java
