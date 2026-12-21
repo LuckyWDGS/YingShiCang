@@ -67,6 +67,11 @@ public class BaseLoader {
         return api != null && !isPy(api) && !isJs(api) && isCsp(api) && jarLoader.knownMissing(key, api, ext, jar);
     }
 
+    /** A plugin source left out because making its class ended the process last time (JarLoader.knownLethal). */
+    public boolean knownLethal(String key, String api, String ext, String jar) {
+        return api != null && !isPy(api) && !isJs(api) && isCsp(api) && jarLoader.knownLethal(key, api, ext, jar);
+    }
+
     /** An already initialized spider for this site, or null when it still has to be loaded. */
     public Spider cachedSpider(String key, String api, String ext, String jar) {
         if (isPy(api)) return pyLoader.cachedSpider(key, api, ext);

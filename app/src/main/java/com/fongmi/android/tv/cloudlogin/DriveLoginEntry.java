@@ -42,10 +42,14 @@ public final class DriveLoginEntry {
     private static final int CATEGORIES = 3;
     static final long CONFIG_WAIT_MS = 30_000;
 
-    public enum Outcome {SHOWN, NO_SITE, NO_ENTRY, FAILED, NOT_READY, LEFT}
+    public enum Outcome {SHOWN, NO_SITE, NO_ENTRY, FAILED, NOT_READY, LEFT, SKIPPED}
 
-    /** What Settings can say before anything is pressed: the source is there, is not, or the configuration has not loaded. */
-    public enum State {PRESENT, ABSENT, LOADING}
+    /**
+     * What Settings can say before anything is pressed: the source is there, is not, the configuration has not
+     * loaded, or the source's class is left out because making it ended the process last time (JarLoader's
+     * lethal list, three days or until the package changes: 3.7.5 logs show csp_MyDriveGuard among those).
+     */
+    public enum State {PRESENT, ABSENT, LOADING, SKIPPED}
 
     /** The configuration and the plugin, as the entry uses them; tests give their own. */
     interface Host {
@@ -60,6 +64,9 @@ public final class DriveLoginEntry {
 
         /** The key of the source that holds the plugin's logins, or null. */
         String siteKey();
+
+        /** That source's class is left out for having ended the process when it was made (read only). */
+        boolean skipped(String key);
 
         Result home(String key) throws Exception;
 
@@ -103,6 +110,16 @@ public final class DriveLoginEntry {
         }
 
         @Override
+        public boolean skipped(String key) {
+            try {
+                Site site = VodConfig.get().getSite(key);
+                return com.fongmi.android.tv.api.loader.BaseLoader.get().knownLethal(site.getKey(), site.getApi(), site.getExt(), site.getJar());
+            } catch (RuntimeException | LinkageError ignored) {
+                return false;
+            }
+        }
+
+        @Override
         public Result home(String key) throws Exception {
             return SiteApi.homeContent(VodConfig.get().getSite(key));
         }
@@ -131,11 +148,15 @@ public final class DriveLoginEntry {
     }
 
     static State state(Host host) {
-        if (host.siteKey() != null) return State.PRESENT;
+        String key = host.siteKey();
+        if (key != null) return host.skipped(key) ? State.SKIPPED : State.PRESENT;
         return host.ready() || !host.configured() ? State.ABSENT : State.LOADING;
     }
 
-    /** Whether a refused line may point to Settings: on the TV, where the row is, with that source. */
+    /**
+     * Whether a refused line may point to Settings: on the TV, where the row is, with that source, and not
+     * while its class is left out (the row could not open the window then: the same dead end as #69).
+     */
     public static boolean offered() {
         return "leanback".equals(BuildConfig.FLAVOR) && available();
     }
@@ -165,6 +186,7 @@ public final class DriveLoginEntry {
         }
         String key = host.siteKey();
         if (key == null) return Outcome.NO_SITE;
+        if (host.skipped(key)) return Outcome.SKIPPED;
         try {
             Result home = host.home(key);
             String action = find(home.getList());
@@ -177,8 +199,16 @@ public final class DriveLoginEntry {
             host.press(key, action);
             return Outcome.SHOWN;
         } catch (Throwable error) {
-            return Outcome.FAILED;
+            // The first time in a process the class is asked for, the refusal comes as this failure.
+            return lethal(error) ? Outcome.SKIPPED : Outcome.FAILED;
         }
+    }
+
+    private static boolean lethal(Throwable error) {
+        for (int depth = 0; error != null && depth < 8; depth++, error = error.getCause()) {
+            if (com.fongmi.android.tv.api.loader.JarLoader.LETHAL_MESSAGE.equals(error.getMessage())) return true;
+        }
+        return false;
     }
 
     /** The plugin's own item for its login window, among what it listed. */

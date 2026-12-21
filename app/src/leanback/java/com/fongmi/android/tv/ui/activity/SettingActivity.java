@@ -312,6 +312,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
             case PRESENT -> R.string.setting_home_drive_hint;
             case LOADING -> R.string.setting_home_drive_hint_loading;
             case ABSENT -> R.string.setting_home_drive_hint_status;
+            case SKIPPED -> R.string.setting_home_drive_hint_skipped;
         });
         sources.rows.add(drive.facts(this::driveFacts).status(() -> driveStatus));
 
@@ -450,6 +451,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
                     case FAILED -> getString(R.string.setting_home_drive_failed);
                     case NOT_READY -> getString(R.string.setting_home_drive_not_ready);
                     case NO_SITE, NO_ENTRY -> getString(R.string.setting_home_drive_no_entry);
+                    case SKIPPED -> getString(R.string.setting_home_drive_skipped);
                 };
                 if (!isFinishing() && !isDestroyed()) refresh();
             });

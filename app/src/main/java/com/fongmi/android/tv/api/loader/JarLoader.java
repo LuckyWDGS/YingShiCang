@@ -95,7 +95,7 @@ public class JarLoader {
      * A class the launch after the crash does not come to stays a suspect until it is met (LethalSuspects).
      */
     private static final String LETHAL_SAVED = "plugin_lethal_classes";
-    private static final String LETHAL_MESSAGE = "此片源上次加载时让应用退出，已暂时跳过";
+    public static final String LETHAL_MESSAGE = "此片源上次加载时让应用退出，已暂时跳过";
     static final long LETHAL_KEEP_MS = 3L * 24 * 60 * 60 * 1000;
     private static final String SUSPECTS_SAVED = "plugin_lethal_suspects";
     private static MissingClasses lethal;
@@ -451,6 +451,19 @@ public class JarLoader {
         if (missingHere.contains(jaKey + key + Crypto.md5(api + "\0" + ext))) return true;
         String artifact = hashes.get(jaKey);
         MissingClasses kept = missing();
+        return artifact != null && !artifact.isEmpty() && kept.tracks(api) && kept.known(api, artifact, System.currentTimeMillis());
+    }
+
+    /**
+     * The source class ended the process when it was made last time, with this same package, so getSpider
+     * would refuse it: refused in this process already, or remembered (only once the package's hash is at
+     * hand). Read only: no plugin call, and the suspects are left as they are.
+     */
+    public boolean knownLethal(String key, String api, String ext, String jar) {
+        String jaKey = Crypto.md5(jar);
+        if (LETHAL_MESSAGE.equals(deterministicFailures.get(jaKey + key + Crypto.md5(api + "\0" + ext)))) return true;
+        String artifact = hashes.get(jaKey);
+        MissingClasses kept = lethal();
         return artifact != null && !artifact.isEmpty() && kept.tracks(api) && kept.known(api, artifact, System.currentTimeMillis());
     }
 

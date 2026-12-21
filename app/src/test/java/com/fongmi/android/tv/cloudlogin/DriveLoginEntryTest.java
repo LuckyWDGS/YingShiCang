@@ -39,7 +39,8 @@ public class DriveLoginEntryTest {
 
     /** A configuration that loads when waited for (or not), and the plugin's 我的云盘 as listed on LDPlayer. */
     private static final class Fake implements DriveLoginEntry.Host {
-        boolean configured = true, ready, loadsWhenWaited = true, hasSite = true;
+        boolean configured = true, ready, loadsWhenWaited = true, hasSite = true, skipped;
+        Exception homeFails;
         long waitedFor = -1;
         final List<String> calls = new ArrayList<>();
 
@@ -49,8 +50,11 @@ public class DriveLoginEntryTest {
         // Before the configuration has loaded its list of sources is empty.
         @Override public String siteKey() { return ready && hasSite ? "MDrive" : null; }
 
-        @Override public Result home(String key) {
+        @Override public boolean skipped(String key) { return skipped; }
+
+        @Override public Result home(String key) throws Exception {
             calls.add("home");
+            if (homeFails != null) throw homeFails;
             Class type = new Class();
             type.setTypeId("peizhi");
             Result result = new Result();
@@ -125,5 +129,26 @@ public class DriveLoginEntryTest {
         loaded.ready = true;
         assertEquals(DriveLoginEntry.Outcome.LEFT, open(loaded, false));
         assertTrue(loaded.calls.stream().noneMatch(call -> call.startsWith("press")));
+    }
+
+    @Test
+    public void aSourceLeftOutForEndingTheProcessIsNotPointedToOrAsked() {
+        // 3.7.5 logs: csp_MyDriveGuard ended the process when made, then was skipped for three days.
+        Fake host = new Fake();
+        host.ready = true;
+        host.skipped = true;
+        assertEquals(DriveLoginEntry.State.SKIPPED, DriveLoginEntry.state(host));
+        assertEquals(DriveLoginEntry.Outcome.SKIPPED, open(host, true));
+        assertTrue(host.calls.isEmpty());
+    }
+
+    @Test
+    public void theFirstRefusalInAProcessIsReadAsTheSkipNotAsATryLater() {
+        Fake host = new Fake();
+        host.ready = true;
+        host.homeFails = new Exception("home", new IllegalStateException("此片源上次加载时让应用退出，已暂时跳过"));
+        assertEquals(DriveLoginEntry.Outcome.SKIPPED, open(host, true));
+        host.homeFails = new IllegalStateException("源插件初始化失败");
+        assertEquals(DriveLoginEntry.Outcome.FAILED, open(host, true));
     }
 }
