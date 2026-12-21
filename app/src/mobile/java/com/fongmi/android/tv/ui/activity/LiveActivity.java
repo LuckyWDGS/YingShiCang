@@ -1140,6 +1140,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
     protected void onDestroy() {
         Source.get().exit();
         App.removeCallbacks(mR1, mR2, mR3, mHideStaleFrame);
+        if (mLive != null) mLive.release();
         super.onDestroy();
     }
 }

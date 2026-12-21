@@ -1,8 +1,11 @@
 package com.fongmi.android.tv.playback.live;
 
+import android.os.SystemClock;
+
 import androidx.annotation.Nullable;
 import androidx.media3.common.MediaMetadata;
 
+import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.bean.Channel;
 import com.fongmi.android.tv.bean.EpgData;
 import com.fongmi.android.tv.bean.Group;
@@ -53,4 +56,17 @@ public interface LivePlaybackHost {
     void showCatchupReady(EpgData data);
 
     void showProgress();
+
+    /** Runs {@code action} on the main thread after {@code delayMs}, replacing an earlier post of it. */
+    default void postDelayed(Runnable action, long delayMs) {
+        App.post(action, delayMs);
+    }
+
+    default void removeCallbacks(Runnable action) {
+        App.removeCallbacks(action);
+    }
+
+    default long elapsedRealtime() {
+        return SystemClock.elapsedRealtime();
+    }
 }

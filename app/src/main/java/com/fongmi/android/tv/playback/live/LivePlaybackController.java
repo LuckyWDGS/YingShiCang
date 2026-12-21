@@ -6,15 +6,19 @@ import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
 
+import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.bean.Channel;
 import com.fongmi.android.tv.bean.Epg;
 import com.fongmi.android.tv.bean.EpgData;
 import com.fongmi.android.tv.bean.Group;
 import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.playback.PlaybackResult;
 import com.fongmi.android.tv.player.media.MediaItemFactory;
 import com.fongmi.android.tv.setting.LiveSetting;
+import com.fongmi.android.tv.utils.ResUtil;
 
 public class LivePlaybackController {
 
@@ -23,6 +27,11 @@ public class LivePlaybackController {
     private final LivePlaybackState state;
     // Lines tried automatically since the last channel selection, manual switch or successful start.
     private int failedLines;
+    // Streams of this channel line that ended as soon as they started; such a stream is reopened after a pause.
+    private final LiveEndBackoff endBackoff = new LiveEndBackoff();
+    private final Runnable reopenAfterEnd = this::reopenAfterEnd;
+    // Whether the stream waiting to be reopened was live when it ended (else the next channel is opened).
+    private boolean reopenLive;
 
     public LivePlaybackController(LivePlaybackHost host, LiveDataSource dataSource, LivePlaybackState state) {
         this.host = host;
@@ -31,7 +40,14 @@ public class LivePlaybackController {
     }
 
     public void reset() {
+        cancelReopen();
+        endBackoff.reset();
         state.reset();
+    }
+
+    /** The page is going away: a reopen still waiting is dropped. */
+    public void release() {
+        cancelReopen();
     }
 
     public void selectGroup(Group group) {
@@ -44,7 +60,10 @@ public class LivePlaybackController {
         if (channel == null) return;
         LivePlayRequest activeRequest = state.getActiveRequest();
         boolean restore = activeRequest != null && activeRequest.matches(channel);
-        if (!restore) failedLines = 0;
+        if (!restore) {
+            failedLines = 0;
+            endBackoff.reset();
+        }
         state.setChannel(channel);
         host.renderChannelSelection(channel);
         if (restore) restorePlaybackIfNeeded();
@@ -82,6 +101,7 @@ public class LivePlaybackController {
     private void startResolvedPlayback(Result result, LivePlayRequest request, String realUrl) {
         long position = result.hasPosition() ? result.getPosition() : request.getPosition();
         state.setPlayingRequest(request, realUrl);
+        endBackoff.started(host.elapsedRealtime());
         host.startPlayback(result, position, publishPlaybackMetadata(getEpgData(request)));
     }
 
@@ -97,11 +117,37 @@ public class LivePlaybackController {
 
     public void playbackReady() {
         failedLines = 0;
+        endBackoff.ready(host.elapsedRealtime());
     }
 
     public void playbackEnded() {
-        if (host.isPlayerLive()) playNextProgram();
+        boolean live = host.isPlayerLive();
+        long pause = endBackoff.ended(host.elapsedRealtime());
+        if (pause == 0) {
+            continueAfterEnd(live);
+            return;
+        }
+        boolean gaveUp = pause == LiveEndBackoff.GIVE_UP;
+        DiagnosticLog.write(App.get(), "live_ended_early", "n=" + (gaveUp ? LiveEndBackoff.RETRIES + 1 : endBackoff.quickEnds()) + (gaveUp ? " gaveUp=true" : " pauseMs=" + pause) + " live=" + live);
+        if (gaveUp) {
+            playbackError(ResUtil.getString(R.string.error_play_ended_early));
+        } else {
+            reopenLive = live;
+            host.postDelayed(reopenAfterEnd, pause);
+        }
+    }
+
+    private void reopenAfterEnd() {
+        if (state.getChannel() != null && host.isPlaybackServiceReady()) continueAfterEnd(reopenLive);
+    }
+
+    private void continueAfterEnd(boolean live) {
+        if (live) playNextProgram();
         else nextChannel();
+    }
+
+    private void cancelReopen() {
+        host.removeCallbacks(reopenAfterEnd);
     }
 
     public void onEpgChanged(EpgData data) {
@@ -161,6 +207,7 @@ public class LivePlaybackController {
         Channel channel = state.getChannel();
         if (channel == null || channel.isOnly()) return;
         channel.switchLine(next);
+        endBackoff.reset();
         host.renderLineSelection(channel, show);
         requestLive();
     }
@@ -233,6 +280,7 @@ public class LivePlaybackController {
 
     private void requestPlayback(LivePlayRequest request, boolean showProgress) {
         if (!host.isPlaybackServiceReady()) return;
+        cancelReopen();
         state.setPendingRequest(request);
         host.stopPlaybackForRefresh();
         publishPlaybackMetadata(getEpgData(request));

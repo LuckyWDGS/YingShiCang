@@ -1077,6 +1077,7 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
         mKeyDown.release();
         Source.get().exit();
         App.removeCallbacks(mR0, mR1, mR2, mR3, mR4, mHideStaleFrame);
+        if (mLive != null) mLive.release();
         super.onDestroy();
     }
 }
