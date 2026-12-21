@@ -63,6 +63,15 @@ public final class DiagnosticLog {
                         String trail = CrashTrail.left(exit.getTimestamp());
                         if (!trail.isEmpty()) append("crash_context", "reason=" + exit.getReason() + " " + trail);
                     }
+                    // Where the main thread was: the system keeps the ANR's thread dump (Android 11+).
+                    if (mine && exit.getReason() == android.app.ApplicationExitInfo.REASON_ANR) {
+                        try {
+                            String summary = AnrTraceSummary.summarize(exit.getTraceInputStream());
+                            append("anr_trace", summary.isEmpty() ? "none" : LogSanitizer.clean(summary));
+                        } catch (Exception unreadable) {
+                            append("anr_trace", "unreadable " + unreadable.getClass().getSimpleName());
+                        }
+                    }
                     // Native (MPV/FFmpeg) crashes bypass the Java handler; mark them from the exit record.
                     if (exit.getReason() == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE && exit.getTimestamp() > seen) {
                         requestUpload(AutoUploadState.CRASH);

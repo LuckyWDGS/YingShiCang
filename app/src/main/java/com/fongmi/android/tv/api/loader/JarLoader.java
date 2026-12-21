@@ -72,6 +72,8 @@ public class JarLoader {
     // Sources (package + key + api + ext) whose own class was not in the package, in this process.
     private final Set<String> missingHere = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String, Set<String>> unproven = new ConcurrentHashMap<>();
+    // Not emptied by clear(): a packed package stays loaded in the process whatever the configuration.
+    private final PackedLoaders<DexClassLoader> packed = new PackedLoaders<>();
     private volatile String recent;
 
     private static final String MISSING_SAVED = "plugin_missing_classes";
@@ -240,9 +242,20 @@ public class JarLoader {
     private void load(String key, File file, String sha) {
         checkCancellation();
         if (!Path.exists(file) || !file.setReadOnly()) throw new IllegalStateException("源插件文件不可用");
-        LOADED_FILES.add(file.getAbsolutePath());
+        String path = file.getAbsolutePath();
+        LOADED_FILES.add(path);
+        // A packed package this process has already loaded is not loaded a second time (PackedLoaders).
+        if (!packed.isEmpty()) {
+            if (sha == null) sha = hashOf(file);
+            PackedLoaders.Reuse<DexClassLoader> reuse = packed.find(path, sha);
+            if (reuse != null) {
+                useAgain(key, file, reuse);
+                return;
+            }
+        }
         String cachePath = Path.jar().getAbsolutePath();
-        DexClassLoader loader = new DexClassLoader(file.getAbsolutePath(), cachePath, cachePath, App.get().getClassLoader());
+        DexClassLoader loader = new DexClassLoader(path, cachePath, cachePath, App.get().getClassLoader());
+        boolean isPacked = isPacked(loader);
         invokeInit(loader);
         checkCancellation();
         Log.d("PluginNotice", PluginNoticeCompatibility.install(loader).name());
@@ -251,9 +264,42 @@ public class JarLoader {
         files.put(key, file);
         hashes.remove(key);
         loaders.put(key, loader);
+        if (isPacked) {
+            if (sha == null) sha = hashOf(file);
+            packed.add(path, sha, loader);
+        }
         // Known or hashed here, off the main thread, so a search can leave out this package's known-missing classes.
         if (sha != null) hashes.put(key, sha);
         else if (!missing().isEmpty()) artifact(key);
+    }
+
+    /** The loader this process made for the package before: no second Init, notice hook or native start-up. */
+    private void useAgain(String key, File file, PackedLoaders.Reuse<DexClassLoader> reuse) {
+        invokeProxy(key, reuse.loader);
+        checkCancellation();
+        files.put(key, file);
+        // The content this process really uses: missing and lethal classes are told against it.
+        hashes.put(key, reuse.hash);
+        loaders.put(key, reuse.loader);
+        com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_reuse", "outcome=" + (reuse.same ? "same" : "kept"));
+    }
+
+    /** The stub of a packed plugin: its source classes are made by a native library (BaseSpiderGuard → DexNative). */
+    private static boolean isPacked(DexClassLoader loader) {
+        try {
+            loader.loadClass("com.github.catvod.spider.DexNative");
+            return true;
+        } catch (Throwable notPacked) {
+            return false;
+        }
+    }
+
+    private static String hashOf(File file) {
+        try {
+            return JarArtifact.hash(file, "SHA-256");
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     private void invokeInit(DexClassLoader loader) {
