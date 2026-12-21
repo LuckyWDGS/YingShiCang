@@ -35,8 +35,10 @@ GROUP = 'androidx.media3'
 MARKER = 'ysc-media3.json'
 SUFFIX = '-ysc'
 # What the app and the engine benchmark name; the modules these depend on are packed with them.
-MODULES = ['lib-common', 'lib-exoplayer', 'lib-exoplayer-dash', 'lib-exoplayer-hls', 'lib-datasource-okhttp',
-           'lib-session', 'lib-ui', 'lib-ui-danmaku', 'lib-effect', 'lib-mpvplayer', 'lib-decoder-ffmpeg']
+# lib-exoplayer-rtsp since 2026-12-20: without it Exo threw on rtsp:// live channels and the app ended.
+MODULES = ['lib-common', 'lib-exoplayer', 'lib-exoplayer-dash', 'lib-exoplayer-hls', 'lib-exoplayer-rtsp',
+           'lib-datasource-okhttp', 'lib-session', 'lib-ui', 'lib-ui-danmaku', 'lib-effect', 'lib-mpvplayer',
+           'lib-decoder-ffmpeg']
 NATIVE_FOLDERS = ['libraries/decoder_ffmpeg/src/main/jniLibs', 'libraries/mpvplayer/src/main/jniLibs']
 NATIVE_MANIFEST = ('libraries/decoder_ffmpeg/src/main/resources/META-INF/androidx.media3.decoder.ffmpeg/'
                    'native-dependencies.properties')
