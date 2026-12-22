@@ -52819,10 +52819,10 @@ index 0000000..a039990
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPropertyEventHandler.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPropertyEventHandler.java
 new file mode 100644
-index 0000000..ed53f88
+index 0000000..8b5a32a
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPropertyEventHandler.java
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,346 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -52879,9 +52879,9 @@ index 0000000..ed53f88
 +
 +  // Where playback had come to when it was last found to have left something out.
 +  private double skippedToSeconds = Double.NaN;
-+  // How often mpv's reader had given up on something, and how far had been read the last time.
++  // How often mpv's reader had given up on something when it next read on, and how far that was.
 +  private int readFailures;
-+  private long readFailureTimeMs = C.TIME_UNSET;
++  private long readOnTimeMs = C.TIME_UNSET;
 +
 +  MpvPropertyEventHandler(
 +      MpvPlaybackEventState eventState,
@@ -52992,12 +52992,12 @@ index 0000000..ed53f88
 +
 +  @Override
 +  public void onCacheTimeProperty(double cacheTimeSeconds) {
++    playbackState.onCacheTimeProperty(cacheTimeSeconds);
 +    int readFailures = errorFactory.getReadFailures();
 +    if (readFailures != this.readFailures) {
 +      this.readFailures = readFailures;
-+      readFailureTimeMs = readFailures == 0 ? C.TIME_UNSET : playbackState.getSourceCacheTimeMs();
++      readOnTimeMs = readFailures == 0 ? C.TIME_UNSET : playbackState.getSourceCacheTimeMs();
 +    }
-+    playbackState.onCacheTimeProperty(cacheTimeSeconds);
 +  }
 +
 +  @Override
@@ -53132,7 +53132,8 @@ index 0000000..ed53f88
 +   * as a segment in the middle of a playlist that goes on behind it.
 +   */
 +  boolean hasPlayedBeyondReadFailure() {
-+    return playbackState.isPlayedBeyond(readFailureTimeMs);
++    return errorFactory.getReadFailures() == readFailures
++        && playbackState.isPlayedBeyond(readOnTimeMs);
 +  }
 +
 +  void updatePosition(@Nullable Double positionSeconds) {
@@ -61929,10 +61930,10 @@ index 0000000..d84c91f
 +}
 diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandlerTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandlerTest.java
 new file mode 100644
-index 0000000..8d4955b
+index 0000000..10c2392
 --- /dev/null
 +++ b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandlerTest.java
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,355 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -62087,6 +62088,41 @@ index 0000000..8d4955b
 +
 +    verify(host, never()).fail(any());
 +    assertThat(playbackState.getState()).isEqualTo(Player.STATE_ENDED);
++  }
++
++  @Test
++  public void onEndFile_farFromEndAfterAnotherReadFailure_reportsPlayerError() {
++    MpvPlaybackState playbackState = createPlayingState(/* positionMs= */ 900_000);
++    MpvPlaybackEventHandler handler = createHandler(playbackState, /* hasReadFailure= */ true);
++    when(errorFactory.getReadFailures()).thenReturn(12);
++    handler.propertyEventHost().onCacheTimeProperty(970);
++    for (int seconds = 910; seconds <= 1500; seconds += 10) {
++      handler.propertyEventHost().onPositionProperty(seconds);
++    }
++    // Nothing is read after this one.
++    when(errorFactory.getReadFailures()).thenReturn(13);
++
++    handler.onEndFile(MPV_END_FILE_REASON_EOF, MPV_ERROR_SUCCESS, /* errorString= */ null);
++
++    verify(host).fail(readFailure);
++    assertThat(playbackState.getPositionMs()).isEqualTo(1_500_000);
++  }
++
++  @Test
++  public void onEndFile_readFailureInTheFirstRush_reportsPlayerError() {
++    MpvPlaybackState playbackState = createPlayingState(/* positionMs= */ 0);
++    MpvPlaybackEventHandler handler = createHandler(playbackState, /* hasReadFailure= */ true);
++    handler.propertyEventHost().onCacheTimeProperty(10);
++    when(errorFactory.getReadFailures()).thenReturn(1);
++    // Two minutes were read since the last time, up to the failure.
++    handler.propertyEventHost().onCacheTimeProperty(130);
++    for (int seconds = 10; seconds <= 130; seconds += 10) {
++      handler.propertyEventHost().onPositionProperty(seconds);
++    }
++
++    handler.onEndFile(MPV_END_FILE_REASON_EOF, MPV_ERROR_SUCCESS, /* errorString= */ null);
++
++    verify(host).fail(readFailure);
 +  }
 +
 +  @Test
