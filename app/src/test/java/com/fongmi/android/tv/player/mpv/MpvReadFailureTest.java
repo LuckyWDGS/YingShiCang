@@ -27,6 +27,7 @@ public class MpvReadFailureTest {
         client.logMessage("ffmpeg/video", ERROR, "hevc_mediacodec: MediaCodec failed to start");
         assertFalse(client.hasReadFailure());
         client.logMessage("curl", ERROR, "HTTP error 404");
+        client.logMessage("curl", ERROR, "transfer failed: Failed writing received data to disk/application");
         assertTrue(client.hasReadFailure());
         assertFalse(client.hasLostConnection());
         client.logMessage("curl", ERROR, "transfer failed: Transferred a partial file");

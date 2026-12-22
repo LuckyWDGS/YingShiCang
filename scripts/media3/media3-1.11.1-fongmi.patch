@@ -52801,10 +52801,10 @@ index 0000000..a039990
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPropertyEventHandler.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPropertyEventHandler.java
 new file mode 100644
-index 0000000..92ced78
+index 0000000..59a1043
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPropertyEventHandler.java
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,329 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -52842,6 +52842,8 @@ index 0000000..92ced78
 +
 +final class MpvPropertyEventHandler implements MpvEventAdapter.PropertyEventHost {
 +
++  private static final double SAME_PLACE_TOLERANCE_SECONDS = 5;
++
 +  private final MpvPlaybackEventState eventState;
 +  private final MpvPlaylist playlist;
 +  private final MpvPlaybackState playbackState;
@@ -52856,6 +52858,9 @@ index 0000000..92ced78
 +  private final MpvPlaybackErrorFactory errorFactory;
 +  private final MpvArtworkLoader artworkLoader;
 +  private final MpvPlaybackEventHandler.Host host;
++
++  // Where playback had come to when it was last found to have left something out.
++  private double skippedToSeconds = Double.NaN;
 +
 +  MpvPropertyEventHandler(
 +      MpvPlaybackEventState eventState,
@@ -53080,14 +53085,18 @@ index 0000000..92ced78
 +  /**
 +   * Reports an error where playback was when it has come to a place far ahead without a seek and the
 +   * connection had been lost: FFmpeg passes over the segments it cannot fetch, minutes of a title
-+   * for a few seconds without a network, and what it left out is still to be played.
++   * for a few seconds without a network, and what it left out is still to be played. What is left
++   * out again when that has been tried cannot be had, such as the segments of a host that does not
++   * answer: playback goes on behind it.
 +   */
 +  boolean failIfContentWasSkipped(@Nullable Double positionSeconds) {
 +    if (positionSeconds == null
 +        || !playbackState.isJumpAhead(positionSeconds)
-+        || !errorFactory.hasLostConnection()) {
++        || !errorFactory.hasLostConnection()
++        || Math.abs(positionSeconds - skippedToSeconds) < SAME_PLACE_TOLERANCE_SECONDS) {
 +      return false;
 +    }
++    skippedToSeconds = positionSeconds;
 +    host.fail(errorFactory.createReadFailure());
 +    return true;
 +  }
@@ -55052,10 +55061,10 @@ index 0000000..d54ced0
 +import androidx.media3.common.util.NonNullApi;
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvClient.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvClient.java
 new file mode 100644
-index 0000000..9b957f8
+index 0000000..3208d47
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvClient.java
-@@ -0,0 +1,473 @@
+@@ -0,0 +1,477 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -55090,8 +55099,10 @@ index 0000000..9b957f8
 +  private static final int MPV_LOG_LEVEL_WARN = 30;
 +  // mpv's HTTP reader. It fetches files, playlists and the segments of HLS and DASH alike.
 +  private static final String LOG_PREFIX_READER = "curl";
-+  // How it logs a request the server refused (4xx). Its other errors are lost connections and servers in trouble.
++  // How it logs a request the server refused (4xx), and a reply whose body it did not take, which
++  // follows every HTTP error. Its other errors are lost connections and servers in trouble.
 +  private static final String LOG_REQUEST_REFUSED = "HTTP error 4";
++  private static final String LOG_BODY_NOT_TAKEN = "Failed writing received data";
 +  private static final String COMMAND_SET_PROPERTY = "set";
 +  private static final NativeCommandQueue DEFAULT_COMMAND_QUEUE = MPVLib::enqueueCommand;
 +
@@ -55294,7 +55305,9 @@ index 0000000..9b957f8
 +    String log = (TextUtils.isEmpty(prefix) ? "" : prefix + ": ") + message;
 +    lastResult.recordLog(log, level <= MPV_LOG_LEVEL_WARN);
 +    if (level <= MPV_LOG_LEVEL_ERROR && LOG_PREFIX_READER.equals(prefix)) {
-+      lastResult.recordReadFailure(!message.startsWith(LOG_REQUEST_REFUSED));
++      lastResult.recordReadFailure(
++          /* connectionLost= */ !message.startsWith(LOG_REQUEST_REFUSED)
++              && !message.contains(LOG_BODY_NOT_TAKEN));
 +    }
 +  }
 +
@@ -61872,10 +61885,10 @@ index 0000000..d84c91f
 +}
 diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandlerTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandlerTest.java
 new file mode 100644
-index 0000000..9661d61
+index 0000000..72c2e3e
 --- /dev/null
 +++ b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandlerTest.java
-@@ -0,0 +1,261 @@
+@@ -0,0 +1,285 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -61902,6 +61915,7 @@ index 0000000..9661d61
 +import static org.mockito.ArgumentMatchers.any;
 +import static org.mockito.Mockito.mock;
 +import static org.mockito.Mockito.never;
++import static org.mockito.Mockito.times;
 +import static org.mockito.Mockito.verify;
 +import static org.mockito.Mockito.when;
 +
@@ -62074,6 +62088,29 @@ index 0000000..9661d61
 +  }
 +
 +  @Test
++  public void onPositionProperty_sameJumpAheadAgain_continuesBehindIt() {
++    MpvPlaybackState playbackState = createPlayingState(/* positionMs= */ 900_000);
++    MpvPlaybackEventHandler handler = createHandler(playbackState, /* hasReadFailure= */ true);
++    when(errorFactory.hasLostConnection()).thenReturn(true);
++    handler.propertyEventHost().onPositionProperty(901);
++    handler.propertyEventHost().onPositionProperty(1140);
++    verify(host).fail(readFailure);
++
++    // Tried again from there, the same segments cannot be fetched.
++    handler.propertyEventHost().onPositionProperty(902);
++    handler.propertyEventHost().onPositionProperty(1141);
++    handler.propertyEventHost().onPositionProperty(1142);
++
++    verify(host).fail(any());
++    assertThat(playbackState.getPositionMs()).isEqualTo(903_000);
++
++    // Another place is another loss.
++    handler.propertyEventHost().onPositionProperty(1500);
++
++    verify(host, times(2)).fail(readFailure);
++  }
++
++  @Test
 +  public void onPlaybackRestart_jumpAheadAfterLostConnection_reportsPlayerErrorBeforeTheJump() {
 +    MpvPlaybackState playbackState = createPlayingState(/* positionMs= */ 900_000);
 +    MpvPlaybackEventHandler handler = createHandler(playbackState, /* hasReadFailure= */ true);
@@ -62236,10 +62273,10 @@ index 0000000..6ae594f
 +}
 diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvClientLogTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvClientLogTest.java
 new file mode 100644
-index 0000000..564f6a6
+index 0000000..318efea
 --- /dev/null
 +++ b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvClientLogTest.java
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,109 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -62306,6 +62343,10 @@ index 0000000..564f6a6
 +  @Test
 +  public void refusedRequest_isReadFailureButNoLostConnection() {
 +    client.logMessage("curl", LEVEL_ERROR, "HTTP error 404");
++    client.logMessage(
++        "curl",
++        LEVEL_ERROR,
++        "transfer failed: Failed writing received data to disk/application");
 +
 +    assertThat(client.hasReadFailure()).isTrue();
 +    assertThat(client.hasLostConnection()).isFalse();
