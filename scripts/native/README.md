@@ -4,6 +4,8 @@
 pins release tarball versions and the NDK. `mpv-android.patch` pins the newer
 uavs3d commit and allows reuse of architecture-independent Boost/EAR source.
 `uavs3d.patch` preserves Android ARMv7's softfp ABI with the latest NEON code.
+`ffmpeg.patch` is FongMi's FFmpeg work as a series of commits on the official release
+the lock names (below).
 Keep the original upstream licenses and source notices with redistributed builds.
 
 Use Linux or WSL with Git, C/C++ build tools, CMake, Meson, Ninja, pkg-config,
@@ -38,6 +40,39 @@ reads Media3 as packages built from that directory, with the libraries inside th
 import reaches the app only through a new run (`scripts/release.py check` refuses packages
 older than the libraries). FFmpeg is packaged once as `libffmpeg.so`; the app's FFmpeg JNI
 renderer and MPV share this library. Do not mix it with the former split libraries.
+
+## FFmpeg and FongMi's changes
+
+FFmpeg comes from the official repository at a point release (`n9.0.3`), with `ffmpeg.patch` on
+top: the 18 commits of FongMi/FFmpeg `release-9.0-fongmi` (at `bdf17191`: AV3A, AVS3, Dolby
+Vision, MMT/TLV, HLS ad removal, TS segments disguised as pictures, DASH and HLS changes), each
+with its author, date and message. Its nineteenth, the wavdec BEXT fix, is in 9.0.3 already.
+Until 2026-12-21 the lock named that branch itself; it had stopped at the official code of
+2026-10-31 and does not follow the point releases. `prepare.py` applies the file as one patch.
+
+To take a later point release, turn the file back into commits, move them and export them again:
+
+```sh
+git clone --filter=blob:none https://github.com/FFmpeg/FFmpeg.git && cd FFmpeg
+git checkout -b fongmi n9.0.3 && git am --keep-cr /path/to/YingShiCang/scripts/native/ffmpeg.patch
+git rebase --onto n9.0.4 n9.0.3        # read both sides of every conflict
+git -c core.abbrev=10 format-patch --no-renames --binary --no-signature --zero-commit \
+  --stdout n9.0.4..HEAD > /path/to/YingShiCang/scripts/native/ffmpeg.patch
+```
+
+Then write the new commit and the file's SHA-256 (`patchSha256`) into `sources.lock.json`, run
+`prepare.py` into a new directory and compare its FFmpeg tree with the rebased branch
+(`git add -A && git write-tree` against `git rev-parse HEAD^{tree}`): they must be equal.
+
+Check the merge on a desktop build before the Android build (about 2,900 of FFmpeg's FATE tests
+need no samples; `make -k fate`, a few minutes), best with `--toolchain=gcc-asan`, and play a
+few HLS and DASH addresses, live ones too, with it, HLS also with `-http_persistent 0
+-http_multiple 1`: MPV sets both, because its requests go through curl and not through FFmpeg's
+own HTTP client (Exo's go through OkHttp). FongMi's own tests are among them
+(`fate-hls_playlist`, `-hls_ad_detect`, `-hls_ad_probe`, `-hls_timestamp`, `-dash`, `-dovi-rpu`,
+`-h2645-parse`, `-libavcodec-ttml`). Two fail on his branch as well and say nothing about a
+merge: `fate-mmtp` (the table it feeds is shorter than it declares) and `fate-source` (the
+bundled AVS3 audio library has no FFmpeg licence headers).
 
 Successful compilation establishes build compatibility. Device decoder-path,
 seek, repeated open/close, long-playback, HDR and audio tests are separate gates.
