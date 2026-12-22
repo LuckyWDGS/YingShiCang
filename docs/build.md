@@ -58,7 +58,7 @@ python scripts/release.py publish    # 把 Release/<版本>/ 发布到 GitHub，
 - `check` 和 `build` 还会核对 Media3 包：没生成过、生成之后 Media3 目录或原生库又变了、或者目录里根本没有导入原生库，都会停下并说明（先运行 `python scripts/build_media3.py`）。
 - `check` 和 `build` 缺任何一项都会列出来并停下，不会像以前那样悄悄打出一个只连 GitHub、或没有日志接收地址的包。签名、两个地址取自本检出或主检出里未跟踪的 `local.properties` 和 `r2-mirror.properties`（工作树里没有这两个文件时用主检出的），通过环境变量和 `-P` 交给 Gradle，不会打印。
 - `build` 构建完会在两个安装包的代码里找更新镜像地址和日志接收地址，找不到就报错；然后把安装包按发布文件名复制到主检出的 `Release/<版本>/`，把 `mapping.txt` 存到 `Release/<版本>/mapping/`，再运行下面的清单生成器核对签名并生成 `release-manifest.json`。
-- `build` 和 `publish` 之间在雷电上安装验证，把更新说明写到 `Release/<版本>/RELEASE_NOTES.md`，打标签 `v<版本>` 并推送。
+- `build` 和 `publish` 之间在雷电上安装验证（`python scripts/ldplayer.py start` 最小化启动、不显示在屏幕上，用完 `stop`），把更新说明写到 `Release/<版本>/RELEASE_NOTES.md`，打标签 `v<版本>` 并推送。
 - `publish` 先核对安装包与清单一致、更新说明里保留了 `ysc-min-version` 和 `ysc-important` 两行、远端已有标签、这个版本还没发布过，要求输入版本号确认，然后创建 GitHub Release（标记 Latest）并运行 `r2_sync.py`。
 
 下面是脚本替你执行的各个步骤，需要单独做某一步或排查问题时参考。只构建：
