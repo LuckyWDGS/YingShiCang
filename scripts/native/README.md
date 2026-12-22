@@ -5,7 +5,9 @@ pins release tarball versions and the NDK. `mpv-android.patch` pins the newer
 uavs3d commit and allows reuse of architecture-independent Boost/EAR source.
 `uavs3d.patch` preserves Android ARMv7's softfp ABI with the latest NEON code.
 `ffmpeg.patch` is FongMi's FFmpeg work as a series of commits on the official release
-the lock names (below).
+the lock names (below). `mpv.patch` holds two fixes of mpv's own from after the commit the lock
+names: its HTTP reader gives up after five failures without progress, not after five dropped
+connections in a whole film (mpv issue 18728), and does not repeat a request that returned nothing.
 Keep the original upstream licenses and source notices with redistributed builds.
 
 Use Linux or WSL with Git, C/C++ build tools, CMake, Meson, Ninja, pkg-config,
@@ -33,12 +35,16 @@ python3 scripts/sync_media3_native.py --producer /path/to/new-producer   --media
 ```
 
 The import verifies ELF ABI, SONAME, shared dependencies, MPV JNI exports and
-16 KiB segment alignment before replacing files, and backs up existing libraries.
+16 KiB segment alignment before replacing files, and backs up existing libraries. It also
+holds each source of the producer against `sources.lock.json`: the commit with the patch on it and
+nothing else (but what mpv's own build writes into its `meson.build`), and writes both into the tree.
+An import from a producer prepared with another lock, or changed by hand, stops.
 Then run `python scripts/build_media3.py` (from Windows it hands the build to WSL when
 `media3.dir` in ignored `local.properties` names the tree there; `docs/build.md`): the app
 reads Media3 as packages built from that directory, with the libraries inside them, so an
 import reaches the app only through a new run (`scripts/release.py check` refuses packages
-older than the libraries). FFmpeg is packaged once as `libffmpeg.so`; the app's FFmpeg JNI
+older than the libraries, and a tree whose libraries or Media3 source are not what the two
+`sources.lock.json` name: after a changed lock, build and import again). FFmpeg is packaged once as `libffmpeg.so`; the app's FFmpeg JNI
 renderer and MPV share this library. Do not mix it with the former split libraries.
 
 ## FFmpeg and FongMi's changes
@@ -46,7 +52,9 @@ renderer and MPV share this library. Do not mix it with the former split librari
 FFmpeg comes from the official repository at a point release (`n9.0.3`), with `ffmpeg.patch` on
 top: the 18 commits of FongMi/FFmpeg `release-9.0-fongmi` (at `bdf17191`: AV3A, AVS3, Dolby
 Vision, MMT/TLV, HLS ad removal, TS segments disguised as pictures, DASH and HLS changes), each
-with its author, date and message. Its nineteenth, the wavdec BEXT fix, is in 9.0.3 already.
+with its author, date and message. Its nineteenth, the wavdec BEXT fix, is in 9.0.3 already. The
+last commit of the file is ours: a freed address in his HLS code (`look the segment up again after
+the probe`).
 Until 2026-12-21 the lock named that branch itself; it had stopped at the official code of
 2026-10-31 and does not follow the point releases. `prepare.py` applies the file as one patch.
 

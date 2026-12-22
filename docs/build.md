@@ -55,7 +55,7 @@ python scripts/release.py build      # 检查后构建正式包，产物放进 R
 python scripts/release.py publish    # 把 Release/<版本>/ 发布到 GitHub，再同步更新镜像
 ```
 
-- `check` 和 `build` 还会核对 Media3 包：没生成过、生成之后 Media3 目录或原生库又变了、或者目录里根本没有导入原生库，都会停下并说明（先运行 `python scripts/build_media3.py`）。
+- `check` 和 `build` 还会核对 Media3 包：没生成过、生成之后 Media3 目录或原生库又变了、或者目录里根本没有导入原生库，都会停下并说明（先运行 `python scripts/build_media3.py`）。Media3 目录本身和两份锁定（`scripts/media3/sources.lock.json`、`scripts/native/sources.lock.json`，含各个补丁）不一致时也会停下：改了锁定，要先按新锁定编译、重新导入原生库，或用 `prepare_media.py` 另备一份目录，再重新打包。`build_media3.py` 遇到这种情况只提醒，不拦。
 - `check` 和 `build` 缺任何一项都会列出来并停下，不会像以前那样悄悄打出一个只连 GitHub、或没有日志接收地址的包。签名、两个地址取自本检出或主检出里未跟踪的 `local.properties` 和 `r2-mirror.properties`（工作树里没有这两个文件时用主检出的），通过环境变量和 `-P` 交给 Gradle，不会打印。
 - `build` 构建完会在两个安装包的代码里找更新镜像地址和日志接收地址，找不到就报错；然后把安装包按发布文件名复制到主检出的 `Release/<版本>/`，把 `mapping.txt` 存到 `Release/<版本>/mapping/`，再运行下面的清单生成器核对签名并生成 `release-manifest.json`。
 - `build` 和 `publish` 之间在雷电上安装验证（`python scripts/ldplayer.py start` 最小化启动、不显示在屏幕上，用完 `stop`），把更新说明写到 `Release/<版本>/RELEASE_NOTES.md`，打标签 `v<版本>` 并推送。

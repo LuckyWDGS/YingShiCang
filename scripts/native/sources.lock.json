@@ -13,12 +13,13 @@
     },
     "mpv": {
       "repository": "https://github.com/FongMi/mpv.git",
-      "commit": "7f0bd1f327b12db2bbe13c2b1d29e29a5ae5a632"
+      "commit": "7f0bd1f327b12db2bbe13c2b1d29e29a5ae5a632",
+      "patchSha256": "167663f258c59c0dbf797075520e0f2520f7a7408f77068dcd50dc78f032ed40"
     },
     "ffmpeg": {
       "repository": "https://github.com/FFmpeg/FFmpeg.git",
       "commit": "76c070aa057b590b75343e848f8b98b03c496572",
-      "patchSha256": "80b91c246fdb27eff874a8576c140d67d92c045f478b394a033d1c4afb24f535"
+      "patchSha256": "ac65e41368d529cc3f386b14f505de60ebf7e15ccf5821d378cde493deb92acd"
     },
     "libplacebo": {
       "repository": "https://github.com/FongMi/libplacebo.git",
