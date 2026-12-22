@@ -1,6 +1,7 @@
 package com.fongmi.android.tv.dlna;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.After;
@@ -10,6 +11,8 @@ import org.jupnp.UpnpServiceImpl;
 import org.jupnp.binding.annotations.AnnotationLocalServiceBinder;
 import org.jupnp.model.DefaultServiceManager;
 import org.jupnp.model.Namespace;
+import org.jupnp.model.gena.CancelReason;
+import org.jupnp.model.gena.LocalGENASubscription;
 import org.jupnp.model.meta.DeviceDetails;
 import org.jupnp.model.meta.DeviceIdentity;
 import org.jupnp.model.meta.LocalDevice;
@@ -32,7 +35,11 @@ import java.net.InetAddress;
 import java.net.Socket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 /**
  * The TV's casting services behind jUPnP itself and the app's HTTP server, asked the way a phone asks them. What needs
@@ -136,6 +143,43 @@ public class DLNARendererTest {
         }
     }
 
+    /** jUPnP drops a state that comes within 200 ms of an event or of the subscription; a start or a seek at home is that fast. */
+    @Test
+    public void aPhoneHearsTheStateThingsEndUpIn() throws Exception {
+        Phone phone = new Phone();
+        transport.fireStateChange(RenderState.PREPARING);
+        transport.fireStateChange(RenderState.PLAYING);
+        phone.assertHears("PLAYING");
+        transport.fireStateChange(RenderState.PREPARING);
+        phone.assertHears("TRANSITIONING");
+        transport.fireStateChange(RenderState.PLAYING);
+        phone.assertHears("PLAYING");
+    }
+
+    /** The player reports one start several times. */
+    @Test
+    public void aPhoneHearsAStateOnce() throws Exception {
+        Phone phone = new Phone();
+        transport.fireStateChange(RenderState.PLAYING);
+        transport.fireStateChange(RenderState.PLAYING);
+        phone.assertHears("PLAYING");
+        transport.fireStateChange(RenderState.PLAYING);
+        assertNull(phone.heard.poll(500, TimeUnit.MILLISECONDS));
+    }
+
+    /** The second phone starts with a state so short that the first one is not told of it. */
+    @Test
+    public void aPhoneThatComesInBetweenHearsHowItWentOn() throws Exception {
+        Phone first = new Phone();
+        transport.fireStateChange(RenderState.PLAYING);
+        first.assertHears("PLAYING");
+        transport.fireStateChange(RenderState.PREPARING);
+        Phone second = new Phone();
+        assertEquals("TRANSITIONING", second.state());
+        transport.fireStateChange(RenderState.PLAYING);
+        second.assertHears("PLAYING");
+    }
+
     @Test
     public void seekTakesTimesAndIgnoresOtherUnits() throws Exception {
         assertTrue(action("Seek", "<Unit>REL_TIME</Unit><Target>00:01:30</Target>").startsWith("HTTP/1.1 200 OK\r\n"));
@@ -168,6 +212,42 @@ public class DLNARendererTest {
         assertTrue(reply, reply.toLowerCase(Locale.ROOT).contains("\r\nsid: uuid:"));
         assertTrue(state(), state().contains("<TransportState val=\"" + transportState + "\"/>"));
         assertTrue(state(), state().contains("<TransportPlaySpeed val=\"" + speed + "\"/>"));
+    }
+
+    /** A phone's subscription as jUPnP keeps it. What it lets through is kept here and not sent. */
+    private class Phone extends LocalGENASubscription {
+
+        private final BlockingQueue<String> heard = new LinkedBlockingQueue<>();
+
+        private Phone() throws Exception {
+            super(service("AVTransport"), 300, List.of(URI.create("http://127.0.0.1:9/events").toURL()));
+            registerOnService();
+        }
+
+        private void assertHears(String expected) throws InterruptedException {
+            String state;
+            do {
+                state = heard.poll(5, TimeUnit.SECONDS);
+            } while (state != null && !state.equals(expected));
+            assertEquals(expected, state);
+        }
+
+        private String state() {
+            return getCurrentValues().get("LastChange").toString().replaceAll("(?s).*<TransportState val=\"(\\w+)\".*", "$1");
+        }
+
+        @Override
+        public void established() {
+        }
+
+        @Override
+        public void eventReceived() {
+            heard.add(state());
+        }
+
+        @Override
+        public void ended(CancelReason reason) {
+        }
     }
 
     /** What a subscription's first event says. */

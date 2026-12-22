@@ -8,6 +8,7 @@ import androidx.media3.common.Player;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.ui.activity.CastActivity;
+import com.fongmi.android.tv.utils.Task;
 import com.google.common.math.IntMath;
 import com.google.gson.reflect.TypeToken;
 
@@ -35,10 +36,16 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class DLNAAvTransportImpl extends AbstractAVTransportService {
 
+    // jUPnP sends a subscriber an event every 200 ms at most and drops what comes sooner, for good; a little over that.
+    private static final long EVENT_GAP_MS = 250;
+
     private final Context context;
+    private final AtomicBoolean telling = new AtomicBoolean();
 
     private volatile PlayerManager player;
     private volatile PlayMode currentPlayMode = PlayMode.NORMAL;
@@ -54,6 +61,7 @@ public class DLNAAvTransportImpl extends AbstractAVTransportService {
     private volatile long cachedPosition = -1;
     private volatile long cachedDuration = -1;
     private volatile float cachedSpeed = 1f;
+    private volatile long toldAt = now() - EVENT_GAP_MS;
 
     public DLNAAvTransportImpl(Context context) {
         this.context = context;
@@ -151,6 +159,7 @@ public class DLNAAvTransportImpl extends AbstractAVTransportService {
      */
     @Override
     public void appendCurrentState(LastChange lastChange, UnsignedIntegerFourBytes instanceId) throws Exception {
+        toldAt = now();
         try {
             super.appendCurrentState(lastChange, instanceId);
         } catch (IllegalArgumentException refused) {
@@ -300,12 +309,37 @@ public class DLNAAvTransportImpl extends AbstractAVTransportService {
     }
 
     public void fireStateChange(RenderState state) {
-        try {
-            currentState = toTransportState(state);
-            getLastChange().setEventedValue(AbstractAVTransportService.getDefaultInstanceID(), new AVTransportVariable.TransportState(currentState));
-            getLastChange().fire(propertyChangeSupport);
-        } catch (Exception ignored) {
+        TransportState changed = toTransportState(state);
+        if (changed == currentState) return;
+        currentState = changed;
+        if (telling.compareAndSet(false, true)) tellStateIn(0);
+    }
+
+    private void tellStateIn(long delay) {
+        Task.schedule(this::tellState, delay, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * Tells the phones the state of this moment, as soon as jUPnP lets an event through: told right away, a start or a seek
+     * over within 200 ms left them at "loading" while the TV played. Only the scheduler's one thread fires, because firing
+     * waits for the lock an action holds, and an action that fired itself would wait for the firing.
+     */
+    private void tellState() {
+        long wait = toldAt + EVENT_GAP_MS - now();
+        if (wait > 0) {
+            tellStateIn(wait);
+            return;
         }
+        telling.set(false);
+        // An event that reads like the last one is left out otherwise, but a phone that came in between needs it.
+        getLastChange().reset();
+        getLastChange().setEventedValue(AbstractAVTransportService.getDefaultInstanceID(), new AVTransportVariable.TransportState(currentState));
+        getLastChange().fire(propertyChangeSupport);
+        toldAt = now();
+    }
+
+    private static long now() {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime());
     }
 
     private TransportState toTransportState(RenderState state) {
