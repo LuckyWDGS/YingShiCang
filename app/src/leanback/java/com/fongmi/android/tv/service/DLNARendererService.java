@@ -33,6 +33,7 @@ import org.jupnp.model.meta.LocalDevice;
 import org.jupnp.model.meta.LocalService;
 import org.jupnp.model.meta.ManufacturerDetails;
 import org.jupnp.model.meta.ModelDetails;
+import org.jupnp.model.types.ServiceType;
 import org.jupnp.model.types.UDADeviceType;
 import org.jupnp.model.types.UDN;
 import org.jupnp.support.avtransport.lastchange.AVTransportLastChangeParser;
@@ -78,9 +79,18 @@ public class DLNARendererService extends AndroidUpnpServiceImpl implements Servi
         context.stopService(new Intent(context, DLNARendererService.class));
     }
 
+    /**
+     * The TV is cast to and looks for no device itself, so it does not read the description of every one that announces
+     * itself: with elements nested deep enough a description ended the app, and jUPnP 4.0.0 has no guard against that.
+     */
     @Override
     protected UpnpServiceConfiguration createConfiguration() {
-        return new DLNAServiceConfiguration();
+        return new DLNAServiceConfiguration() {
+            @Override
+            public ServiceType[] getExclusiveServiceTypes() {
+                return null;
+            }
+        };
     }
 
     @Override
