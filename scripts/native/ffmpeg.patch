@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jiangjie <jiangjie@agora.io>
 Date: Wed, 17 Jun 2026 11:35:19 +0800
-Subject: [PATCH 01/18] avcodec/hevc_mp4toannexb: handle packet-side hvcC
+Subject: [PATCH 01/19] avcodec/hevc_mp4toannexb: handle packet-side hvcC
  extradata
 
 Do not overwrite the output codecpar extradata after init(). Keep the currently active HEVC parameter sets in HEVCBSFContext instead.
@@ -206,7 +206,7 @@ index 0000000000..9644359d98
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Charly Morgand-Poyac <charly.morgand-poyac@bbright.com>
 Date: Sun, 5 Jul 2026 14:09:47 +0200
-Subject: [PATCH 02/18] lavc/hevcdec: precompute the significance context
+Subject: [PATCH 02/19] lavc/hevcdec: precompute the significance context
  tables per scan
 
 The significance flag loop looked up scan_x_off/scan_y_off and then
@@ -309,7 +309,7 @@ index 59c99c5145..cb8fb86de1 100644
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Charly Morgand-Poyac <charly.morgand-poyac@bbright.com>
 Date: Sun, 5 Jul 2026 14:09:47 +0200
-Subject: [PATCH 03/18] lavc/hevcdec: skip the coefficient clear for DC-only
+Subject: [PATCH 03/19] lavc/hevcdec: skip the coefficient clear for DC-only
  blocks
 
 idct_dc reads coeffs[0] only and writes the whole block, so the
@@ -394,7 +394,7 @@ index cb8fb86de1..55abe9fc7e 100644
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Charly Morgand-Poyac <charly.morgand-poyac@bbright.com>
 Date: Sun, 5 Jul 2026 22:45:39 +0200
-Subject: [PATCH 04/18] lavc/hevcdec: decode runs of bypass bins with one
+Subject: [PATCH 04/19] lavc/hevcdec: decode runs of bypass bins with one
  integer division
 
 Reading a bypass bin doubles the offset and conditionally subtracts
@@ -552,7 +552,7 @@ index 55abe9fc7e..395113ab51 100644
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Charly Morgand-Poyac <charly.morgand-poyac@bbright.com>
 Date: Sun, 5 Jul 2026 22:45:39 +0200
-Subject: [PATCH 05/18] lavc/hevcdec: remove data dependent branches from
+Subject: [PATCH 05/19] lavc/hevcdec: remove data dependent branches from
  residual decoding
 
 Freshly decoded bins are close to equiprobable, so branching on them
@@ -690,7 +690,7 @@ index 395113ab51..74dbcc720c 100644
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sfan5 <sfan5@live.de>
 Date: Thu, 16 Jul 2026 12:35:36 +0200
-Subject: [PATCH 06/18] libavcodec/mediacodecdec_common: improve logging for
+Subject: [PATCH 06/19] libavcodec/mediacodecdec_common: improve logging for
  failing to get codec
 
 The logging should obviously happen before returning an error.
@@ -723,7 +723,7 @@ index 9a627c06de..7d86094d05 100644
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sfan5 <sfan5@live.de>
 Date: Thu, 16 Jul 2026 12:37:22 +0200
-Subject: [PATCH 07/18] libavcodec/mediacodecdec_common: support
+Subject: [PATCH 07/19] libavcodec/mediacodecdec_common: support
  AV_HWACCEL_FLAG_ALLOW_PROFILE_MISMATCH
 
 Signed-off-by: sfan5 <sfan5@live.de>
@@ -750,7 +750,7 @@ index 7d86094d05..0cb9c092d7 100644
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: FongMi <b8892778@gmail.com>
 Date: Mon, 21 Sep 2026 14:12:54 +0800
-Subject: [PATCH 08/18] avcodec/avformat: add AV3A decoding and object
+Subject: [PATCH 08/19] avcodec/avformat: add AV3A decoding and object
  rendering
 
 Recognize AV3A in MOV and MPEG-TS and add the libarcdav3a decoder
@@ -28318,7 +28318,7 @@ index e2d616e307..424d711d1c 100644
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: FongMi <b8892778@gmail.com>
 Date: Mon, 21 Sep 2026 14:12:56 +0800
-Subject: [PATCH 09/18] avformat/mov: read AVS3 decoder configuration
+Subject: [PATCH 09/19] avformat/mov: read AVS3 decoder configuration
 
 Read the av3c sample-entry atom as codec extradata so AVS3 decoders
 receive their initialization data when opening MOV or MP4 inputs.
@@ -28342,7 +28342,7 @@ index 662e8bb56d..7b0466be3a 100644
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: FongMi <b8892778@gmail.com>
 Date: Mon, 21 Sep 2026 14:12:54 +0800
-Subject: [PATCH 10/18] avcodec/libdav1d: add opt-in get_buffer2 direct
+Subject: [PATCH 10/19] avcodec/libdav1d: add opt-in get_buffer2 direct
  rendering
 
 Allow embedding applications to allocate dav1d pictures through a custom
@@ -28626,7 +28626,7 @@ index 0f713efac2..9c8f0f4b08 100644
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: FongMi <b8892778@gmail.com>
 Date: Mon, 21 Sep 2026 14:12:54 +0800
-Subject: [PATCH 11/18] avcodec/mediacodec: expose synchronized output buffer
+Subject: [PATCH 11/19] avcodec/mediacodec: expose synchronized output buffer
  state
 
 Expose the original MediaCodec presentation timestamp and whether an
@@ -28923,7 +28923,7 @@ index 0ab29036bd..50ad129b36 100644
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: FongMi <b8892778@gmail.com>
 Date: Mon, 21 Sep 2026 14:12:55 +0800
-Subject: [PATCH 12/18] avcodec: improve Android Dolby Vision decoding
+Subject: [PATCH 12/19] avcodec: improve Android Dolby Vision decoding
 
 Preserve container and per-frame metadata, select safe MediaCodec output
 paths, support profile 5 GPU mapping, and expose profile 7 conversion
@@ -32638,7 +32638,7 @@ index 424d711d1c..cb88235661 100644
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: FongMi <b8892778@gmail.com>
 Date: Mon, 21 Sep 2026 14:12:55 +0800
-Subject: [PATCH 13/18] avfilter/swresample: improve runtime channel remixing
+Subject: [PATCH 13/19] avfilter/swresample: improve runtime channel remixing
 
 Allow pan coefficients to change at runtime through the remix command
 while keeping the negotiated output channel layout unchanged. Reject
@@ -33120,7 +33120,7 @@ index 0000000000..4f8aeadd5a
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: FongMi <b8892778@gmail.com>
 Date: Mon, 21 Sep 2026 14:12:56 +0800
-Subject: [PATCH 14/18] avformat: add ISDB-S3 MMT/TLV support
+Subject: [PATCH 14/19] avformat: add ISDB-S3 MMT/TLV support
 
 Demux ISDB-S3 MMT carried in TLV packets, including supported compressed
 IP headers, audio/video assets and ARIB-TTML text subtitles. Convert
@@ -40877,7 +40877,7 @@ index 7bd20cf9c8..c7988a0942 100644
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: FongMi <b8892778@gmail.com>
 Date: Mon, 21 Sep 2026 14:12:55 +0800
-Subject: [PATCH 15/18] avformat/hls: support image-wrapped MPEG-TS segments
+Subject: [PATCH 15/19] avformat/hls: support image-wrapped MPEG-TS segments
 
 Some HLS inputs disguise MPEG-TS segments as PNG, JPEG, BMP or GIF data.
 Accept those segment extensions and select the MPEG-TS demuxer only
@@ -41022,7 +41022,7 @@ index 8195113f27..622fe88e98 100644
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: FongMi <b8892778@gmail.com>
 Date: Mon, 21 Sep 2026 14:12:55 +0800
-Subject: [PATCH 16/18] avformat/hls: support verified VOD ad removal
+Subject: [PATCH 16/19] avformat/hls: support verified VOD ad removal
 
 Add opt-in detection and bounded media probing for verified VOD ad breaks. Skip confirmed segments and map duration and seek positions to the retained media.
 
@@ -44752,7 +44752,7 @@ index c7988a0942..ddf370ed38 100644
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: FongMi <b8892778@gmail.com>
 Date: Mon, 21 Sep 2026 14:12:56 +0800
-Subject: [PATCH 17/18] avformat/dashdec: improve CMAF and interruption
+Subject: [PATCH 17/19] avformat/dashdec: improve CMAF and interruption
  handling
 
 Accept cmfa and cmfv segment extensions for CMAF inputs. Return
@@ -44949,7 +44949,7 @@ index ddf370ed38..307e80e216 100644
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: FongMi <b8892778@gmail.com>
 Date: Mon, 21 Sep 2026 14:12:55 +0800
-Subject: [PATCH 18/18] avformat: expose live status for adaptive and RTSP
+Subject: [PATCH 18/19] avformat: expose live status for adaptive and RTSP
  inputs
 
 Use one calculation for HLS initial open and successful playlist reloads.
@@ -45396,3 +45396,63 @@ index 22fac3df48..76372bed9b 100644
      /* Disabled means the original playlist and first request are preserved. */
      apply_ad_detection(&hls);
      if (pls->segments[0]->ad_removed || next_segment(pls) != pls->segments[1])
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LuckyWDGS <65641870+LuckyWDGS@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 23:14:26 -0800
+Subject: [PATCH 19/19] avformat/hls: look the segment up again after the probe
+
+hls_read_header kept the address of the first segment from before the
+probe. Reading for the probe can load a live playlist again, which frees
+its segments, and the demuxer was then opened with a freed address
+(AddressSanitizer: heap-use-after-free, with a server that answers its
+playlists slowly). The same could happen before the probe for an external
+audio track with SAMPLE-AES, whose setup is read first. Use the segment
+found after either, as the official code does.
+
+The early address came with "avformat/hls: support verified VOD ad
+removal".
+---
+ libavformat/hls.c | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/libavformat/hls.c b/libavformat/hls.c
+index 996ec4417b..568f7f2df9 100644
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -3175,7 +3175,6 @@ static int hls_read_header(AVFormatContext *s)
+         struct segment *seg = NULL;
+         uint8_t *buf;
+         int buf_size;
+-        const char *initial_url;
+ 
+         if (!(pls->ctx = avformat_alloc_context()))
+             return AVERROR(ENOMEM);
+@@ -3201,7 +3200,6 @@ static int hls_read_header(AVFormatContext *s)
+         seg = current_segment(pls);
+         if (!seg)
+             return AVERROR_EOF;
+-        initial_url = seg->url;
+ 
+         if (pls->is_subtitle) {
+             buf_size = strlen("WEBVTT\n");
+@@ -3270,7 +3268,7 @@ static int hls_read_header(AVFormatContext *s)
+             pls->ctx->probesize = s->probesize > 0 ? s->probesize : 1024 * 4;
+             pls->ctx->max_analyze_duration = s->max_analyze_duration > 0 ? s->max_analyze_duration : 4 * AV_TIME_BASE;
+             pls->ctx->interrupt_callback = s->interrupt_callback;
+-            url = av_strdup(initial_url);
++            url = av_strdup(seg ? seg->url : pls->url);
+             ret = av_probe_input_buffer(&pls->pb.pub, &in_fmt, url, NULL, 0, 0);
+             if (ret >= 0 && in_fmt &&
+                 probe_image_wrapped_mpegts(&pls->pb.pub, in_fmt->name)) {
+@@ -3326,7 +3324,9 @@ static int hls_read_header(AVFormatContext *s)
+ 
+         av_dict_copy(&options, c->seg_format_opts, 0);
+ 
+-        ret = avformat_open_input(&pls->ctx, initial_url, in_fmt, &options);
++        /* seg was looked up again after the probe, which may have loaded a live
++         * playlist anew and freed the segments it knew before. */
++        ret = avformat_open_input(&pls->ctx, seg ? seg->url : pls->url, in_fmt, &options);
+         av_dict_free(&options);
+         if (ret < 0)
+             return ret;

@@ -46,7 +46,9 @@ renderer and MPV share this library. Do not mix it with the former split librari
 FFmpeg comes from the official repository at a point release (`n9.0.3`), with `ffmpeg.patch` on
 top: the 18 commits of FongMi/FFmpeg `release-9.0-fongmi` (at `bdf17191`: AV3A, AVS3, Dolby
 Vision, MMT/TLV, HLS ad removal, TS segments disguised as pictures, DASH and HLS changes), each
-with its author, date and message. Its nineteenth, the wavdec BEXT fix, is in 9.0.3 already.
+with its author, date and message. Its nineteenth, the wavdec BEXT fix, is in 9.0.3 already. The
+last commit of the file is ours: a freed address in his HLS code (`look the segment up again after
+the probe`).
 Until 2026-12-21 the lock named that branch itself; it had stopped at the official code of
 2026-10-31 and does not follow the point releases. `prepare.py` applies the file as one patch.
 
