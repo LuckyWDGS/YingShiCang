@@ -202,11 +202,7 @@ public final class LogUploader {
      * for the summary, which comes first, once to send.
      */
     private static Packed pack(RingLog store, RingLog.Batch batch, File target) throws IOException {
-        com.fongmi.android.tv.diagnostics.LogSummary summary = new com.fongmi.android.tv.diagnostics.LogSummary();
-        store.stream(batch, new LineSink(summary));
-        StringBuilder head = new StringBuilder();
-        for (String line : summary.lines(java.time.Instant.now().toString())) head.append(line).append('\n');
-        byte[] lead = head.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] lead = lead(store, batch, new com.fongmi.android.tv.diagnostics.LogSummary());
         java.security.MessageDigest hash;
         try { hash = java.security.MessageDigest.getInstance("SHA-256"); }
         catch (Exception e) { throw new IOException(e); }
@@ -217,6 +213,23 @@ public final class LogUploader {
         StringBuilder digest = new StringBuilder();
         for (byte b : hash.digest()) digest.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
         return new Packed(target, digest.toString(), target.length(), lead.length + batch.bytes());
+    }
+
+    /**
+     * The summary's lines. They only help the reader: a fault in making them is named in their place and the log is
+     * sent all the same (3.7.5 and 3.7.6 kept every log on Android 12 and older over one missing method here).
+     */
+    static byte[] lead(RingLog store, RingLog.Batch batch, com.fongmi.android.tv.diagnostics.LogSummary summary) throws IOException {
+        String now = java.time.Instant.now().toString();
+        StringBuilder head = new StringBuilder();
+        try {
+            store.stream(batch, new LineSink(summary));
+            for (String line : summary.lines(now)) head.append(line).append('\n');
+        } catch (RuntimeException | LinkageError fault) {
+            head.setLength(0);
+            head.append(now).append("\tupload_summary\tfailed error=").append(fault.getClass().getSimpleName()).append('\n');
+        }
+        return head.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
 
     /** Hands the log's lines to the summary as they stream past. */
@@ -231,7 +244,8 @@ public final class LogUploader {
         @Override
         public void write(int b) {
             if (b == '\n') {
-                summary.add(line.toString(java.nio.charset.StandardCharsets.UTF_8));
+                // Not line.toString(Charset): Android has that one from 13 on only.
+                summary.add(new String(line.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
                 line.reset();
             } else if (line.size() < 16384) {
                 line.write(b);

@@ -30,8 +30,13 @@ public final class DiagnosticLog {
         Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
             // Bounded emergency write; preserve the platform/upstream crash handler.
-            append("uncaught", crashSummary(error));
-            requestUpload(AutoUploadState.CRASH);
+            try {
+                append("uncaught", crashSummary(error));
+                requestUpload(AutoUploadState.CRASH);
+                if (ProcessLoad.exhausted(error)) append("out_of_memory", ProcessLoad.describe());
+            } catch (Throwable unable) {
+                // The memory may run out here as well, and the handler below still has to end the process.
+            }
             if (previous != null) previous.uncaughtException(thread, error);
             else Process.killProcess(Process.myPid());
         });

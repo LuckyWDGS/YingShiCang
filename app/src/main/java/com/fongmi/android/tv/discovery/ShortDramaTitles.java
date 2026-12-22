@@ -185,6 +185,8 @@ public final class ShortDramaTitles {
         return latin() != null;
     }
 
+    // latin() is null before Android 10, and only a transliterator it gave is called.
+    @android.annotation.SuppressLint("NewApi")
     private static List<Entry> build(List<String> titles) {
         android.icu.text.Transliterator latin = latin();
         android.icu.text.Transliterator reader = latin;

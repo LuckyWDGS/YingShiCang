@@ -60,6 +60,16 @@ public class SocketHttpStreamServerTest {
         assertTrue(request.getConnection().getRemoteAddress().isLoopbackAddress());
     }
 
+    /** Most of a long command is its metadata: three bytes a character in Chinese, and more than one read. */
+    @Test
+    public void longMetadataIsReadWhole() throws Exception {
+        start(10_000);
+        String body = "<s:Envelope>" + "片".repeat(20_000) + "</s:Envelope>";
+        String reply = send("POST /upnp/control HTTP/1.1\r\nContent-Type: text/xml; charset=\"utf-8\"\r\nContent-Length: " + body.getBytes(StandardCharsets.UTF_8).length + "\r\n\r\n" + body);
+        assertTrue(reply, reply.startsWith(OK));
+        assertEquals(body, asked.get(0).getBodyString());
+    }
+
     @Test
     public void binaryBodyStaysAsItCame() throws Exception {
         start(10_000);

@@ -3,7 +3,8 @@
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">36dp</item>
         <item name="android:gravity">center</item>
-        <item name="android:paddingHorizontal">10dp</item>
+        <item name="android:paddingLeft">10dp</item>
+        <item name="android:paddingRight">10dp</item>
         <item name="android:textColor">@color/tv_theme_text</item>
         <item name="android:textSize">15sp</item>
         <item name="android:focusable">true</item>
@@ -24,7 +25,8 @@
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">37dp</item>
         <item name="android:gravity">center</item>
-        <item name="android:paddingHorizontal">10dp</item>
+        <item name="android:paddingLeft">10dp</item>
+        <item name="android:paddingRight">10dp</item>
         <item name="android:singleLine">true</item>
         <item name="android:textColor">@color/search_black_text</item>
         <item name="android:textSize">15sp</item>
@@ -44,8 +46,10 @@
         <item name="android:minWidth">56dp</item>
         <item name="android:layout_marginEnd">7dp</item>
         <item name="android:layout_marginBottom">8dp</item>
-        <item name="android:paddingHorizontal">10dp</item>
-        <item name="android:paddingVertical">4dp</item>
+        <item name="android:paddingLeft">10dp</item>
+        <item name="android:paddingRight">10dp</item>
+        <item name="android:paddingTop">4dp</item>
+        <item name="android:paddingBottom">4dp</item>
         <item name="android:ellipsize">end</item>
         <item name="android:textSize">15sp</item>
     </style>

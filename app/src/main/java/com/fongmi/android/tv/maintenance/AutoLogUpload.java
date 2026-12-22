@@ -105,7 +105,8 @@ public final class AutoLogUpload {
             marker.delete();
             Prefers.put(LEDGER, AutoUploadState.sent(ledger, due).format());
             DiagnosticLog.write(context, "auto_upload", "ok reasons=" + sent + " attempt=" + attempt);
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            // An Error as well: on Android 12 and older three attempts were spent without a line saying why.
             DiagnosticLog.write(context, "auto_upload", "failed reasons=" + sent + " attempt=" + attempt + " error=" + e.getClass().getSimpleName());
         }
     }

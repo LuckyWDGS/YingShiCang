@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
  * span, the crashes and exits, the configuration failures and how playback went before reading thousands of lines.
  * Read from the log's own lines only (no names, addresses or titles are in them); every line is upload_summary.
  */
-public final class LogSummary {
+public class LogSummary {
 
     private static final int TOP_EVENTS = 15;
     private static final int TOP_VALUES = 6;
