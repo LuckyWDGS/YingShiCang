@@ -48,6 +48,11 @@ public interface PlayerEngine {
         return PlayerEffect.NONE;
     }
 
+    /** Whether a seek asked for now is not lost. Exo keeps one that comes while it loads, MPV's player forgets it. */
+    default boolean isReadyToSeek() {
+        return true;
+    }
+
     void start(PlaySpec spec, long startPositionMs);
 
     default void preload(PlaySpec spec, long startPositionMs) {

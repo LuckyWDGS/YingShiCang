@@ -9,6 +9,7 @@ import android.content.ServiceConnection;
 import android.os.Build;
 import android.os.IBinder;
 
+import androidx.annotation.NonNull;
 import androidx.media3.common.C;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
@@ -227,8 +228,9 @@ public class DLNARendererService extends AndroidUpnpServiceImpl implements Servi
         if (avTransportImpl != null) avTransportImpl.setDlnaActive(active);
     }
 
-    public long consumePendingSeekMs() {
-        return avTransportImpl != null ? avTransportImpl.consumePendingSeekMs() : -1;
+    /** Where the film at this address is to begin, when a phone has said so before its start; -1 otherwise. */
+    public long takeSeekMs(String address) {
+        return avTransportImpl != null ? avTransportImpl.takeSeekMs(address) : -1;
     }
 
     public CastAction consumeNext() {
@@ -253,6 +255,7 @@ public class DLNARendererService extends AndroidUpnpServiceImpl implements Servi
         currentListenerPlayer.addListener(listener);
         App.post(positionUpdater, 1000);
         notifyState();
+        seekPending();
     }
 
     @Override
@@ -272,6 +275,12 @@ public class DLNARendererService extends AndroidUpnpServiceImpl implements Servi
             default -> null;
         };
         if (renderState != null) avTransportImpl.fireStateChange(renderState);
+    }
+
+    /** A place a phone asked for before the film was ready to go there: MPV is not until the file is loaded. */
+    private void seekPending() {
+        if (avTransportImpl == null || !avTransportImpl.seekIfReady()) return;
+        DiagnosticLog.write(this, "cast_seek", "at=later positionMs=" + player.getPosition());
     }
 
     private final Runnable positionUpdater = new Runnable() {
@@ -301,6 +310,12 @@ public class DLNARendererService extends AndroidUpnpServiceImpl implements Servi
         @Override
         public void onPlaybackParametersChanged(PlaybackParameters parameters) {
             notifyState();
+        }
+
+        /** After any change: the state, the tracks or the length of the film can be what a seek was waiting for. */
+        @Override
+        public void onEvents(@NonNull Player changed, @NonNull Player.Events events) {
+            seekPending();
         }
     };
 

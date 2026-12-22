@@ -106,8 +106,9 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
 
     @Override
     protected void initView(Bundle savedInstanceState) {
-        super.initView(savedInstanceState);
+        // Before the player (super): the film starts as soon as that is there, and the renderer knows where a phone wants it to begin.
         bound = bindService(new Intent(this, DLNARendererService.class), mRendererConnection, Context.BIND_AUTO_CREATE);
+        super.initView(savedInstanceState);
         mClock = Clock.create(mBinding.widget.clock);
         mKeyDown = CustomKeyDownVod.create(this);
         mKeyDown.setFull(true);
@@ -168,6 +169,11 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
 
     private void start() {
         mPlaybackKey = mAction.getCurrentURI();
+        long asked = mRenderer == null ? -1 : mRenderer.takeSeekMs(mPlaybackKey);
+        if (asked >= 0) {
+            position = asked;
+            DiagnosticLog.write(App.get(), "cast_seek", "at=start positionMs=" + asked);
+        }
         // Handed over with the film, as on the detail page: MPV takes no seek until a file is loaded.
         long from = position > 0 ? position : C.TIME_UNSET;
         position = 0;
@@ -318,19 +324,12 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
         controller().play();
     }
 
-    private void consumePendingSeek() {
-        if (service() == null || player().isEmpty() || mRenderer == null) return;
-        long seekMs = mRenderer.consumePendingSeekMs();
-        if (seekMs >= 0) player().seekTo(seekMs);
-    }
-
     private final ServiceConnection mRendererConnection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
             if (!bound) return;
             mRenderer = ((DLNARendererService.LocalBinder) binder).getService();
             mRenderer.activateDlna(mDlnaOwner);
-            consumePendingSeek();
         }
 
         @Override
@@ -351,7 +350,6 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
         cancelPendingSeek();
         setPosition();
         setPlaybackMode();
-        consumePendingSeek();
     }
 
     @Override
