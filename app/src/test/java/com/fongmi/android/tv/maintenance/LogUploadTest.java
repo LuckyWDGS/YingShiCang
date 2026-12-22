@@ -42,6 +42,15 @@ public class LogUploadTest {
         StringBuilder hex=new StringBuilder(); for(byte b:hash.digest(received))hex.append(String.format("%02x",b&255));
         assertEquals(hex.toString(), headers.get("X-Content-SHA256"));
     }
+    /** Android 12 and older lack a method the summary's reader called: every log stayed on the device (3.7.5, 3.7.6). */
+    @Test public void aFaultInTheSummaryIsNamedAndTheLogIsStillSent() throws Exception {
+        RingLog ring = ring();
+        com.fongmi.android.tv.diagnostics.LogSummary broken = new com.fongmi.android.tv.diagnostics.LogSummary() {
+            @Override public void add(String line) { throw new NoSuchMethodError("toString"); }
+        };
+        String lead = new String(LogUploader.lead(ring, ring.snapshot(), broken), StandardCharsets.UTF_8);
+        assertTrue(lead, lead.matches("[^\t]+\tupload_summary\tfailed error=NoSuchMethodError\n"));
+    }
     @Test public void refusalNamesTheStatusAndTheReceiversWordAndKeepsTheLog() throws Exception {
         assertRejected(502, "Internal Server Error", "日志服务器暂时不可用（HTTP 502），日志已保留，请稍后再试");
         assertRejected(400, "{\"error\": \"Checksum mismatch\"}", "日志服务器未接受这批日志（HTTP 400 Checksum mismatch），日志已保留");

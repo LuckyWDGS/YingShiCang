@@ -98,9 +98,11 @@ public final class DiagnosticsRunner {
                 App.post(() -> {
                     if (token == operation) listener.upload(receipt);
                 });
-            } catch (Exception e) {
+            } catch (Throwable e) {
+                // An Error as well: the task kept it to itself and the page went on saying 正在上传 (Android 12 and older).
+                String why = e instanceof java.io.IOException ? e.getMessage() : "应用内部错误（" + e.getClass().getSimpleName() + "），日志已保留";
                 App.post(() -> {
-                    if (token == operation) listener.upload("未完成上传／清理：" + e.getMessage());
+                    if (token == operation) listener.upload("未完成上传／清理：" + why);
                 });
             }
         });
