@@ -159,6 +159,7 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
     private void resetMedia() {
         cancelPendingSeek();
         mRetries.reset();
+        position = 0;
         hideError();
         hideControl();
         player().setSpeed(1.0f);
@@ -167,7 +168,10 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
 
     private void start() {
         mPlaybackKey = mAction.getCurrentURI();
-        startPlayer(mPlaybackKey, mAction.result(), false, Constant.TIMEOUT_PLAY, buildMetadata());
+        // Handed over with the film, as on the detail page: MPV drops a seek that comes while it is loading one.
+        long from = position > 0 ? position : C.TIME_UNSET;
+        position = 0;
+        startPlayer(mPlaybackKey, mAction.result(), false, Constant.TIMEOUT_PLAY, from, buildMetadata());
     }
 
     private void setPlaybackMode() {
@@ -374,8 +378,8 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
     /** What was playing goes on where it stopped, as on the detail page; to the phone it is loading meanwhile. */
     private boolean retryInPlace() {
         if (mAction == null || player().isEmpty() || !mRetries.take(SystemClock.elapsedRealtime())) return false;
-        DiagnosticLog.write(App.get(), "playback_retry", "cast");
         position = player().isLive() ? 0 : player().getPosition();
+        DiagnosticLog.write(App.get(), "playback_retry", "cast positionMs=" + position);
         start();
         return true;
     }
