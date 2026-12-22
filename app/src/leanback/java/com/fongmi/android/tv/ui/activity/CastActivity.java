@@ -96,7 +96,8 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
         if (!intent.hasExtra(CastAction.KEY_EXTRA)) return;
         setIntent(intent);
         if (mRenderer != null) mRenderer.activateDlna(mDlnaOwner);
-        setAction(intent);
+        // A second cast can come while the page is still opening: with no player yet, onServiceConnected starts this one.
+        if (service() != null) setAction(intent);
     }
 
     @Override
