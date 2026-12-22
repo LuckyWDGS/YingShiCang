@@ -45,6 +45,7 @@ public class DLNAAvTransportImpl extends AbstractAVTransportService {
     private static final long EVENT_GAP_MS = 250;
 
     private final Context context;
+    private final CastSeek castSeek = new CastSeek();
     private final AtomicBoolean telling = new AtomicBoolean();
 
     private volatile PlayerManager player;
@@ -57,7 +58,6 @@ public class DLNAAvTransportImpl extends AbstractAVTransportService {
     private volatile String currentMetaData = "";
 
     private volatile boolean dlnaActive;
-    private volatile long pendingSeekMs = -1;
     private volatile long cachedPosition = -1;
     private volatile long cachedDuration = -1;
     private volatile float cachedSpeed = 1f;
@@ -80,7 +80,7 @@ public class DLNAAvTransportImpl extends AbstractAVTransportService {
         nextURI = "";
         currentURI = "";
         nextMetaData = "";
-        pendingSeekMs = -1;
+        castSeek.film("");
         cachedPosition = -1;
         cachedDuration = -1;
         cachedSpeed = 1f;
@@ -96,10 +96,15 @@ public class DLNAAvTransportImpl extends AbstractAVTransportService {
         cachedSpeed = speed;
     }
 
-    public long consumePendingSeekMs() {
-        long ms = pendingSeekMs;
-        pendingSeekMs = -1;
-        return ms;
+    /** Where the film the page is about to start is to begin, when a phone has said so already; -1 otherwise. */
+    public long takeSeekMs(String address) {
+        return castSeek.take(address);
+    }
+
+    /** Goes to the place a phone asked for if there is one and the film is ready for it; whether so. On the main thread. */
+    public boolean seekIfReady() {
+        PlayerManager local = player;
+        return local != null && dlnaActive && castSeek.go(local.getKey(), local::isReadyToSeek, local::seekTo);
     }
 
     @Override
@@ -112,8 +117,8 @@ public class DLNAAvTransportImpl extends AbstractAVTransportService {
         this.nextURI = "";
         this.nextMetaData = "";
         this.dlnaActive = false;
-        this.pendingSeekMs = -1;
         this.currentURI = currentURI != null ? currentURI : "";
+        this.castSeek.film(this.currentURI);
         this.currentMetaData = currentURIMetaData != null ? currentURIMetaData : "";
         startCastActivity(new CastAction(this.currentURI, this.currentMetaData, parseHeaders(this.currentMetaData)));
     }
@@ -197,6 +202,7 @@ public class DLNAAvTransportImpl extends AbstractAVTransportService {
 
     @Override
     public void stop(UnsignedIntegerFourBytes instanceId) {
+        castSeek.forget();
         fireStateChange(RenderState.STOPPED);
         App.post(() -> {
             if (player != null && dlnaActive) player.stop();
@@ -231,13 +237,12 @@ public class DLNAAvTransportImpl extends AbstractAVTransportService {
     @Override
     public void seek(UnsignedIntegerFourBytes instanceId, String unit, String target) {
         if (!SeekMode.REL_TIME.toString().equals(unit) && !SeekMode.ABS_TIME.toString().equals(unit)) return;
-        long ms = parseTimeToMs(target);
-        if (dlnaActive) {
-            PlayerManager local = player;
-            if (local != null) App.post(() -> local.seekTo(ms));
-        } else {
-            pendingSeekMs = ms;
-        }
+        seekTo(parseTimeToMs(target));
+    }
+
+    private void seekTo(long ms) {
+        castSeek.ask(ms);
+        if (player != null) App.post(this::seekIfReady);
     }
 
     @Override
@@ -249,9 +254,7 @@ public class DLNAAvTransportImpl extends AbstractAVTransportService {
 
     @Override
     public void previous(UnsignedIntegerFourBytes instanceId) {
-        App.post(() -> {
-            if (player != null && dlnaActive) player.seekTo(0);
-        });
+        seekTo(0);
     }
 
     @Override
@@ -305,6 +308,7 @@ public class DLNAAvTransportImpl extends AbstractAVTransportService {
         currentMetaData = nextMetaData;
         nextURI = "";
         nextMetaData = "";
+        castSeek.film(currentURI);
         return new CastAction(currentURI, currentMetaData, parseHeaders(currentMetaData));
     }
 

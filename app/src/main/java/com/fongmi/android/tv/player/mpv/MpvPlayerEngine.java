@@ -83,6 +83,19 @@ public class MpvPlayerEngine implements PlayerEngine, Player.Listener, MPVLib.Lo
         return effect;
     }
 
+    /**
+     * MPV's player forgets a seek that comes before the file is loaded, which is when its tracks are known. A moment later it
+     * hears whether the file can be sought at all; until then it takes any file of known length for one, and a seek that MPV
+     * then refuses ends the film or leaves it loading. A file that has ended is loaded again at the place.
+     */
+    @Override
+    public boolean isReadyToSeek() {
+        if (player.getPlaybackState() == Player.STATE_ENDED) return true;
+        if (player.getCurrentTracks().isEmpty()) return false;
+        boolean offered = player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM);
+        return player.isCurrentMediaItemLive() || offered == Boolean.TRUE.equals(MPVLib.getPropertyBoolean("seekable"));
+    }
+
     @Override
     public void release() {
         MPVLib.removeLogObserver(this);

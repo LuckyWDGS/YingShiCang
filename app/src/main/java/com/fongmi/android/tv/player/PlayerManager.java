@@ -481,6 +481,11 @@ public class PlayerManager implements ParseCallback {
         player.seekTo(time);
     }
 
+    /** Whether seekTo is not lost now, as it is before the film is started, once it is stopped, and while MPV loads it. */
+    public boolean isReadyToSeek() {
+        return currentMediaMatchesSpec() && player.getPlaybackState() != Player.STATE_IDLE && engine.isReadyToSeek();
+    }
+
     public long getTextOffsetMs() {
         return player.isCommandAvailable(Player.COMMAND_GET_TEXT_OFFSET) ? player.getTextOffsetMs() : 0;
     }

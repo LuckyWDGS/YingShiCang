@@ -183,9 +183,25 @@ public class DLNARendererTest {
     @Test
     public void seekTakesTimesAndIgnoresOtherUnits() throws Exception {
         assertTrue(action("Seek", "<Unit>REL_TIME</Unit><Target>00:01:30</Target>").startsWith("HTTP/1.1 200 OK\r\n"));
-        assertEquals(90_000, transport.consumePendingSeekMs());
+        assertEquals(90_000, transport.takeSeekMs(""));
         assertTrue(action("Seek", "<Unit>X_DLNA_REL_BYTE</Unit><Target>5</Target>").startsWith("HTTP/1.1 200 OK\r\n"));
-        assertEquals(-1, transport.consumePendingSeekMs());
+        assertEquals(-1, transport.takeSeekMs(""));
+    }
+
+    /** The place a phone names before the page starts the film goes with that film, not with the one after it. */
+    @Test
+    public void aSeekIsForTheFilmThatWasCast() throws Exception {
+        String film = "http://192.168.1.5:8080/a.mp4";
+        String next = "http://192.168.1.5:8080/b.mp4";
+        transport.setNextAVTransportURI(new UnsignedIntegerFourBytes(0), film, "");
+        transport.popNext();
+        action("Seek", "<Unit>REL_TIME</Unit><Target>00:01:30</Target>");
+        assertEquals(-1, transport.takeSeekMs(next));
+        assertEquals(90_000, transport.takeSeekMs(film));
+        action("Seek", "<Unit>ABS_TIME</Unit><Target>00:02:00</Target>");
+        transport.setNextAVTransportURI(new UnsignedIntegerFourBytes(0), next, "");
+        transport.popNext();
+        assertEquals(-1, transport.takeSeekMs(next));
     }
 
     /** A page in a browser at home reaches the TV under a name of its own (DNS rebinding); a casting app by address. */
