@@ -191,7 +191,7 @@ public class VodConfig extends BaseConfig {
         }
         if (!TextUtils.isEmpty(config.getUrl())) StartupGuard.loading(automatic);
         // A load the user asked for also fetches the JavaScript sources' scripts again.
-        if (!automatic) com.fongmi.quickjs.utils.Module.get().expire();
+        if (!automatic) BaseLoader.get().expireScripts();
         try {
             loadGuarded(config);
             StartupGuard.loaded();

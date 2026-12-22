@@ -44,8 +44,8 @@ final class ViewModelSearchRunner {
     private boolean paused;
     private BiFunction<Site, Integer, Callable<Result>> factory;
     private Consumer<Result> results;
-    // Sources that cannot answer (their class is not in the plugin package) are left out; an aggregate
-    // configuration had 846 of about 1200 sources fail at once in every search (Xiaomi TV, 2026-11-23).
+    // Sources that cannot answer (their class is not in the plugin package, or their script is gone) are left
+    // out; an aggregate configuration had 846 of about 1200 sources fail at once in every search (Xiaomi TV, 2026-11-23).
     private Predicate<Site> unusable = site -> false;
     // One line per search with its totals, instead of one per failing source.
     private Consumer<String> roundLog = line -> {};
@@ -57,7 +57,7 @@ final class ViewModelSearchRunner {
         this(Task.searchExecutor(), Task.searchExecutor(true), Task.scheduler(), Constant.TIMEOUT_SEARCH,
                 Task.SEARCH_PARALLELISM, Task.SEARCH_CRAWLER_PARALLELISM, SourceBench.search());
         configScope = VodConfig::getUrl;
-        unusable = site -> com.fongmi.android.tv.api.loader.BaseLoader.get().knownMissing(site.getKey(), site.getApi(), site.getExt(), site.getJar());
+        unusable = Site::knownMissing;
         roundLog = line -> com.fongmi.android.tv.diagnostics.DiagnosticLog.write(com.fongmi.android.tv.App.get(), "search_round", line);
     }
     /** For tests: which sources to leave out, and where the round line goes. */

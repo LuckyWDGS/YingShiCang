@@ -62,9 +62,19 @@ public class BaseLoader {
         else return new SpiderNull();
     }
 
-    /** A plugin source whose class its package is known not to hold; it cannot answer until the package changes. */
+    /** A load the user asked for: the JavaScript sources' scripts are fetched again. */
+    public void expireScripts() {
+        jsLoader.expire();
+    }
+
+    /**
+     * A plugin source that cannot answer: its package is known not to hold its class (until the package changes), or
+     * the address of its script said the script is gone (JsLoader.knownGone).
+     */
     public boolean knownMissing(String key, String api, String ext, String jar) {
-        return api != null && !isPy(api) && !isJs(api) && isCsp(api) && jarLoader.knownMissing(key, api, ext, jar);
+        if (api == null || isPy(api)) return false;
+        if (isJs(api)) return jsLoader.knownGone(api);
+        return isCsp(api) && jarLoader.knownMissing(key, api, ext, jar);
     }
 
     /** A plugin source left out because making its class ended the process last time (JarLoader.knownLethal). */

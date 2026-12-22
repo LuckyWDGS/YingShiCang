@@ -159,7 +159,7 @@ public class SiteApi {
 
     /** Starts one plugin on the calling thread unless it is already running; true when it was started now. */
     public static boolean warm(Site site) {
-        if (site == null || !isSpider(site) || site.cachedSpider() != null) return false;
+        if (site == null || !isSpider(site) || site.cachedSpider() != null || site.knownMissing()) return false;
         try { withPermit(CRAWLER_INIT_GATE, site::spider); return true; }
         catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return false; }
         catch (Throwable ignored) { return false; /* Opening or searching reports its own failure. */ }
@@ -170,7 +170,7 @@ public class SiteApi {
         long revision = VodConfig.getDiscoveryRevision();
         if (site == null || !isSpider(site) || site.cachedSpider() != null) return;
         SEARCH_WARMUP.execute(() -> {
-            if (revision != VodConfig.getDiscoveryRevision() || site.cachedSpider() != null) return;
+            if (revision != VodConfig.getDiscoveryRevision() || site.cachedSpider() != null || site.knownMissing()) return;
             try { withPermit(CRAWLER_INIT_GATE, site::spider); }
             catch (Throwable ignored) { /* The search reports its own failure. */ }
         });
