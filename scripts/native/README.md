@@ -35,12 +35,16 @@ python3 scripts/sync_media3_native.py --producer /path/to/new-producer   --media
 ```
 
 The import verifies ELF ABI, SONAME, shared dependencies, MPV JNI exports and
-16 KiB segment alignment before replacing files, and backs up existing libraries.
+16 KiB segment alignment before replacing files, and backs up existing libraries. It also
+holds each source of the producer against `sources.lock.json`: the commit with the patch on it and
+nothing else (but what mpv's own build writes into its `meson.build`), and writes both into the tree.
+An import from a producer prepared with another lock, or changed by hand, stops.
 Then run `python scripts/build_media3.py` (from Windows it hands the build to WSL when
 `media3.dir` in ignored `local.properties` names the tree there; `docs/build.md`): the app
 reads Media3 as packages built from that directory, with the libraries inside them, so an
 import reaches the app only through a new run (`scripts/release.py check` refuses packages
-older than the libraries). FFmpeg is packaged once as `libffmpeg.so`; the app's FFmpeg JNI
+older than the libraries, and a tree whose libraries or Media3 source are not what the two
+`sources.lock.json` name: after a changed lock, build and import again). FFmpeg is packaged once as `libffmpeg.so`; the app's FFmpeg JNI
 renderer and MPV share this library. Do not mix it with the former split libraries.
 
 ## FFmpeg and FongMi's changes

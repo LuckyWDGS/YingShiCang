@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RECIPE = ROOT / 'scripts/media3'
 INIT_SCRIPT = RECIPE / 'packages.init.gradle'
 SOURCE_LOCK = RECIPE / 'sources.lock.json'
+NATIVE_LOCK = ROOT / 'scripts/native/sources.lock.json'
 GROUP = 'androidx.media3'
 MARKER = 'ysc-media3.json'
 SUFFIX = '-ysc'
@@ -42,6 +43,7 @@ MODULES = ['lib-common', 'lib-exoplayer', 'lib-exoplayer-dash', 'lib-exoplayer-h
 NATIVE_FOLDERS = ['libraries/decoder_ffmpeg/src/main/jniLibs', 'libraries/mpvplayer/src/main/jniLibs']
 NATIVE_MANIFEST = ('libraries/decoder_ffmpeg/src/main/resources/META-INF/androidx.media3.decoder.ffmpeg/'
                    'native-dependencies.properties')
+NO_NATIVE = ('none', 'ci-stub')  # manifest.kind of a tree without the import: nothing to hold against the lock
 
 
 class BuildError(Exception):
@@ -133,10 +135,14 @@ def wanted_version(root=ROOT):
     return found[1]
 
 
+def native_manifest(media3):
+    manifest = media3 / NATIVE_MANIFEST
+    return parse_properties(manifest.read_text(encoding='utf-8')) if manifest.is_file() else {}
+
+
 def native_state(media3):
     """Which native libraries the tree holds. A tree without the import (GitHub's check) says so."""
-    manifest = media3 / NATIVE_MANIFEST
-    kind = parse_properties(manifest.read_text(encoding='utf-8')).get('manifest.kind', '') if manifest.is_file() else ''
+    kind = native_manifest(media3).get('manifest.kind', '')
     files = {}
     for folder in NATIVE_FOLDERS:
         base = media3 / folder
@@ -144,6 +150,41 @@ def native_state(media3):
             for path in sorted(base.rglob('*.so')):
                 files[path.relative_to(media3).as_posix()] = sha256(path)
     return {'kind': kind or 'none', 'files': files}
+
+
+def lock_problems(media3, source_lock=None, native_lock=None):
+    """Where the tree is not what the two lock files name: the Media3 source, and what its native libraries were
+    built from (sync_media3_native.py writes that into the tree).
+
+    The packages are only ever compared with the tree. A lock changed without the tree following it would be
+    released as the tree still is, without a word (2026-12-21: the lock named another FFmpeg than the tree held).
+    """
+    source_lock = json.loads(SOURCE_LOCK.read_text(encoding='utf-8')) if source_lock is None else source_lock
+    native_lock = json.loads(NATIVE_LOCK.read_text(encoding='utf-8')) if native_lock is None else native_lock
+    problems = []
+    different = [name for name, expected in sorted(source_lock['files'].items())
+                 if not (media3 / name).is_file()
+                 or hashlib.sha256((media3 / name).read_text(encoding='utf-8').encode()).hexdigest() != expected]
+    if different:
+        problems.append(f"Media3 目录里有 {len(different)} 个源码文件和 scripts/media3/sources.lock.json 不一致（如 {different[0]}）："
+                        '用 scripts/prepare_media.py 另备一份目录，导入原生库后重新打包')
+    manifest = native_manifest(media3)
+    if manifest.get('manifest.kind', 'none') not in NO_NATIVE:
+        reasons, unrecorded = [], []
+        for name, source in native_lock['sources'].items():
+            commit, patch = manifest.get(f'{name}.commit'), manifest.get(f'{name}.patch.sha256')
+            if commit and commit != source['commit']:
+                reasons.append(f"{name} 锁定的是 {source['commit'][:8]}，目录里是 {commit[:8]}")
+            elif not commit or not patch:
+                unrecorded.append(name)
+            elif patch != source.get('patchSha256', 'none'):
+                reasons.append(f'{name} 的补丁和锁定的不同')
+        if unrecorded:
+            reasons.append(f"{'、'.join(unrecorded)} 用的是哪个版本和补丁，导入时没有记下")
+        if reasons:
+            problems.append(f"Media3 目录里的原生库和 scripts/native/sources.lock.json 不一致（{'；'.join(reasons)}）："
+                            '先用 scripts/sync_media3_native.py 导入按锁定编出的原生库，再重新打包')
+    return problems
 
 
 def source_state(media3, lock=None):
@@ -183,18 +224,19 @@ def stale_reasons(built, now, wanted):
     return reasons
 
 
-def release_problems(media3, repo):
+def release_problems(media3, repo, source_lock=None, native_lock=None):
     """What stands between this repository and a formal release (scripts/release.py)."""
     try:
         now = fingerprint(media3)
         reasons = stale_reasons(read_marker(repo), now, wanted_version())
     except BuildError as error:
         return [str(error)]
+    problems = lock_problems(media3, source_lock, native_lock)
     if reasons:
-        return [f"Media3 包要重新生成（python scripts/build_media3.py）：{'；'.join(reasons)}"]
-    if not now['native']['files'] or now['native']['kind'] in ('none', 'ci-stub'):
-        return ['Media3 目录里没有导入原生库（scripts/sync_media3_native.py），打出的包不能用 MPV 和 FFmpeg 软解']
-    return []
+        problems.append(f"Media3 包要重新生成（python scripts/build_media3.py）：{'；'.join(reasons)}")
+    elif not now['native']['files'] or now['native']['kind'] in NO_NATIVE:
+        problems.append('Media3 目录里没有导入原生库（scripts/sync_media3_native.py），打出的包不能用 MPV 和 FFmpeg 软解')
+    return problems
 
 
 def parse_description(text):
@@ -308,6 +350,13 @@ def build(media3, repo, environ=os.environ):
     print(f"已生成 {repo}：{len(packages)} 个包，版本 {mark['version']}，原生库 {len(native['files'])} 个（{native['kind']}）")
     if not native['files']:
         print('注意：这个 Media3 目录没有导入原生库，打出的应用不能用 MPV 和 FFmpeg 软解，只适合跑检查。')
+    note_lock_problems(media3)
+
+
+def note_lock_problems(media3):
+    """Only said here: building again does not cure it. A formal release stops at it (release_problems)."""
+    for problem in lock_problems(media3):
+        print(f'注意：{problem}')
 
 
 def check(media3, repo):
@@ -315,6 +364,7 @@ def check(media3, repo):
     if reasons:
         raise BuildError(f"{repo} 需要重新生成（python scripts/build_media3.py）：{'；'.join(reasons)}")
     print(f'{repo} 与 {media3} 一致')
+    note_lock_problems(media3)
 
 
 def main(argv=None):

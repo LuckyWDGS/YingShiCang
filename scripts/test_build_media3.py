@@ -1,8 +1,12 @@
+import contextlib
+import hashlib
+import io
 import json
 import pathlib
 import re
 import tempfile
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ElementTree
 
 import build_media3
@@ -11,6 +15,12 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 MAVEN = {'m': 'http://maven.apache.org/POM/4.0.0'}
 CATALOG = '[versions]\nreleaseVersion = "1.11.1"\n'
 LOCK = {'files': {'libraries/common/Format.java': 'ignored', 'libraries/gone/Missing.java': 'ignored'}}
+# What tree() below holds: the two locks a release is checked against.
+SOURCES = {'files': {'libraries/common/Format.java': hashlib.sha256(b'class Format {}').hexdigest()}}
+NATIVES = {'sources': {'ffmpeg': {'commit': 'a' * 40, 'patchSha256': 'c' * 64}, 'dav1d': {'commit': 'b' * 40}}}
+IMPORTED = ('manifest.kind=decoder-ffmpeg-consumer\n'
+            f"ffmpeg.commit={'a' * 40}\nffmpeg.patch.sha256={'c' * 64}\n"
+            f"dav1d.commit={'b' * 40}\ndav1d.patch.sha256=none\n")
 
 
 def tree(root, native=True):
@@ -23,7 +33,7 @@ def tree(root, native=True):
     manifest = media3 / build_media3.NATIVE_MANIFEST
     manifest.parent.mkdir(parents=True)
     if native:
-        manifest.write_text('manifest.kind=decoder-ffmpeg-consumer\n', encoding='utf-8')
+        manifest.write_text(IMPORTED, encoding='utf-8')
         library = media3 / 'libraries/mpvplayer/src/main/jniLibs/arm64-v8a/libmpv.so'
         library.parent.mkdir(parents=True)
         library.write_bytes(b'mpv')
@@ -157,14 +167,66 @@ class FreshnessTests(unittest.TestCase):
             repo.mkdir()
             self.assertIn('不是准备好的 Media3 目录', build_media3.release_problems(pathlib.Path(work) / 'none', repo)[0])
             media3 = tree(work)
-            self.assertIn('python scripts/build_media3.py', build_media3.release_problems(media3, repo)[0])
+            self.assertIn('python scripts/build_media3.py', build_media3.release_problems(media3, repo, SOURCES, NATIVES)[0])
             (repo / build_media3.MARKER).write_text(json.dumps(build_media3.fingerprint(media3)), encoding='utf-8')
-            self.assertEqual(build_media3.release_problems(media3, repo), [])
+            self.assertEqual(build_media3.release_problems(media3, repo, SOURCES, NATIVES), [])
         with tempfile.TemporaryDirectory() as work:
             media3, repo = tree(work, native=False), pathlib.Path(work) / 'repo'
             repo.mkdir()
             (repo / build_media3.MARKER).write_text(json.dumps(build_media3.fingerprint(media3)), encoding='utf-8')
-            self.assertIn('没有导入原生库', build_media3.release_problems(media3, repo)[0])
+            problems = build_media3.release_problems(media3, repo, SOURCES, NATIVES)
+            self.assertEqual(len(problems), 1)
+            self.assertIn('没有导入原生库', problems[0])
+
+    def released(self, native_lock=NATIVES, source_lock=SOURCES, manifest=None):
+        """What stops a release whose packages were made from the tree as it is."""
+        with tempfile.TemporaryDirectory() as work:
+            media3, repo = tree(work), pathlib.Path(work) / 'repo'
+            if manifest is not None:
+                (media3 / build_media3.NATIVE_MANIFEST).write_text(manifest, encoding='utf-8')
+            repo.mkdir()
+            (repo / build_media3.MARKER).write_text(json.dumps(build_media3.fingerprint(media3)), encoding='utf-8')
+            return build_media3.release_problems(media3, repo, source_lock, native_lock)
+
+    def test_a_lock_changed_without_an_import_stops_a_release(self):
+        # 2026-12-21: the lock named FFmpeg n9.0.3, the tree still held the library before, and every check passed.
+        newer = {'sources': dict(NATIVES['sources'], ffmpeg={'commit': 'd' * 40, 'patchSha256': 'c' * 64})}
+        problems = self.released(newer)
+        self.assertEqual(len(problems), 1)
+        self.assertIn('ffmpeg 锁定的是 dddddddd，目录里是 aaaaaaaa', problems[0])
+        self.assertIn('scripts/sync_media3_native.py', problems[0])
+        self.assertNotIn('dav1d', problems[0])
+
+    def test_a_patch_changed_alone_stops_a_release(self):
+        patched = {'sources': dict(NATIVES['sources'], ffmpeg={'commit': 'a' * 40, 'patchSha256': 'e' * 64})}
+        self.assertIn('ffmpeg 的补丁和锁定的不同', self.released(patched)[0])
+        first = {'sources': dict(NATIVES['sources'], dav1d={'commit': 'b' * 40, 'patchSha256': 'e' * 64})}
+        self.assertIn('dav1d 的补丁和锁定的不同', self.released(first)[0])
+        dropped = {'sources': dict(NATIVES['sources'], ffmpeg={'commit': 'a' * 40})}
+        self.assertIn('ffmpeg 的补丁和锁定的不同', self.released(dropped)[0])
+
+    def test_an_import_that_did_not_write_its_patches_down_stops_a_release(self):
+        before = f"manifest.kind=decoder-ffmpeg-consumer\nffmpeg.commit={'a' * 40}\nffmpeg.source.dirty=true\n"
+        problems = self.released(manifest=before)
+        self.assertEqual(len(problems), 1)
+        self.assertIn('（ffmpeg、dav1d 用的是哪个版本和补丁，导入时没有记下）', problems[0])
+
+    def test_media3_source_other_than_the_locked_one_stops_a_release(self):
+        changed = {'files': dict(SOURCES['files'], **{'libraries/common/Format.java': 'f' * 64, 'libraries/gone/New.java': 'f' * 64})}
+        problems = self.released(source_lock=changed)
+        self.assertEqual(len(problems), 1)
+        self.assertIn('有 2 个源码文件', problems[0])
+        self.assertIn('scripts/prepare_media.py', problems[0])
+
+    def test_building_and_checking_only_mention_a_lock_that_differs(self):
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(build_media3, 'lock_problems', return_value=['ffmpeg 不一致']):
+            media3, repo, said = tree(work), pathlib.Path(work) / 'repo', io.StringIO()
+            repo.mkdir()
+            (repo / build_media3.MARKER).write_text(json.dumps(build_media3.fingerprint(media3)), encoding='utf-8')
+            with contextlib.redirect_stdout(said):
+                build_media3.check(media3, repo)
+            self.assertIn('一致', said.getvalue())
+            self.assertIn('注意：ffmpeg 不一致', said.getvalue())
 
 
 class ProjectTests(unittest.TestCase):
