@@ -55052,10 +55052,10 @@ index 0000000..d54ced0
 +import androidx.media3.common.util.NonNullApi;
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvClient.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvClient.java
 new file mode 100644
-index 0000000..e8451d0
+index 0000000..9b957f8
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvClient.java
-@@ -0,0 +1,450 @@
+@@ -0,0 +1,473 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -55147,6 +55147,23 @@ index 0000000..e8451d0
 +  public boolean command(String[] command) {
 +    String action = command.length == 0 ? "command" : "command:" + command[0];
 +    return submitCommand(action, command, /* callback= */ null);
++  }
++
++  /**
++   * As {@link #command}, for one that reads an address of its own, such as that of a subtitle. What
++   * mpv could not read for a command that failed is no failure of the file it plays.
++   */
++  public boolean commandReadingSource(String[] command) {
++    boolean readFailure = lastResult.hasReadFailure();
++    boolean lostConnection = lastResult.hasLostConnection();
++    return submitCommand(
++        "command:" + command[0],
++        command,
++        success -> {
++          if (!success) {
++            lastResult.restoreReadFailure(readFailure, lostConnection);
++          }
++        });
 +  }
 +
 +  public void setOptionString(String name, String value) {
@@ -55451,9 +55468,15 @@ index 0000000..e8451d0
 +      return lostConnection;
 +    }
 +
-+    void recordReadFailure(boolean connectionLost) {
++    synchronized void recordReadFailure(boolean connectionLost) {
 +      readFailure = true;
 +      lostConnection |= connectionLost;
++    }
++
++    /** Takes back what has been recorded since the read failures were as given. */
++    synchronized void restoreReadFailure(boolean readFailure, boolean lostConnection) {
++      this.readFailure &= readFailure;
++      this.lostConnection &= lostConnection;
 +    }
 +
 +    void recordSuccess() {
@@ -55508,7 +55531,7 @@ index 0000000..e8451d0
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvCommandDispatcher.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvCommandDispatcher.java
 new file mode 100644
-index 0000000..bbf8ce6
+index 0000000..8c010a2
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvCommandDispatcher.java
 @@ -0,0 +1,157 @@
@@ -55652,7 +55675,7 @@ index 0000000..bbf8ce6
 +  }
 +
 +  public boolean addSubtitle(MediaItem.SubtitleConfiguration subtitle, boolean select) {
-+    return client.command(getAddSubtitleCommand(subtitle, select));
++    return client.commandReadingSource(getAddSubtitleCommand(subtitle, select));
 +  }
 +
 +  static String[] getAddSubtitleCommand(
@@ -62213,10 +62236,10 @@ index 0000000..6ae594f
 +}
 diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvClientLogTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvClientLogTest.java
 new file mode 100644
-index 0000000..8dffbaf
+index 0000000..564f6a6
 --- /dev/null
 +++ b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvClientLogTest.java
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,105 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -62236,6 +62259,7 @@ index 0000000..8dffbaf
 +
 +import static com.google.common.truth.Truth.assertThat;
 +
++import java.util.concurrent.atomic.AtomicLong;
 +import org.junit.Test;
 +import org.junit.runner.RunWith;
 +import org.robolectric.RobolectricTestRunner;
@@ -62246,7 +62270,16 @@ index 0000000..8dffbaf
 +  private static final int LEVEL_ERROR = 20;
 +  private static final int LEVEL_WARN = 30;
 +
-+  private final MpvClient client = new MpvClient();
++  private static final int MPV_ERROR_COMMAND = -12;
++  private static final String[] ADD_SUBTITLE = {"async", "sub-add", "http://example.com/a.srt"};
++
++  private final AtomicLong lastRequestId = new AtomicLong();
++  private final MpvClient client =
++      new MpvClient(
++          (requestId, command) -> {
++            lastRequestId.set(requestId);
++            return 0;
++          });
 +
 +  @Test
 +  public void retriesAndErrorsOfOthers_areNoReadFailure() {
@@ -62278,6 +62311,36 @@ index 0000000..8dffbaf
 +    assertThat(client.hasLostConnection()).isFalse();
 +
 +    client.logMessage("curl", LEVEL_ERROR, "HTTP error 502");
++
++    assertThat(client.hasLostConnection()).isTrue();
++  }
++
++  @Test
++  public void subtitleThatCannotBeRead_isNoFailureOfTheFile() {
++    client.commandReadingSource(ADD_SUBTITLE);
++    client.logMessage("curl", LEVEL_ERROR, "transfer failed: Could not connect to server");
++    client.onCommandReply(lastRequestId.get(), MPV_ERROR_COMMAND);
++
++    assertThat(client.hasReadFailure()).isFalse();
++    assertThat(client.hasLostConnection()).isFalse();
++  }
++
++  @Test
++  public void subtitleThatCannotBeRead_leavesWhatFailedBeforeIt() {
++    client.logMessage("curl", LEVEL_ERROR, "HTTP error 404");
++    client.commandReadingSource(ADD_SUBTITLE);
++    client.logMessage("curl", LEVEL_ERROR, "transfer failed: Could not connect to server");
++    client.onCommandReply(lastRequestId.get(), MPV_ERROR_COMMAND);
++
++    assertThat(client.hasReadFailure()).isTrue();
++    assertThat(client.hasLostConnection()).isFalse();
++  }
++
++  @Test
++  public void failureBesideSubtitleThatWasRead_isOneOfTheFile() {
++    client.commandReadingSource(ADD_SUBTITLE);
++    client.logMessage("curl", LEVEL_ERROR, "transfer failed: Transferred a partial file");
++    client.onCommandReply(lastRequestId.get(), /* error= */ 0);
 +
 +    assertThat(client.hasLostConnection()).isTrue();
 +  }
