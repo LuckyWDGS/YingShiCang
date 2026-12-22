@@ -16,8 +16,9 @@
       "commit": "7f0bd1f327b12db2bbe13c2b1d29e29a5ae5a632"
     },
     "ffmpeg": {
-      "repository": "https://github.com/FongMi/FFmpeg.git",
-      "commit": "bdf17191d55d78984ea742fe858fbf9b9aaa5775"
+      "repository": "https://github.com/FFmpeg/FFmpeg.git",
+      "commit": "76c070aa057b590b75343e848f8b98b03c496572",
+      "patchSha256": "80b91c246fdb27eff874a8576c140d67d92c045f478b394a033d1c4afb24f535"
     },
     "libplacebo": {
       "repository": "https://github.com/FongMi/libplacebo.git",
