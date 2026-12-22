@@ -60,7 +60,6 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
     private Runnable mR2;
     private Clock mClock;
     private boolean bound;
-    private long position;
     private int scale;
 
     @Override
@@ -154,30 +153,28 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
         mBinding.widget.title.setText(getName());
         mBinding.widget.title.setSelected(true);
         resetMedia();
-        start();
+        start(0);
     }
 
     private void resetMedia() {
         cancelPendingSeek();
         mRetries.reset();
-        position = 0;
         hideError();
         hideControl();
         player().setSpeed(1.0f);
         player().setRepeatOne(false);
     }
 
-    private void start() {
+    /**
+     * The place is handed over with the film, as on the detail page: MPV takes no seek until a file is loaded. It is not kept
+     * here: when the player starts the same film again by itself (another engine, a subtitle, a decoder error) it goes on from where it is.
+     */
+    private void start(long position) {
         mPlaybackKey = mAction.getCurrentURI();
         long asked = mRenderer == null ? -1 : mRenderer.takeSeekMs(mPlaybackKey);
-        if (asked >= 0) {
-            position = asked;
-            DiagnosticLog.write(App.get(), "cast_seek", "at=start positionMs=" + asked);
-        }
-        // Handed over with the film, as on the detail page: MPV takes no seek until a file is loaded.
-        long from = position > 0 ? position : C.TIME_UNSET;
-        position = 0;
-        startPlayer(mPlaybackKey, mAction.result(), false, Constant.TIMEOUT_PLAY, from, buildMetadata());
+        if (asked >= 0) DiagnosticLog.write(App.get(), "cast_seek", "at=start positionMs=" + asked);
+        long from = asked >= 0 ? asked : position;
+        startPlayer(mPlaybackKey, mAction.result(), false, Constant.TIMEOUT_PLAY, from > 0 ? from : C.TIME_UNSET, buildMetadata());
     }
 
     private void setPlaybackMode() {
@@ -209,8 +206,7 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
     private void onReset() {
         cancelPendingSeek();
         if (player().isEmpty()) return;
-        position = player().getPosition();
-        start();
+        start(player().getPosition());
     }
 
     private void onPlayer() {
@@ -220,7 +216,6 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
 
     private void onDecode() {
         if (player().isEmpty()) return;
-        position = player().getPosition();
         player().toggleDecode();
     }
 
@@ -348,7 +343,6 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
     @Override
     protected void onPrepare() {
         cancelPendingSeek();
-        setPosition();
         setPlaybackMode();
     }
 
@@ -376,9 +370,9 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
     /** What was playing goes on where it stopped, as on the detail page; to the phone it is loading meanwhile. */
     private boolean retryInPlace() {
         if (mAction == null || player().isEmpty() || !mRetries.take(SystemClock.elapsedRealtime())) return false;
-        position = player().isLive() ? 0 : player().getPosition();
+        long position = player().isLive() ? 0 : player().getPosition();
         DiagnosticLog.write(App.get(), "playback_retry", "cast positionMs=" + position);
-        start();
+        start(position);
         return true;
     }
 
@@ -400,12 +394,6 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
         }
     }
 
-    private void setPosition() {
-        if (position <= 0) return;
-        player().seekTo(position);
-        position = 0;
-    }
-
     private void checkEnded() {
         CastAction next = mRenderer != null ? mRenderer.consumeNext() : null;
         if (next == null) return;
@@ -413,7 +401,7 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
         mBinding.widget.title.setText(getName());
         mBinding.widget.title.setSelected(true);
         resetMedia();
-        start();
+        start(0);
     }
 
     @Override
