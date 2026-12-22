@@ -82,10 +82,13 @@ public final class StatusNotification {
 
     @androidx.annotation.RequiresApi(36)
     private static Notification liveUpdate(Context context, String title, String text, int percent, boolean indeterminate, String chip) {
-        return new Notification.Builder(context, PROGRESS).setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(text)
+        Notification.Builder builder = new Notification.Builder(context, PROGRESS).setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(text)
                 .setStyle(new Notification.ProgressStyle().setProgress(percent).setProgressIndeterminate(indeterminate))
-                .setOngoing(true).setOnlyAlertOnce(true).setRequestPromotedOngoing(true).setShortCriticalText(chip)
-                .setCategory(Notification.CATEGORY_PROGRESS).setContentIntent(open(context)).build();
+                .setOngoing(true).setOnlyAlertOnce(true).setShortCriticalText(chip)
+                .setCategory(Notification.CATEGORY_PROGRESS).setContentIntent(open(context));
+        // Android 16's first release has the progress style, but not yet the request to be shown as a live update.
+        if (Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) builder.setRequestPromotedOngoing(true);
+        return builder.build();
     }
 
     /** Tapping it brings the app (and any dialog it shows) back to the front. */

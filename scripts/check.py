@@ -1,5 +1,5 @@
-"""Run the repeatable local regression checks: Gradle, the three service test roots, the R2 log Worker's tests
-(Node), the release script's tests, and the size of AGENTS.md."""
+"""Run the repeatable local regression checks: Gradle (tests, the mobile compile, calls newer than the oldest Android),
+the three service test roots, the R2 log Worker's tests (Node), the release script's tests, and the size of AGENTS.md."""
 import argparse
 import os
 from pathlib import Path
@@ -31,6 +31,10 @@ def main():
     # quickjs's (what a JS source's timers and requests hold, released on its own thread) until 2026-12-12.
     tasks = [':app:testLeanbackDebugUnitTest', ':catvod:testDebugUnitTest', ':quickjs:testDebugUnitTest',
              ':app:compileMobileDebugJavaWithJavac']
+    # Lint's fatal checks, as a release build runs them, NewApi among them (app/build.gradle): a method the oldest
+    # supported Android lacks compiles, passes the JVM tests and works on the emulator. It ended every log upload
+    # from Android 12 and older in 3.7.5 and 3.7.6 (2026-12-21).
+    tasks += [':app:lintVitalLeanbackRelease']
     if args.with_apks:
         tasks += [':app:assembleLeanbackDebug', ':app:assembleMobileDebug']
     commands = [[gradle, *tasks, '--console=plain', *(['--offline'] if args.offline else [])],

@@ -83,8 +83,10 @@ public final class CloudLoginChooser {
         });
     }
 
+    // Posted by watch() only, which does nothing before Android 10.
     private static final Choreographer.FrameCallback FRAME = new Choreographer.FrameCallback() {
         @Override
+        @RequiresApi(Build.VERSION_CODES.Q)
         public void doFrame(long frameTimeNanos) {
             if (requests == 0 && SystemClock.uptimeMillis() > watchUntil) {
                 LoginWait.update(false);
