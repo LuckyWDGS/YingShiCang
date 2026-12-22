@@ -168,7 +168,7 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
 
     private void start() {
         mPlaybackKey = mAction.getCurrentURI();
-        // Handed over with the film, as on the detail page: MPV drops a seek that comes while it is loading one.
+        // Handed over with the film, as on the detail page: MPV takes no seek until a file is loaded.
         long from = position > 0 ? position : C.TIME_UNSET;
         position = 0;
         startPlayer(mPlaybackKey, mAction.result(), false, Constant.TIMEOUT_PLAY, from, buildMetadata());
