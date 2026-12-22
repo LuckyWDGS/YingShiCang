@@ -460,6 +460,7 @@ final class AudioSettingPanel {
         MaterialButton[] tabs = getTabs();
         for (int i = 0; i < roots.length; i++) roots[i].setVisibility(index == i ? View.VISIBLE : View.GONE);
         binding.reset.setNextFocusDownId(tabs[currentTab = index].getId());
+        Util.focusByDefault(tabs[index]);
     }
 
     private MaterialButton[] getTabs() {
