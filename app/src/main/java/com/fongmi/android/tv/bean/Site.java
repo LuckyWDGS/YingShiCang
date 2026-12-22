@@ -343,6 +343,11 @@ public class Site implements Parcelable {
         return BaseLoader.get().cachedSpider(getKey(), getApi(), getExt(), getJar());
     }
 
+    /** Known to be unable to answer; a search leaves it out and nothing starts it ahead (BaseLoader.knownMissing). */
+    public boolean knownMissing() {
+        return BaseLoader.get().knownMissing(getKey(), getApi(), getExt(), getJar());
+    }
+
     public Spider spider() {
         return BaseLoader.get().getSpider(getKey(), getApi(), getExt(), getJar());
     }
