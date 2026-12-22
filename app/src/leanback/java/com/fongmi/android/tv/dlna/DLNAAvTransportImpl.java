@@ -8,12 +8,14 @@ import androidx.media3.common.Player;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.ui.activity.CastActivity;
+import com.google.common.math.IntMath;
 import com.google.gson.reflect.TypeToken;
 
 import org.jupnp.model.types.UnsignedIntegerFourBytes;
 import org.jupnp.support.avtransport.AbstractAVTransportService;
 import org.jupnp.support.avtransport.lastchange.AVTransportVariable;
 import org.jupnp.support.contentdirectory.DIDLParser;
+import org.jupnp.support.lastchange.LastChange;
 import org.jupnp.support.model.DIDLContent;
 import org.jupnp.support.model.DIDLObject;
 import org.jupnp.support.model.DeviceCapabilities;
@@ -133,8 +135,35 @@ public class DLNAAvTransportImpl extends AbstractAVTransportService {
 
     @Override
     public TransportInfo getTransportInfo(UnsignedIntegerFourBytes instanceId) {
-        String speed = (player != null && dlnaActive) ? String.valueOf(cachedSpeed) : "1";
-        return new TransportInfo(currentState, TransportStatus.OK, speed);
+        return new TransportInfo(currentState, TransportStatus.OK, dlnaActive ? speedText(cachedSpeed) : "1");
+    }
+
+    /** UPnP writes a speed as a whole number or a fraction: 1, 3/2. jUPnP refuses a subscription over any other text. */
+    private String speedText(float speed) {
+        int hundredths = Math.round(speed * 100);
+        int divisor = IntMath.gcd(hundredths, 100);
+        return divisor == 100 ? String.valueOf(hundredths / 100) : hundredths / divisor + "/" + 100 / divisor;
+    }
+
+    /**
+     * What a subscription starts with. jUPnP makes a java.net.URI of the address cast and refuses the subscription when that
+     * fails: a space or a | in it is enough, and such an address plays. The event then goes out without the address.
+     */
+    @Override
+    public void appendCurrentState(LastChange lastChange, UnsignedIntegerFourBytes instanceId) throws Exception {
+        try {
+            super.appendCurrentState(lastChange, instanceId);
+        } catch (IllegalArgumentException refused) {
+            TransportInfo transport = getTransportInfo(instanceId);
+            PositionInfo position = getPositionInfo(instanceId);
+            lastChange.setEventedValue(instanceId,
+                    new AVTransportVariable.TransportState(transport.getCurrentTransportState()),
+                    new AVTransportVariable.TransportStatus(transport.getCurrentTransportStatus()),
+                    new AVTransportVariable.TransportPlaySpeed(transport.getCurrentSpeed()),
+                    new AVTransportVariable.CurrentTransportActions(getCurrentTransportActions(instanceId)),
+                    new AVTransportVariable.CurrentTrackDuration(position.getTrackDuration()),
+                    new AVTransportVariable.CurrentTrackMetaData(position.getTrackMetaData()));
+        }
     }
 
     @Override
