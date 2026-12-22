@@ -31,6 +31,11 @@ import java.util.Objects;
 
 public class SocketHttpStreamServer implements StreamServer<SocketHttpStreamServer.Configuration> {
 
+    // What one request may hold. A control point sends a few KB (an address, a title, a line of metadata); without a
+    // bound any device on the network could announce a body of 2 GB, and the failed allocation, an Error, ended the app.
+    static final int MAX_HEAD = 64 * 1024;
+    static final int MAX_BODY = 1024 * 1024;
+
     private final Configuration configuration;
     private ServerSocket serverSocket;
     private volatile boolean stopped;
@@ -88,6 +93,7 @@ public class SocketHttpStreamServer implements StreamServer<SocketHttpStreamServ
     private static class SocketUpnpStream extends UpnpStream {
 
         private final Socket socket;
+        private int head;
 
         SocketUpnpStream(ProtocolFactory protocolFactory, Socket socket) {
             super(protocolFactory);
@@ -99,6 +105,7 @@ public class SocketHttpStreamServer implements StreamServer<SocketHttpStreamServ
             int prev = -1;
             int b;
             while ((b = is.read()) != -1) {
+                if (++head > MAX_HEAD) throw new TooLarge();
                 if (prev == '\r' && b == '\n') {
                     sb.deleteCharAt(sb.length() - 1);
                     return sb.toString();
@@ -139,6 +146,9 @@ public class SocketHttpStreamServer implements StreamServer<SocketHttpStreamServ
                 writeResponse(os, responseMessage);
                 os.flush();
                 responseSent(responseMessage);
+            } catch (TooLarge e) {
+                refuse();
+                responseException(e);
             } catch (Exception e) {
                 responseException(e);
             } finally {
@@ -146,6 +156,18 @@ public class SocketHttpStreamServer implements StreamServer<SocketHttpStreamServ
                     socket.close();
                 } catch (IOException ignored) {
                 }
+            }
+        }
+
+        private void refuse() {
+            try {
+                OutputStream os = socket.getOutputStream();
+                writeStatusLine(os, 413, "Payload Too Large");
+                writeHeader(os, "Content-Length", "0");
+                writeHeader(os, "Connection", "close");
+                writeEndHeaders(os);
+                os.flush();
+            } catch (IOException ignored) {
             }
         }
 
@@ -172,6 +194,7 @@ public class SocketHttpStreamServer implements StreamServer<SocketHttpStreamServ
             if (length == null || length.isEmpty()) return;
             int len = Integer.parseInt(length.get(0).trim());
             if (len <= 0) return;
+            if (len > MAX_BODY) throw new TooLarge();
             byte[] body = new byte[len];
             int offset = 0, read;
             while (offset < len && (read = is.read(body, offset, len - offset)) != -1) offset += read;
@@ -196,6 +219,9 @@ public class SocketHttpStreamServer implements StreamServer<SocketHttpStreamServ
             writeEndHeaders(os);
             if (body != null && body.length > 0) os.write(body);
         }
+    }
+
+    private static final class TooLarge extends IOException {
     }
 
     private record SocketConnection(Socket socket) implements Connection {
