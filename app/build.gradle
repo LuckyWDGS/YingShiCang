@@ -113,6 +113,12 @@ android {
     lint {
         disable 'UnsafeOptInUsageError'
         disable 'ExpiredTargetSdkVersion'
+        // A method newer than the device throws NoSuchMethodError on it, and neither the JVM tests nor an Android 14
+        // emulator show it: 3.7.5 and 3.7.6 uploaded no log from Android 12 and older. Fatal, so lintVital, which
+        // every release build runs and scripts/check.py too, stops at one. Each module's own setting decides what
+        // is looked for in it, so catvod, quickjs and chaquo say the same; checkDependencies brings theirs in here.
+        fatal 'NewApi'
+        checkDependencies = true
     }
 
     compileOptions {
