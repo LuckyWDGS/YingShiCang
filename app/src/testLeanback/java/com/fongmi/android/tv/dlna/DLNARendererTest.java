@@ -17,6 +17,7 @@ import org.jupnp.model.meta.LocalService;
 import org.jupnp.model.types.UDADeviceType;
 import org.jupnp.model.types.UDAServiceType;
 import org.jupnp.model.types.UDN;
+import org.jupnp.model.types.UnsignedIntegerFourBytes;
 import org.jupnp.protocol.ProtocolFactory;
 import org.jupnp.registry.Registry;
 import org.jupnp.support.avtransport.lastchange.AVTransportLastChangeParser;
@@ -31,6 +32,7 @@ import java.net.InetAddress;
 import java.net.Socket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 /**
  * The TV's casting services behind jUPnP itself and the app's HTTP server, asked the way a phone asks them. What needs
@@ -103,6 +105,37 @@ public class DLNARendererTest {
         assertAnswer("01:00:00", "TrackDuration", position);
     }
 
+    /** A subscription starts with an event of the whole state, and jUPnP refuses it (500) over one value it does not take. */
+    @Test
+    public void aPhoneSubscribesWhileSomethingPlays() throws Exception {
+        assertSubscribed("NO_MEDIA_PRESENT", "1");
+        cast("http://192.168.1.5:8080/a.mp4?id=1&t=2", 1f);
+        assertSubscribed("PLAYING", "1");
+        assertTrue(state(), state().contains("<AVTransportURI val=\"http://192.168.1.5:8080/a.mp4?id=1&#38;t=2\"/>"));
+    }
+
+    /** UPnP writes a speed as a whole number or a fraction. */
+    @Test
+    public void theSpeedIsAWholeNumberOrAFraction() throws Exception {
+        String[] texts = {"1/10", "1/2", "4/5", "1", "6/5", "3/2", "2", "5/2", "5"};
+        float[] speeds = {0.1f, 0.5f, 0.8f, 1f, 1.2f, 1.5f, 2f, 2.5f, 5f};
+        for (int i = 0; i < speeds.length; i++) {
+            cast("http://192.168.1.5:8080/a.mp4", speeds[i]);
+            assertAnswer(texts[i], "CurrentSpeed", action("GetTransportInfo", ""));
+            assertSubscribed("PLAYING", texts[i]);
+        }
+    }
+
+    /** Such addresses play, only java.net.URI refuses them. */
+    @Test
+    public void aPhoneSubscribesWhateverTheAddress() throws Exception {
+        for (String address : new String[]{"http://192.168.1.5:8080/第 1 集.mp4", "http://cdn.example.com/a.m3u8?sign=a|b", "http://cdn.example.com/a.m3u8?q={\"x\":1}&p=100%"}) {
+            cast(address, 1f);
+            assertSubscribed("PLAYING", "1");
+            assertTrue(address, action("GetMediaInfo", "").contains("<CurrentURI>" + address.replace("&", "&amp;")));
+        }
+    }
+
     @Test
     public void seekTakesTimesAndIgnoresOtherUnits() throws Exception {
         assertTrue(action("Seek", "<Unit>REL_TIME</Unit><Target>00:01:30</Target>").startsWith("HTTP/1.1 200 OK\r\n"));
@@ -118,6 +151,28 @@ public class DLNARendererTest {
         assertTrue(send("GET " + path + " HTTP/1.1\r\nHOST: tv.example.com\r\n\r\n").startsWith("HTTP/1.1 400 "));
         assertTrue(send("GET " + path + " HTTP/1.1\r\nHOST: 192.168.1.20:49152\r\n\r\n").startsWith("HTTP/1.1 200 OK\r\n"));
         assertTrue(send("GET " + path + " HTTP/1.1\r\nHOST: [fe80::1]:49152\r\n\r\n").startsWith("HTTP/1.1 200 OK\r\n"));
+    }
+
+    /** What is left on the service once the casting page plays an address; the page itself needs a running app. */
+    private void cast(String address, float speed) {
+        transport.setNextAVTransportURI(new UnsignedIntegerFourBytes(0), address, "");
+        transport.popNext();
+        transport.setDlnaActive(true);
+        transport.fireStateChange(RenderState.PLAYING);
+        transport.updatePositionCache(61_000, 3_600_000, speed);
+    }
+
+    private void assertSubscribed(String transportState, String speed) throws Exception {
+        String reply = send("SUBSCRIBE " + namespace().getEventSubscriptionPath(service("AVTransport")) + " HTTP/1.1\r\nHOST: 127.0.0.1:" + server.getPort() + "\r\nCALLBACK: <http://127.0.0.1:9/events>\r\nNT: upnp:event\r\nTIMEOUT: Second-300\r\n\r\n");
+        assertTrue(reply, reply.startsWith("HTTP/1.1 200 OK\r\n"));
+        assertTrue(reply, reply.toLowerCase(Locale.ROOT).contains("\r\nsid: uuid:"));
+        assertTrue(state(), state().contains("<TransportState val=\"" + transportState + "\"/>"));
+        assertTrue(state(), state().contains("<TransportPlaySpeed val=\"" + speed + "\"/>"));
+    }
+
+    /** What a subscription's first event says. */
+    private String state() throws Exception {
+        return service("AVTransport").getManager().getCurrentState().iterator().next().toString();
     }
 
     private void assertAnswer(String value, String name, String reply) {
