@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.ui.dialog;
 
+import android.os.Build;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -52,7 +53,16 @@ public final class PlayerEngineDialog extends BaseBottomSheetDialog {
     @Override
     protected void initView() {
         setSelected();
-        getSelectedView().requestFocus();
+        setFocus(getSelectedView());
+    }
+
+    /**
+     * Opens on the engine in use. A view that is in no window yet is refused the focus in touch mode, and from Android 14 on
+     * wherever the firmware's default is touch mode (not a TV's); the window then gives it to the view marked as the default.
+     */
+    private void setFocus(View view) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) view.setFocusedByDefault(true);
+        view.requestFocus();
     }
 
     @Override
