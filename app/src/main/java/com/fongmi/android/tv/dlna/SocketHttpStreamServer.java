@@ -1,11 +1,13 @@
 package com.fongmi.android.tv.dlna;
 
+import org.jupnp.DefaultUpnpServiceConfiguration.JUPnPThreadFactory;
 import org.jupnp.model.message.Connection;
 import org.jupnp.model.message.StreamRequestMessage;
 import org.jupnp.model.message.StreamResponseMessage;
 import org.jupnp.model.message.UpnpHeaders;
 import org.jupnp.model.message.UpnpMessage;
 import org.jupnp.model.message.UpnpRequest;
+import org.jupnp.model.message.UpnpResponse;
 import org.jupnp.protocol.ProtocolFactory;
 import org.jupnp.transport.Router;
 import org.jupnp.transport.spi.InitializationException;
@@ -13,31 +15,75 @@ import org.jupnp.transport.spi.StreamServer;
 import org.jupnp.transport.spi.StreamServerConfiguration;
 import org.jupnp.transport.spi.UpnpStream;
 
+import java.io.Closeable;
+import java.io.EOFException;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.SocketException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
+import okio.BufferedSink;
+import okio.BufferedSource;
+import okio.Okio;
+
+/**
+ * The HTTP server other devices ask for the description and send their casting commands and events to. Any device on
+ * the network can connect, so a request has a size limit, a connection a time limit, and only so many are served at
+ * once. jUPnP leaves these to the server: its own (Jetty, not in the app) have them.
+ * <p>
+ * Connections run on threads of their own, not on the ones jUPnP's router would give them: those also do discovery, and
+ * a few devices that send nothing would stop it.
+ */
 public class SocketHttpStreamServer implements StreamServer<SocketHttpStreamServer.Configuration> {
 
+    /** The request line and all headers together. */
+    static final int MAX_HEAD = 16 * 1024;
+    /**
+     * A command or an event is a few KB. The TV hands a command's metadata on to its casting page through Android, which
+     * ends the app over about 500 KB: two bytes a character, and the request headers in it once more (130 KB did it).
+     */
+    static final int MAX_BODY = 64 * 1024;
+    /** Connections served at once, and waiting for that; the ones after them are closed. */
+    static final int SERVED = 8;
+    static final int WAITING = 64;
+    /** For a whole request to arrive, its wait for a thread included, and again for its answer to leave. */
+    private static final int TIMEOUT_MS = 15_000;
+    private static final int RETRY_MS = 1_000;
+
     private final Configuration configuration;
-    private ServerSocket serverSocket;
+    private final ThreadPoolExecutor threads;
+    private final int timeoutMs;
+    private volatile ServerSocket serverSocket;
+    private volatile InetSocketAddress address;
     private volatile boolean stopped;
     private Router router;
 
     public SocketHttpStreamServer(Configuration configuration) {
+        this(configuration, TIMEOUT_MS);
+    }
+
+    SocketHttpStreamServer(Configuration configuration, int timeoutMs) {
         this.configuration = configuration;
+        this.timeoutMs = timeoutMs;
+        this.threads = new ThreadPoolExecutor(SERVED, SERVED, 10, TimeUnit.SECONDS, new ArrayBlockingQueue<>(WAITING), new JUPnPThreadFactory("jupnp-http-"));
+        this.threads.allowCoreThreadTimeOut(true);
+    }
+
+    private static void close(Closeable closeable) {
+        try {
+            if (closeable != null) closeable.close();
+        } catch (IOException ignored) {
+        }
     }
 
     @Override
@@ -48,153 +94,174 @@ public class SocketHttpStreamServer implements StreamServer<SocketHttpStreamServ
     @Override
     public void init(InetAddress bindAddress, Router router) throws InitializationException {
         this.router = router;
+        this.address = new InetSocketAddress(bindAddress, configuration.getListenPort());
         try {
-            serverSocket = new ServerSocket();
-            serverSocket.setReuseAddress(true);
-            serverSocket.bind(new InetSocketAddress(bindAddress, configuration.getListenPort()), 50);
+            listen();
         } catch (IOException e) {
             throw new InitializationException("Could not bind HTTP server socket on " + bindAddress, e);
         }
     }
 
-    @Override
-    public int getPort() {
-        return serverSocket != null ? serverSocket.getLocalPort() : -1;
+    /** Again on the port it had, when it had one: other devices have been told it. */
+    private synchronized void listen() throws IOException {
+        if (stopped) return;
+        ServerSocket socket = new ServerSocket();
+        try {
+            socket.setReuseAddress(true);
+            socket.bind(address, 50);
+        } catch (IOException e) {
+            close(socket);
+            throw e;
+        }
+        address = new InetSocketAddress(address.getAddress(), socket.getLocalPort());
+        serverSocket = socket;
     }
 
     @Override
-    public void stop() {
+    public int getPort() {
+        return serverSocket != null ? address.getPort() : -1;
+    }
+
+    @Override
+    public synchronized void stop() {
         stopped = true;
-        try {
-            if (serverSocket != null) serverSocket.close();
-        } catch (IOException ignored) {
-        }
+        close(serverSocket);
+        threads.shutdown();
     }
 
     @Override
     public void run() {
         while (!stopped) {
             try {
-                Socket socket = serverSocket.accept();
-                socket.setSoTimeout(30_000);
-                router.received(new SocketUpnpStream(router.getProtocolFactory(), socket));
-            } catch (SocketException e) {
-                break;
-            } catch (IOException ignored) {
+                if (serverSocket.isClosed()) listen();
+                serve(new SocketUpnpStream(router.getProtocolFactory(), serverSocket.accept(), timeoutMs));
+            } catch (IOException | OutOfMemoryError e) {
+                // Stopped, or something that passes: no file or memory left for a connection just now, or no network
+                // for a moment. Android ends the listening socket with the address it is on; jUPnP counts up to three
+                // seconds without a network as no change, and goes on announcing the port.
+                close(serverSocket);
+                if (stopped || !pause()) return;
             }
+        }
+    }
+
+    private void serve(UpnpStream stream) {
+        try {
+            threads.execute(stream);
+        } catch (RejectedExecutionException | OutOfMemoryError e) {
+            stream.rejected(e);
+        }
+    }
+
+    private static boolean pause() {
+        try {
+            Thread.sleep(RETRY_MS);
+            return true;
+        } catch (InterruptedException e) {
+            return false;
         }
     }
 
     private static class SocketUpnpStream extends UpnpStream {
 
         private final Socket socket;
+        private final int timeoutMs;
+        private final long arrivesBy;
 
-        SocketUpnpStream(ProtocolFactory protocolFactory, Socket socket) {
+        SocketUpnpStream(ProtocolFactory protocolFactory, Socket socket, int timeoutMs) {
             super(protocolFactory);
             this.socket = socket;
-        }
-
-        private String readLine(InputStream is) throws IOException {
-            StringBuilder sb = new StringBuilder();
-            int prev = -1;
-            int b;
-            while ((b = is.read()) != -1) {
-                if (prev == '\r' && b == '\n') {
-                    sb.deleteCharAt(sb.length() - 1);
-                    return sb.toString();
-                }
-                sb.append((char) b);
-                prev = b;
-            }
-            return sb.toString();
-        }
-
-        private void writeStatusLine(OutputStream os, int code, String reason) throws IOException {
-            os.write(("HTTP/1.1 " + code + " " + Objects.requireNonNullElse(reason, "") + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
-        }
-
-        private void writeHeader(OutputStream os, String name, String value) throws IOException {
-            os.write((name + ": " + value + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
-        }
-
-        private void writeEndHeaders(OutputStream os) throws IOException {
-            os.write("\r\n".getBytes(StandardCharsets.ISO_8859_1));
+            this.timeoutMs = timeoutMs;
+            // From now, not from its turn: connections that send nothing would each take their time one after another.
+            this.arrivesBy = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         }
 
         @Override
         public void run() {
             try {
-                InputStream is = socket.getInputStream();
-                String requestLine = readLine(is);
-                String[] parts = requestLine.split(" ", 3);
-                if (requestLine.isEmpty() || parts.length < 2) {
-                    socket.close();
-                    return;
-                }
-                Map<String, List<String>> headers = readHeaders(is);
-                StreamRequestMessage requestMessage = buildRequestMessage(parts[0], parts[1], headers);
-                readBodyInto(is, requestMessage, headers);
-                StreamResponseMessage responseMessage = process(requestMessage);
-                OutputStream os = socket.getOutputStream();
-                writeResponse(os, responseMessage);
-                os.flush();
-                responseSent(responseMessage);
-            } catch (Exception e) {
+                StreamResponseMessage response = answer();
+                write(response);
+                responseSent(response);
+            } catch (Exception | VirtualMachineError e) {
+                // Errors too: out of memory, or out of stack in Android's XML parser, which goes one call deeper with
+                // every nested element. Nothing a request holds may end the app.
                 responseException(e);
             } finally {
-                try {
-                    socket.close();
-                } catch (IOException ignored) {
-                }
+                close(socket);
             }
         }
 
-        private Map<String, List<String>> readHeaders(InputStream is) throws IOException {
-            Map<String, List<String>> headers = new HashMap<>();
-            String line;
-            while (!(line = readLine(is)).isEmpty()) {
+        @Override
+        public void rejected(Throwable failure) {
+            super.rejected(failure);
+            close(socket);
+        }
+
+        /** Null is jUPnP's word for 404. */
+        private StreamResponseMessage answer() throws IOException {
+            BufferedSource source = Okio.buffer(Okio.source(socket));
+            source.timeout().deadlineNanoTime(arrivesBy);
+            StreamRequestMessage request;
+            try {
+                request = readHead(source);
+                long length = bodyLength(request);
+                if (length > MAX_BODY) return new StreamResponseMessage(new UpnpResponse(413, "Payload Too Large"));
+                if (length > 0) readBody(source, length, request);
+            } catch (EOFException | IllegalArgumentException e) {
+                // Cut short, a head over its limit, or not HTTP.
+                return new StreamResponseMessage(UpnpResponse.Status.BAD_REQUEST);
+            }
+            return process(request);
+        }
+
+        private StreamRequestMessage readHead(BufferedSource source) throws IOException {
+            String line = source.readUtf8LineStrict(MAX_HEAD);
+            String[] parts = line.split(" ", 3);
+            if (parts.length < 2) throw new IllegalArgumentException("Request line");
+            StreamRequestMessage request = new StreamRequestMessage(UpnpRequest.Method.getByHttpName(parts[0]), URI.create(parts[1]));
+            UpnpHeaders headers = new UpnpHeaders();
+            int left = MAX_HEAD - line.length();
+            while (!(line = source.readUtf8LineStrict(left)).isEmpty()) {
+                left = Math.max(0, left - line.length() - 2);
                 int colon = line.indexOf(':');
-                if (colon < 0) continue;
-                headers.computeIfAbsent(line.substring(0, colon).trim().toLowerCase(), k -> new ArrayList<>()).add(line.substring(colon + 1).trim());
+                if (colon > 0) headers.add(line.substring(0, colon).trim(), line.substring(colon + 1).trim());
             }
-            return headers;
+            request.setHeaders(headers);
+            request.setConnection(new SocketConnection(socket));
+            return request;
         }
 
-        private StreamRequestMessage buildRequestMessage(String method, String rawUri, Map<String, List<String>> headers) {
-            StreamRequestMessage msg = new StreamRequestMessage(UpnpRequest.Method.getByHttpName(method), URI.create(rawUri));
-            msg.setConnection(new SocketConnection(socket));
-            msg.setHeaders(new UpnpHeaders(headers));
-            return msg;
+        private long bodyLength(StreamRequestMessage request) {
+            String header = request.getHeaders().getFirstHeader("Content-Length");
+            long length = header == null ? 0 : Long.parseLong(header);
+            if (length < 0) throw new IllegalArgumentException("Content-Length");
+            return length;
         }
 
-        private void readBodyInto(InputStream is, StreamRequestMessage msg, Map<String, List<String>> headers) throws IOException {
-            List<String> length = headers.getOrDefault("content-length", List.of());
-            if (length == null || length.isEmpty()) return;
-            int len = Integer.parseInt(length.get(0).trim());
-            if (len <= 0) return;
-            byte[] body = new byte[len];
-            int offset = 0, read;
-            while (offset < len && (read = is.read(body, offset, len - offset)) != -1) offset += read;
-            if (msg.isContentTypeMissingOrText()) msg.setBodyCharacters(body);
-            else msg.setBody(UpnpMessage.BodyType.BYTES, body);
+        private void readBody(BufferedSource source, long length, StreamRequestMessage request) throws IOException {
+            // Takes memory as the bytes arrive, not for the length the header names.
+            byte[] body = source.readByteArray(length);
+            if (request.isContentTypeMissingOrText()) request.setBodyCharacters(body);
+            else request.setBody(UpnpMessage.BodyType.BYTES, body);
         }
 
-        private void writeResponse(OutputStream os, StreamResponseMessage msg) throws IOException {
-            if (msg == null) {
-                writeStatusLine(os, 404, "Not Found");
-                writeHeader(os, "Content-Length", "0");
-                writeEndHeaders(os);
-                return;
+        private void write(StreamResponseMessage response) throws IOException {
+            BufferedSink sink = Okio.buffer(Okio.sink(socket));
+            sink.timeout().deadline(timeoutMs, TimeUnit.MILLISECONDS);
+            if (response == null) response = new StreamResponseMessage(UpnpResponse.Status.NOT_FOUND);
+            byte[] body = response.hasBody() ? response.getBodyBytes() : new byte[0];
+            writeLine(sink, "HTTP/1.1 " + response.getOperation().getStatusCode() + " " + Objects.requireNonNullElse(response.getOperation().getStatusMessage(), ""));
+            for (Map.Entry<String, List<String>> header : response.getHeaders().entrySet()) {
+                if (header.getKey() == null) continue;
+                for (String value : header.getValue()) writeLine(sink, header.getKey() + ": " + value);
             }
-            writeStatusLine(os, msg.getOperation().getStatusCode(), msg.getOperation().getStatusMessage());
-            for (Map.Entry<String, List<String>> e : msg.getHeaders().entrySet()) {
-                if (e.getKey() == null) continue;
-                for (String v : e.getValue()) writeHeader(os, e.getKey(), v);
-            }
-            byte[] body = msg.hasBody() ? msg.getBodyBytes() : null;
-            writeHeader(os, "Content-Length", String.valueOf(body != null ? body.length : 0));
-            writeEndHeaders(os);
-            if (body != null && body.length > 0) os.write(body);
+            writeLine(sink, "Content-Length: " + body.length);
+            writeLine(sink, "");
+            sink.write(body).flush();
+        }
+
+        private void writeLine(BufferedSink sink, String line) throws IOException {
+            sink.writeString(line, StandardCharsets.ISO_8859_1).writeUtf8("\r\n");
         }
     }
 

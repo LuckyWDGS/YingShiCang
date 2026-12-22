@@ -100,6 +100,9 @@ android {
         exclude group: 'stax', module: 'stax-api'
         exclude group: 'xpp3', module: 'xpp3'
         exclude group: 'com.android.support'
+        // jUPnP's own HTTP client and server (Jetty). The app has its own of both in com.fongmi.android.tv.dlna.
+        exclude group: 'org.jupnp', module: 'org.jupnp.transport.jetty9'
+        exclude group: 'org.jupnp', module: 'org.jupnp.transport.javax.servlet'
         resolutionStrategy {
             force libs.okhttp
             // Whatever version of a Media3 module another library names, the one built here is used, as it
