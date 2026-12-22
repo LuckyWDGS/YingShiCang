@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.View;
 
@@ -23,7 +24,9 @@ import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.databinding.ActivityCastBinding;
+import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.dlna.CastAction;
+import com.fongmi.android.tv.dlna.CastRetryBudget;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.playback.MediaSeekPolicy;
 import com.fongmi.android.tv.playback.PlaybackAction;
@@ -47,6 +50,7 @@ import org.jupnp.support.contentdirectory.DIDLParser;
 public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.Listener {
 
     private final Object mDlnaOwner = new Object();
+    private final CastRetryBudget mRetries = new CastRetryBudget();
     private ActivityCastBinding mBinding;
     private DLNARendererService mRenderer;
     private CustomKeyDownVod mKeyDown;
@@ -154,6 +158,7 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
 
     private void resetMedia() {
         cancelPendingSeek();
+        mRetries.reset();
         hideError();
         hideControl();
         player().setSpeed(1.0f);
@@ -358,11 +363,21 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
     @Override
     protected void onError(String msg) {
         cancelPendingSeek();
+        if (retryInPlace()) return;
         if (mRenderer != null) mRenderer.notifyError();
         player().resetTrack();
         player().reset();
         player().stop();
         showError(msg);
+    }
+
+    /** What was playing goes on where it stopped, as on the detail page; to the phone it is loading meanwhile. */
+    private boolean retryInPlace() {
+        if (mAction == null || player().isEmpty() || !mRetries.take(SystemClock.elapsedRealtime())) return false;
+        DiagnosticLog.write(App.get(), "playback_retry", "cast");
+        position = player().isLive() ? 0 : player().getPosition();
+        start();
+        return true;
     }
 
     @Override
@@ -374,6 +389,7 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
             case Player.STATE_READY:
                 hideProgress();
                 player().reset();
+                mRetries.ready(SystemClock.elapsedRealtime());
                 break;
             case Player.STATE_ENDED:
                 cancelPendingSeek();
