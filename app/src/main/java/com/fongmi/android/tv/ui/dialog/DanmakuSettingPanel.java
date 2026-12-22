@@ -151,6 +151,7 @@ final class DanmakuSettingPanel {
         MaterialButton[] tabs = {binding.tabAppearance, binding.tabTiming, binding.tabDensity, binding.tabDisplay};
         for (int i = 0; i < roots.length; i++) roots[i].setVisibility(visibleIf(index == i));
         binding.reset.setNextFocusDownId(tabs[currentTab = index].getId());
+        Util.focusByDefault(tabs[index]);
     }
 
     private void resetAll() {

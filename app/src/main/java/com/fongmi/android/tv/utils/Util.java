@@ -11,6 +11,7 @@ import android.provider.Settings;
 import android.text.Html;
 import android.text.TextUtils;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
@@ -65,6 +66,17 @@ public class Util {
     public static void showSystemUI(Window window) {
         WindowCompat.getInsetsController(window, window.getDecorView()).show(WindowInsetsCompat.Type.systemBars());
         window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+    }
+
+    /**
+     * The one of its siblings that the window gives the focus to when it opens and nothing has it, and with the first key after a touch.
+     * For a window about to open requestFocus() alone will not do: a view that is in no window yet is refused in touch mode, and from
+     * Android 14 on wherever the firmware's default is touch mode (not a TV's).
+     */
+    public static void focusByDefault(View view) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        ViewGroup group = (ViewGroup) view.getParent();
+        for (int i = 0; i < group.getChildCount(); i++) group.getChildAt(i).setFocusedByDefault(group.getChildAt(i) == view);
     }
 
     public static void showKeyboard(View view) {

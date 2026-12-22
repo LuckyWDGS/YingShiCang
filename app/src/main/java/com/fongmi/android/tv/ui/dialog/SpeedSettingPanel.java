@@ -32,6 +32,7 @@ final class SpeedSettingPanel {
         bindSkipSilence();
         bindReset();
         syncControls();
+        Util.focusByDefault(binding.speed.slider);
         if (Util.isLeanback()) binding.speed.slider.requestFocus();
     }
 
