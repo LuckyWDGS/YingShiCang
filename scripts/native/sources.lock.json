@@ -13,7 +13,8 @@
     },
     "mpv": {
       "repository": "https://github.com/FongMi/mpv.git",
-      "commit": "7f0bd1f327b12db2bbe13c2b1d29e29a5ae5a632"
+      "commit": "7f0bd1f327b12db2bbe13c2b1d29e29a5ae5a632",
+      "patchSha256": "167663f258c59c0dbf797075520e0f2520f7a7408f77068dcd50dc78f032ed40"
     },
     "ffmpeg": {
       "repository": "https://github.com/FFmpeg/FFmpeg.git",

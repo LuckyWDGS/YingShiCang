@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Kacper=20Michaj=C5=82ow?= <kasper93@gmail.com>
+Date: Sun, 18 Oct 2026 17:24:25 +0200
+Subject: [PATCH 1/2] stream_curl: don't repeat a request that returned no data
+
+A reply that ends before the end of its range is continued from where
+it stopped. When it delivered no data, that is the same request again,
+so end the stream with an error instead.
+---
+ stream/stream_curl.c | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/stream/stream_curl.c b/stream/stream_curl.c
+index 3bc5726406..99c8e75601 100644
+--- a/stream/stream_curl.c
++++ b/stream/stream_curl.c
+@@ -843,7 +843,8 @@ static void on_done(struct priv *p, CURLcode code)
+ 
+     // Roll completed bytes into request_start so retries and chunk
+     // continuations resume at the next missing byte.
+-    p->request_start += p->request_received;
++    uint64_t received = p->request_received;
++    p->request_start += received;
+     p->request_received = 0;
+ 
+     if (p->reply_rejected && !aborted) {
+@@ -870,6 +871,12 @@ static void on_done(struct priv *p, CURLcode code)
+         bool past_size = p->content_size > 0 && p->request_start >= p->content_size;
+         bool past_end = p->request_end > 0 && p->request_start >= p->request_end;
+         if (p->seekable && p->reply_end >= 0 && !past_size && !past_end) {
++            if (!received) {
++                // The same request would be repeated forever.
++                MP_ERR(p, "Server sent back no data at offset %" PRIu64 "\n",
++                       p->request_start);
++                goto error;
++            }
+             start_request(p);
+             return;
+         }
+@@ -898,6 +905,7 @@ static void on_done(struct priv *p, CURLcode code)
+     if (!aborted)
+         log_curl_error(p, "transfer failed", code);
+ 
++error:
+     mp_mutex_lock(&p->mtx);
+     p->stream_error = true;
+     mp_cond_broadcast(&p->cond);
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mikael Magnusson <mikachu@gmail.com>
+Date: Fri, 30 Oct 2026 16:31:29 +0100
+Subject: [PATCH 2/2] stream_curl: reset retry_count on forward progress
+
+Fixes: #18728
+---
+ stream/stream_curl.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/stream/stream_curl.c b/stream/stream_curl.c
+index 99c8e75601..04f49a7705 100644
+--- a/stream/stream_curl.c
++++ b/stream/stream_curl.c
+@@ -844,6 +844,8 @@ static void on_done(struct priv *p, CURLcode code)
+     // Roll completed bytes into request_start so retries and chunk
+     // continuations resume at the next missing byte.
+     uint64_t received = p->request_received;
++    if (received)
++        p->retry_count = 0;
+     p->request_start += received;
+     p->request_received = 0;
+ 

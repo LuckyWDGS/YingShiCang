@@ -5,7 +5,9 @@ pins release tarball versions and the NDK. `mpv-android.patch` pins the newer
 uavs3d commit and allows reuse of architecture-independent Boost/EAR source.
 `uavs3d.patch` preserves Android ARMv7's softfp ABI with the latest NEON code.
 `ffmpeg.patch` is FongMi's FFmpeg work as a series of commits on the official release
-the lock names (below).
+the lock names (below). `mpv.patch` holds two fixes of mpv's own from after the commit the lock
+names: its HTTP reader gives up after five failures without progress, not after five dropped
+connections in a whole film (mpv issue 18728), and does not repeat a request that returned nothing.
 Keep the original upstream licenses and source notices with redistributed builds.
 
 Use Linux or WSL with Git, C/C++ build tools, CMake, Meson, Ninja, pkg-config,
