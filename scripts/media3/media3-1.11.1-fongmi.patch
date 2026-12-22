@@ -51599,7 +51599,7 @@ index 0000000..b66bf75
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvNativePositionMapper.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvNativePositionMapper.java
 new file mode 100644
-index 0000000..29bdd30
+index 0000000..a179866
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvNativePositionMapper.java
 @@ -0,0 +1,98 @@
@@ -51660,7 +51660,7 @@ index 0000000..29bdd30
 +    return normalizePositionMs(Math.max(currentPositionMs, mappedPositionMs));
 +  }
 +
-+  /** Whether {@code nativePositionMs} is so far ahead that {@link #map} takes it for where playback is. */
++  /** Whether {@code nativePositionMs} is so far ahead that {@link #map} takes it for a jump. */
 +  boolean isJumpAhead(long currentPositionMs, long nativePositionMs) {
 +    return !anchorNextNativePosition
 +        && isNativePositionForwardJump(
@@ -51703,10 +51703,10 @@ index 0000000..29bdd30
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandler.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandler.java
 new file mode 100644
-index 0000000..7d67d34
+index 0000000..c5c8e3a
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandler.java
-@@ -0,0 +1,290 @@
+@@ -0,0 +1,293 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -51853,7 +51853,10 @@ index 0000000..7d67d34
 +    if (consumeExpectedEndFile()) {
 +      return;
 +    }
-+    if (!endingPlayback && playbackState.isFarFromEnd() && errorFactory.hasReadFailure()) {
++    if (!endingPlayback
++        && playbackState.isFarFromEnd()
++        && errorFactory.hasReadFailure()
++        && !propertyEventHandler.hasPlayedBeyondReadFailure()) {
 +      // mpv takes a file its reader has given up on for one that has ended.
 +      host.fail(errorFactory.createReadFailure());
 +      return;
@@ -52126,10 +52129,10 @@ index 0000000..8cb462d
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPlaybackState.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPlaybackState.java
 new file mode 100644
-index 0000000..b4a2b6d
+index 0000000..7ec1501
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPlaybackState.java
-@@ -0,0 +1,481 @@
+@@ -0,0 +1,496 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -52158,9 +52161,11 @@ index 0000000..b4a2b6d
 +public final class MpvPlaybackState {
 +
 +  private static final long END_POSITION_TOLERANCE_MS = 1000;
-+  // How much of the end may be missing, at most a tenth of the whole, for a file to count as played.
++  // How much of the end may be missing, at most a tenth of all, for a file to count as played.
 +  private static final long MAX_MISSING_END_MS = 60_000;
 +  private static final int MISSING_END_DIVISOR = 10;
++  // What may be played of one track after the others have ended.
++  private static final long PLAYED_BEYOND_TOLERANCE_MS = 10_000;
 +
 +  private final MpvNativePositionMapper nativePositionMapper;
 +  private boolean loading;
@@ -52299,7 +52304,7 @@ index 0000000..b4a2b6d
 +        && normalizePositionMs(positionMs) >= getNearEndPositionMs();
 +  }
 +
-+  /** Whether too much of a file of known length is left for its end to be the end of what it holds. */
++  /** Whether too much of a file of known length is left for this to be the end of it. */
 +  public boolean isFarFromEnd() {
 +    if (isCurrentMediaLive() || !hasKnownDuration()) {
 +      return false;
@@ -52309,6 +52314,19 @@ index 0000000..b4a2b6d
 +        Math.max(normalizePositionMs(positionMs), nativePositionMapper.getNativePositionMs());
 +    return durationMs - reachedPositionMs
 +        > Math.min(MAX_MISSING_END_MS, durationMs / MISSING_END_DIVISOR);
++  }
++
++  /** How far the demuxer has read, in its own time, or {@link C#TIME_UNSET} if not known. */
++  long getSourceCacheTimeMs() {
++    return sourceCacheTimeMs;
++  }
++
++  /** Whether playback has come well beyond a place given in the demuxer's own time. */
++  boolean isPlayedBeyond(long sourceTimeMs) {
++    long nativePositionMs = nativePositionMapper.getNativePositionMs();
++    return sourceTimeMs != C.TIME_UNSET
++        && nativePositionMs != C.TIME_UNSET
++        && nativePositionMs - sourceTimeMs > PLAYED_BEYOND_TOLERANCE_MS;
 +  }
 +
 +  /** Whether playback, without a seek, has come to a place far ahead in a file of known length. */
@@ -52801,10 +52819,10 @@ index 0000000..a039990
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPropertyEventHandler.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPropertyEventHandler.java
 new file mode 100644
-index 0000000..59a1043
+index 0000000..ed53f88
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPropertyEventHandler.java
-@@ -0,0 +1,329 @@
+@@ -0,0 +1,345 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -52861,6 +52879,9 @@ index 0000000..59a1043
 +
 +  // Where playback had come to when it was last found to have left something out.
 +  private double skippedToSeconds = Double.NaN;
++  // How often mpv's reader had given up on something, and how far had been read the last time.
++  private int readFailures;
++  private long readFailureTimeMs = C.TIME_UNSET;
 +
 +  MpvPropertyEventHandler(
 +      MpvPlaybackEventState eventState,
@@ -52971,6 +52992,11 @@ index 0000000..59a1043
 +
 +  @Override
 +  public void onCacheTimeProperty(double cacheTimeSeconds) {
++    int readFailures = errorFactory.getReadFailures();
++    if (readFailures != this.readFailures) {
++      this.readFailures = readFailures;
++      readFailureTimeMs = readFailures == 0 ? C.TIME_UNSET : playbackState.getSourceCacheTimeMs();
++    }
 +    playbackState.onCacheTimeProperty(cacheTimeSeconds);
 +  }
 +
@@ -53083,11 +53109,11 @@ index 0000000..59a1043
 +  }
 +
 +  /**
-+   * Reports an error where playback was when it has come to a place far ahead without a seek and the
-+   * connection had been lost: FFmpeg passes over the segments it cannot fetch, minutes of a title
-+   * for a few seconds without a network, and what it left out is still to be played. What is left
-+   * out again when that has been tried cannot be had, such as the segments of a host that does not
-+   * answer: playback goes on behind it.
++   * Reports an error where playback was when it has come to a place far ahead without a seek and
++   * the connection had been lost: FFmpeg passes over the segments it cannot fetch, minutes of a
++   * title for a few seconds without a network, and what it left out is still to be played. What is
++   * left out again when that has been tried cannot be had, such as the segments of a host that does
++   * not answer: playback goes on behind it.
 +   */
 +  boolean failIfContentWasSkipped(@Nullable Double positionSeconds) {
 +    if (positionSeconds == null
@@ -53099,6 +53125,14 @@ index 0000000..59a1043
 +    skippedToSeconds = positionSeconds;
 +    host.fail(errorFactory.createReadFailure());
 +    return true;
++  }
++
++  /**
++   * Whether what was played last had been read after mpv's reader last gave up on something, such
++   * as a segment in the middle of a playlist that goes on behind it.
++   */
++  boolean hasPlayedBeyondReadFailure() {
++    return playbackState.isPlayedBeyond(readFailureTimeMs);
 +  }
 +
 +  void updatePosition(@Nullable Double positionSeconds) {
@@ -55061,10 +55095,10 @@ index 0000000..d54ced0
 +import androidx.media3.common.util.NonNullApi;
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvClient.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvClient.java
 new file mode 100644
-index 0000000..3208d47
+index 0000000..41d9915
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvClient.java
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,482 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -55165,14 +55199,14 @@ index 0000000..3208d47
 +   * mpv could not read for a command that failed is no failure of the file it plays.
 +   */
 +  public boolean commandReadingSource(String[] command) {
-+    boolean readFailure = lastResult.hasReadFailure();
++    int readFailures = lastResult.readFailures();
 +    boolean lostConnection = lastResult.hasLostConnection();
 +    return submitCommand(
 +        "command:" + command[0],
 +        command,
 +        success -> {
 +          if (!success) {
-+            lastResult.restoreReadFailure(readFailure, lostConnection);
++            lastResult.restoreReadFailures(readFailures, lostConnection);
 +          }
 +        });
 +  }
@@ -55285,10 +55319,15 @@ index 0000000..3208d47
 +
 +  /** Whether mpv's reader has given up on something since the last result was cleared. */
 +  public boolean hasReadFailure() {
-+    return lastResult.hasReadFailure();
++    return getReadFailures() > 0;
 +  }
 +
-+  /** Whether one of those failures was a lost connection rather than a request the server refused. */
++  /** How often mpv's reader has given up on something since the last result was cleared. */
++  public int getReadFailures() {
++    return lastResult.readFailures();
++  }
++
++  /** Whether one of those failures was a lost connection, not a request the server refused. */
 +  public boolean hasLostConnection() {
 +    return lastResult.hasLostConnection();
 +  }
@@ -55425,7 +55464,7 @@ index 0000000..3208d47
 +    private volatile @Nullable String problemLog;
 +    private volatile int error = MPV_ERROR_SUCCESS;
 +    private volatile boolean failure;
-+    private volatile boolean readFailure;
++    private volatile int readFailures;
 +    private volatile boolean lostConnection;
 +
 +    @Nullable
@@ -55443,7 +55482,7 @@ index 0000000..3208d47
 +      problemLog = null;
 +      error = MPV_ERROR_SUCCESS;
 +      failure = false;
-+      readFailure = false;
++      readFailures = 0;
 +      lostConnection = false;
 +    }
 +
@@ -55473,8 +55512,8 @@ index 0000000..3208d47
 +      return failure;
 +    }
 +
-+    boolean hasReadFailure() {
-+      return readFailure;
++    int readFailures() {
++      return readFailures;
 +    }
 +
 +    boolean hasLostConnection() {
@@ -55482,13 +55521,13 @@ index 0000000..3208d47
 +    }
 +
 +    synchronized void recordReadFailure(boolean connectionLost) {
-+      readFailure = true;
++      readFailures++;
 +      lostConnection |= connectionLost;
 +    }
 +
 +    /** Takes back what has been recorded since the read failures were as given. */
-+    synchronized void restoreReadFailure(boolean readFailure, boolean lostConnection) {
-+      this.readFailure &= readFailure;
++    synchronized void restoreReadFailures(int readFailures, boolean lostConnection) {
++      this.readFailures = Math.min(this.readFailures, readFailures);
 +      this.lostConnection &= lostConnection;
 +    }
 +
@@ -57077,10 +57116,10 @@ index 0000000..ee07f9e
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvPlaybackErrorFactory.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvPlaybackErrorFactory.java
 new file mode 100644
-index 0000000..afc03e4
+index 0000000..3b6b5b3
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvPlaybackErrorFactory.java
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,134 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -57185,7 +57224,12 @@ index 0000000..afc03e4
 +    return client.hasReadFailure();
 +  }
 +
-+  /** Whether one of those failures was a lost connection rather than a request the server refused. */
++  /** How often mpv's reader has given up on something since the current file was loaded. */
++  public int getReadFailures() {
++    return client.getReadFailures();
++  }
++
++  /** Whether one of those failures was a lost connection, not a request the server refused. */
 +  public boolean hasLostConnection() {
 +    return client.hasLostConnection();
 +  }
@@ -61885,10 +61929,10 @@ index 0000000..d84c91f
 +}
 diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandlerTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandlerTest.java
 new file mode 100644
-index 0000000..72c2e3e
+index 0000000..8d4955b
 --- /dev/null
 +++ b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandlerTest.java
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,320 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -62025,6 +62069,41 @@ index 0000000..72c2e3e
 +    verify(host, never()).fail(any());
 +    assertThat(playbackState.getState()).isEqualTo(Player.STATE_ENDED);
 +    assertThat(playbackState.getPositionMs()).isEqualTo(DURATION_MS);
++  }
++
++  @Test
++  public void onEndFile_farFromEndButReadOnAfterReadFailure_endsPlayback() {
++    MpvPlaybackState playbackState = createPlayingState(/* positionMs= */ 900_000);
++    MpvPlaybackEventHandler handler = createHandler(playbackState, /* hasReadFailure= */ true);
++    handler.propertyEventHost().onCacheTimeProperty(950);
++    when(errorFactory.getReadFailures()).thenReturn(12);
++    // Segments worth 100 s cannot be fetched. FFmpeg goes on behind them in the same time.
++    handler.propertyEventHost().onCacheTimeProperty(970);
++    for (int seconds = 910; seconds <= 2600; seconds += 10) {
++      handler.propertyEventHost().onPositionProperty(seconds);
++    }
++
++    handler.onEndFile(MPV_END_FILE_REASON_EOF, MPV_ERROR_SUCCESS, /* errorString= */ null);
++
++    verify(host, never()).fail(any());
++    assertThat(playbackState.getState()).isEqualTo(Player.STATE_ENDED);
++  }
++
++  @Test
++  public void onEndFile_farFromEndWhereReadingFailed_reportsPlayerError() {
++    MpvPlaybackState playbackState = createPlayingState(/* positionMs= */ 900_000);
++    MpvPlaybackEventHandler handler = createHandler(playbackState, /* hasReadFailure= */ true);
++    handler.propertyEventHost().onCacheTimeProperty(950);
++    when(errorFactory.getReadFailures()).thenReturn(1);
++    handler.propertyEventHost().onCacheTimeProperty(951);
++    for (int seconds = 910; seconds <= 950; seconds += 10) {
++      handler.propertyEventHost().onPositionProperty(seconds);
++    }
++
++    handler.onEndFile(MPV_END_FILE_REASON_EOF, MPV_ERROR_SUCCESS, /* errorString= */ null);
++
++    verify(host).fail(readFailure);
++    assertThat(playbackState.getPositionMs()).isEqualTo(950_000);
 +  }
 +
 +  @Test
