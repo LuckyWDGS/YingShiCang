@@ -4,12 +4,14 @@
 Run it after publishing a release on GitHub:
 
   python service/update_mirror/r2_sync.py            copy the latest release, then check it through the public address
-  python service/update_mirror/r2_sync.py --check    read-only: the keys, the bucket and the public address
+  python service/update_mirror/r2_sync.py --check    read-only: the keys, the bucket, and what the public address
+                                                     hands out
 
 GitHub stays the source of truth: latest.json holds the GitHub API answer byte for byte, every copied file must
-match the size and SHA-256 digest GitHub declares for it, and latest.json is written last, so the app never sees
-a release whose files are not there yet. Files already in Release/<version>/ are used when they match; the rest
-is downloaded from GitHub. Standard library only.
+match the size and SHA-256 digest GitHub declares for it, and latest.json is written last, once every file has
+been fetched through the public address the way the app fetches it, so the app never sees a release whose files
+it cannot get yet. Files already in Release/<version>/ are used when they match; the rest is downloaded from
+GitHub. Standard library only.
 
 Configuration: r2-mirror.properties (ignored by Git; r2-mirror.example.properties is the template) in this
 checkout or the main one. The keys are never printed.
@@ -51,6 +53,9 @@ EMPTY_SHA = hashlib.sha256(b"").hexdigest()
 # if a file ever had to be replaced. latest.json is asked from the bucket every time.
 CACHE_FILES = "public, max-age=86400"
 CACHE_LATEST = "no-cache"
+# Cloudflare keeps a 404 for three minutes: how often to look whether it has gone, and when to stop waiting.
+MISSING_PAUSE = 15
+MISSING_PATIENCE = 300
 
 
 class MirrorError(Exception):
@@ -246,10 +251,10 @@ def explain(error):
 
 # ---- GitHub
 
-def request(url, headers=None, timeout=60, method="GET"):
+def request(url, headers=None, timeout=60):
     merged = {"User-Agent": USER_AGENT}
     merged.update(headers or {})
-    return urllib.request.urlopen(urllib.request.Request(url, headers=merged, method=method), timeout=timeout)
+    return urllib.request.urlopen(urllib.request.Request(url, headers=merged), timeout=timeout)
 
 
 def github_token(environ=None, run=subprocess.run):
@@ -404,17 +409,55 @@ def stale_keys(keys, current, keep=KEEP):
     return sorted(key for tag, found in tags.items() if tag not in kept for key in found)
 
 
-def public_size(url):
-    """The size the public address reports for a file, or None when it is not there."""
+def public_file(url, size, sha):
+    """(what is wrong with the file the public address hands out, "" when nothing is; whether time will mend it).
+
+    The whole file by a plain GET, as the app asks for it. A HEAD will not do: it goes through to the bucket, while
+    a GET may be answered from Cloudflare's cache, and that keeps a 404 for three minutes whatever has been
+    uploaded since. With 3.7.8 (2026-12-22) somebody asked for a package after GitHub had published it and before
+    the copy was up; this script asked with HEAD and called the mirror checked, while every GET still got the 404.
+    """
     def ask():
+        digest, received = hashlib.sha256(), 0
         try:
-            with request(url, timeout=30, method="HEAD") as response:
-                return int(response.headers.get("Content-Length", "-1"))
+            with request(url, timeout=60) as response:
+                declared = int(response.headers.get("Content-Length", size))
+                if declared != size:
+                    return f"应为 {size} 字节，实际 {declared}", False
+                while received <= size and (block := response.read(1 << 20)):
+                    received += len(block)
+                    digest.update(block)
         except urllib.error.HTTPError as error:
-            if error.code == 404:
-                return None
-            raise
+            if error.code != 404:
+                raise
+            if error.headers.get("cf-cache-status") in ("HIT", "STALE", "UPDATING"):
+                return "HTTP 404，是 Cloudflare 缓存里的回答，最多 3 分钟后过期", True
+            return "HTTP 404", False
+        if received < size:
+            raise ConnectionError("cut off")  # retried: urllib ends such a body as if it were whole
+        return ("" if digest.hexdigest() == sha else "SHA-256 不符"), False
     return retrying(ask, "核对公开地址")
+
+
+def public_fault(config, tag, wanted, patience=0):
+    """The first file a device would not get from the public address, and why; "" when it gets every one.
+
+    patience: for how many seconds to wait until a 404 has left Cloudflare's cache.
+    """
+    for name, _, size, sha in wanted:
+        waited = 0
+        while True:
+            wrong, passing = public_file(config["public"] + object_key(tag, name), size, sha)
+            if not wrong:
+                break
+            if not passing or waited >= patience:
+                return f"公开地址上的 {name} 不对（{wrong}）"
+            if not waited:
+                log(f"  公开地址还取不到  {name}（{wrong}），等它过期")
+            time.sleep(MISSING_PAUSE)
+            waited += MISSING_PAUSE
+        log(f"  公开地址能取到  {name}")
+    return ""
 
 
 def public_latest(config):
@@ -457,10 +500,9 @@ def sync(config):
             bucket.put(key, path, size, sha, kind, CACHE_FILES)
             if bucket.head(key) != (size, sha):
                 raise MirrorError("上传后核对不上：" + name)
-    for name, _, size, _ in wanted:
-        seen = public_size(config["public"] + object_key(tag, name))
-        if seen != size:
-            raise MirrorError(f"公开地址上的 {name} 不对（应为 {size} 字节，实际 {seen}）；latest.json 未更新")
+    fault = public_fault(config, tag, wanted, MISSING_PATIENCE)
+    if fault:
+        raise MirrorError(fault + "；latest.json 未更新")
     # Last: from here on the app is told about this release.
     bucket.put("latest.json", raw, len(raw), hashlib.sha256(raw).hexdigest(), "application/json", CACHE_LATEST)
     served, _ = public_latest(config)
@@ -480,8 +522,12 @@ def check(config):
     log(f"密钥和桶可用：{len(keys)} 个文件" + (f"，版本 {'、'.join(tags)}" if tags else ""))
     _, served = public_latest(config)
     log("公开地址可访问：" + (f"当前提供 {served}" if served else "镜像里还没有 latest.json"))
-    tag, _ = assets_of(json.loads(fetch_release()))
+    tag, wanted = assets_of(json.loads(fetch_release()))
     log(f"GitHub 最新版本 {tag}：" + ("镜像已是最新" if served == tag else "镜像需要同步"))
+    if served == tag:
+        fault = public_fault(config, tag, wanted)
+        if fault:
+            raise MirrorError(fault)
 
 
 def main(argv=None):
