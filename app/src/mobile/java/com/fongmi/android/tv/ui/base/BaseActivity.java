@@ -37,6 +37,7 @@ public abstract class BaseActivity extends AppCompatActivity {
         enableDynamicColor();
         super.onCreate(savedInstanceState);
         RestoredSheets.drop(this, savedInstanceState);
+        if (!opens(savedInstanceState)) return;
         setContentView(getBinding().getRoot());
         EventBus.getDefault().register(this);
         initView(savedInstanceState);
@@ -49,6 +50,11 @@ public abstract class BaseActivity extends AppCompatActivity {
         super.setContentView(view);
         if (!customWall()) return;
         ((ViewGroup) findViewById(android.R.id.content)).addView(new CustomWallView(this, null), 0, new ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+    }
+
+    /** Whether the page is set up at all. One that is not has finished itself, and Android goes straight to its onDestroy. */
+    protected boolean opens(Bundle savedInstanceState) {
+        return true;
     }
 
     protected FragmentActivity getActivity() {

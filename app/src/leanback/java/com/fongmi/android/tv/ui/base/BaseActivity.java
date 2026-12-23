@@ -37,6 +37,7 @@ public abstract class BaseActivity extends AppCompatActivity {
         RestoredState.prepare(this, savedInstanceState);
         super.onCreate(savedInstanceState);
         RestoredSheets.drop(this, savedInstanceState);
+        if (!opens(savedInstanceState)) return;
         setContentView(getBinding().getRoot());
         EventBus.getDefault().register(this);
         initView(savedInstanceState);
@@ -49,6 +50,11 @@ public abstract class BaseActivity extends AppCompatActivity {
     @Override
     protected void onRestoreInstanceState(@NonNull Bundle savedInstanceState) {
         RestoredState.restore(this, () -> super.onRestoreInstanceState(savedInstanceState));
+    }
+
+    /** Whether the page is set up at all. One that is not has finished itself, and Android goes straight to its onDestroy. */
+    protected boolean opens(Bundle savedInstanceState) {
+        return true;
     }
 
     protected FragmentActivity getActivity() {
