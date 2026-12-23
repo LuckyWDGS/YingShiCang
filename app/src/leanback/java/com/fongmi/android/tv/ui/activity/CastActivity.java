@@ -60,6 +60,7 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
     private Runnable mR2;
     private Clock mClock;
     private boolean bound;
+    private long mLeftAt = C.TIME_UNSET;
     private int scale;
 
     @Override
@@ -532,7 +533,21 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
         // queued directional seek at the first lifecycle boundary instead.
         cancelPendingSeek();
         hideCenter();
+        mLeftAt = place();
         super.onPause();
+    }
+
+    /** Where the cast film is, or unset when there is none under way: the phone has stopped it, it has ended or failed. */
+    private long place() {
+        if (mAction == null || !hasPlaybackSource() || isIdle() || isEnded()) return C.TIME_UNSET;
+        return player().isLive() ? 0 : player().getPosition();
+    }
+
+    /** A film pushed or shared over this page has had the player: the cast one goes on where it was. With none under way there is nothing left to show. */
+    @Override
+    protected void onReclaim() {
+        if (mLeftAt != C.TIME_UNSET) start(mLeftAt);
+        else finish();
     }
 
     @Override

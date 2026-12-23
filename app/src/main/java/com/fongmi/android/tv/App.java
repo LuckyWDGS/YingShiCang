@@ -23,10 +23,15 @@ import com.fongmi.hook.Hook;
 import com.github.catvod.Init;
 import com.google.gson.Gson;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
 public class App extends Application implements Application.ActivityLifecycleCallbacks {
 
     private static volatile App instance;
 
+    private final List<Consumer<Activity>> waiting = new ArrayList<>();
     private final Handler handler;
     private final Gson gson;
     private final long time;
@@ -56,6 +61,12 @@ public class App extends Application implements Application.ActivityLifecycleCal
 
     public static Activity activity() {
         return get().activity;
+    }
+
+    /** With the app's page in front: now, or as soon as there is one (the app is behind another, a page is still opening). Main thread. */
+    public static void whenInFront(Consumer<Activity> action) {
+        if (activity() != null) action.accept(activity());
+        else get().waiting.add(action);
     }
 
     public static void post(Runnable runnable) {
@@ -126,6 +137,11 @@ public class App extends Application implements Application.ActivityLifecycleCal
     public void onActivityResumed(@NonNull Activity activity) {
         if (activity != activity()) this.activity = activity;
         com.fongmi.android.tv.diagnostics.CrashTrail.screen(activity.getClass().getSimpleName());
+        if (waiting.isEmpty()) return;
+        List<Consumer<Activity>> due = new ArrayList<>(waiting);
+        waiting.clear();
+        // After this page's own onResume; one that is covered again by then leaves them for the next.
+        post(() -> due.forEach(App::whenInFront));
     }
 
     @Override
