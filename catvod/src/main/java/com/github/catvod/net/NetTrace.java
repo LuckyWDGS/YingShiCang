@@ -10,6 +10,7 @@ import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import okhttp3.Call;
+import okhttp3.Connection;
 import okhttp3.EventListener;
 import okhttp3.Protocol;
 import okhttp3.Response;
@@ -42,6 +43,8 @@ public final class NetTrace extends EventListener {
     private long dnsStart, dnsMs = -1, connectStart, connectMs = -1;
     private int code = -1;
     private String protocol = "";
+    // What the call waits for, and the kinds of address tried for it (4, 6, or 46 for both). Set on several threads.
+    private volatile String stage = "start", family = "";
 
     private NetTrace(Call call, List<Recording> recordings) {
         this.recordings = recordings;
@@ -103,8 +106,14 @@ public final class NetTrace extends EventListener {
     }
 
     @Override
+    public void callStart(Call call) {
+        for (Recording recording : recordings) recording.started(this);
+    }
+
+    @Override
     public void dnsStart(Call call, String domainName) {
         dnsStart = System.nanoTime();
+        stage = "dns";
     }
 
     @Override
@@ -115,6 +124,26 @@ public final class NetTrace extends EventListener {
     @Override
     public void connectStart(Call call, InetSocketAddress address, Proxy proxy) {
         connectStart = System.nanoTime();
+        String kind = family(address);
+        if (!family.contains(kind)) family = family.isEmpty() ? kind : "46";
+        stage = "connect" + family;
+    }
+
+    @Override
+    public void secureConnectStart(Call call) {
+        stage = "tls" + family;
+    }
+
+    /** A connection to ask on, new or kept from an earlier call: from here on it is the server that is waited for. */
+    @Override
+    public void connectionAcquired(Call call, Connection connection) {
+        family = family(connection.route().socketAddress());
+        stage = "answer" + family;
+    }
+
+    /** 4 or 6, as the address of the connection is; a phone's IPv6 may be the only thing that does not work. */
+    private static String family(InetSocketAddress address) {
+        return address.getAddress() instanceof java.net.Inet6Address ? "6" : "4";
     }
 
     @Override
@@ -144,20 +173,27 @@ public final class NetTrace extends EventListener {
     }
 
     private void finish(String outcome, boolean failed) {
-        Entry entry = new Entry(host, port, ms(start), dnsMs, connectMs, protocol, outcome, failed);
-        for (Recording recording : recordings) recording.add(entry);
+        Entry entry = new Entry(host, port, ms(start), dnsMs, connectMs, protocol, outcome, failed ? stage : "", failed);
+        for (Recording recording : recordings) recording.ended(this, entry);
+    }
+
+    /** Without an end yet: how long it has been going and what it waits for. */
+    private String open() {
+        return host + (port > 0 ? String.valueOf(port) : "") + ":" + ms(start) + "ms:" + stage;
     }
 
     private static long ms(long since) {
         return (System.nanoTime() - since) / 1_000_000;
     }
 
-    record Entry(String host, int port, long ms, long dns, long connect, String protocol, String outcome, boolean failed) {
+    /** stage: where a call that failed was at that moment, empty for the others. */
+    record Entry(String host, int port, long ms, long dns, long connect, String protocol, String outcome, String stage, boolean failed) {
         String text() {
             StringBuilder builder = new StringBuilder(host).append(port > 0 ? String.valueOf(port) : "").append(':').append(ms).append("ms:").append(outcome);
             if (dns >= 0) builder.append(":dns").append(dns);
             if (connect >= 0) builder.append(":conn").append(connect);
             if (!protocol.isEmpty()) builder.append(':').append(protocol);
+            if (!stage.isEmpty()) builder.append(':').append(stage);
             return builder.toString();
         }
     }
@@ -165,10 +201,20 @@ public final class NetTrace extends EventListener {
     /** Calls finished while this recording was open. Close it with {@link #end()}. */
     public static final class Recording {
         private final List<Entry> entries = new ArrayList<>();
+        private final List<NetTrace> open = new ArrayList<>();
         private int count, failures;
         // Failed loopback calls: how many, and the span of ports tried. A plugin that lost its own local
         // component probes a whole range (Xiaomi TV 2026-11-14: 323 refused in 4.4s at every episode change).
         private int localFailures, localLow = Integer.MAX_VALUE, localHigh = -1;
+
+        synchronized void started(NetTrace call) {
+            open.add(call);
+        }
+
+        synchronized void ended(NetTrace call, Entry entry) {
+            open.remove(call);
+            add(entry);
+        }
 
         synchronized void add(Entry entry) {
             count++;
@@ -181,13 +227,21 @@ public final class NetTrace extends EventListener {
             if (entries.size() < MAX_ENTRIES) entries.add(entry);
         }
 
-        /** Stops recording and returns e.g. {@code net=5 fail=1 slow=quark:15020ms:SocketTimeoutException(timeout):dns3:conn15002}. */
+        /**
+         * Stops recording and returns e.g. {@code net=5 fail=1 slow=quark:15020ms:SocketTimeoutException(timeout):dns3:conn15002:connect4}.
+         * open: calls still without an end and what the longest of them wait for (dns, connect, tls or answer, with 4 or 6
+         * for the kind of address, 46 when both were tried), e.g. {@code net=0 fail=0 open=1:other:14950ms:tls6}.
+         */
         public synchronized String end() {
             ACTIVE.remove(this);
             List<Entry> slowest = new ArrayList<>(entries);
             slowest.sort((a, b) -> Long.compare(b.ms, a.ms));
             StringBuilder builder = new StringBuilder("net=").append(count).append(" fail=").append(failures);
             for (int i = 0; i < Math.min(SLOWEST, slowest.size()); i++) builder.append(i == 0 ? " slow=" : ",").append(slowest.get(i).text());
+            if (!open.isEmpty()) {
+                builder.append(" open=").append(open.size());
+                for (int i = 0; i < Math.min(2, open.size()); i++) builder.append(i == 0 ? ":" : ",").append(open.get(i).open());
+            }
             if (localFailures > 0) builder.append(" localfail=").append(localFailures).append(" ports=").append(localLow == localHigh ? String.valueOf(localLow) : localLow + "-" + localHigh);
             return builder.toString();
         }

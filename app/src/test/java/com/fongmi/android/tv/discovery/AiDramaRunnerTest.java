@@ -81,6 +81,24 @@ public class AiDramaRunnerTest {
         org.junit.Assert.assertFalse(AiDramaRunner.noResults(null));
     }
 
+    @Test public void onlyASourceThatGaveNoAnswerCountsAsUnanswered() {
+        // The round's own deadline, the plugin's request timing out, a refused connection, a name that is gone.
+        for (Exception gone : new Exception[]{new java.util.concurrent.TimeoutException(), new java.net.SocketTimeoutException("timeout"),
+                new java.net.ConnectException("Failed to connect"), new java.net.UnknownHostException("host"),
+                new java.util.concurrent.ExecutionException(new RuntimeException("wrapped", new java.net.ConnectException()))})
+            org.junit.Assert.assertTrue(gone.toString(), AiDramaRunner.unanswered(gone));
+        // An answer that is no use, or the app's own trouble with it, is another failure.
+        for (Exception answered : new Exception[]{new java.io.IOException("Source schema unavailable"), new IllegalStateException("AI native types unavailable"),
+                new java.util.concurrent.ExecutionException(new java.io.IOException("Empty source response"))})
+            org.junit.Assert.assertFalse(answered.toString(), AiDramaRunner.unanswered(answered));
+        org.junit.Assert.assertFalse(AiDramaRunner.unanswered(null));
+        // The plugin complains of an empty answer: its own business, unless a request before it had none (WaitLimit).
+        Exception complaint = new Exception("empty");
+        org.junit.Assert.assertFalse(AiDramaRunner.unanswered(new java.util.concurrent.ExecutionException(complaint)));
+        complaint.addSuppressed(new java.net.SocketTimeoutException("Read timed out"));
+        org.junit.Assert.assertTrue(AiDramaRunner.unanswered(new java.util.concurrent.ExecutionException(complaint)));
+    }
+
     @Test public void failedOrEmptyMetadataCannotPreventSuccessfulRetry() {
         var cache = new AiDramaRunner.MetadataCache();
         assertNull(cache.get(1, "original-signature"));
