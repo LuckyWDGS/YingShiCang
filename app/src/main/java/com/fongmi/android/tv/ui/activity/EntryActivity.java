@@ -75,20 +75,11 @@ public abstract class EntryActivity extends BaseActivity {
 
     /**
      * Shows this Home's task as it is, whatever page lies on top. Up to Android 10 a page started from a task behind another one's
-     * is put on top of a player there instead of handing it the film.
+     * is put on top of a player there instead of handing it the film. AppTask.moveToFront would put the launcher under this task,
+     * and Back would no longer lead to the app that shares.
      */
     private void comeToFront() {
-        int id = getTaskId();
-        for (ActivityManager.AppTask task : ((ActivityManager) getSystemService(Context.ACTIVITY_SERVICE)).getAppTasks()) {
-            try {
-                ActivityManager.RecentTaskInfo info = task.getTaskInfo();
-                if (id != (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? info.taskId : info.id)) continue;
-                task.moveToFront();
-                return;
-            } catch (IllegalArgumentException ended) {
-                // The task of the page that has just finished may be gone by now.
-            }
-        }
+        ((ActivityManager) getSystemService(Context.ACTIVITY_SERVICE)).moveTaskToFront(getTaskId(), 0);
     }
 
     @Override
