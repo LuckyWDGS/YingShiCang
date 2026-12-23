@@ -8,6 +8,7 @@ import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.utils.BackgroundThreads;
+import com.github.catvod.net.NetTrace;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -188,7 +189,8 @@ public final class AiDramaRunner {
                 && !candidate.getKey().isEmpty() && supportedApi(candidate.getApi())).findFirst().orElse(null);
     }
 
-    static boolean supportedApi(String api) {
+    /** The 短剧漫剧 plugin's class, plain or behind its guard. */
+    public static boolean supportedApi(String api) {
         return "csp_AiDj".equals(api) || "csp_AiDjGuard".equals(api);
     }
     private static String signature(Site site) {
@@ -223,7 +225,7 @@ public final class AiDramaRunner {
     /** false loads the first/next page, true retries the failed page without advancing it. */
     public synchronized void load(boolean retry, Consumer<Batch> callback) {
         if (closed || busy) return;
-        failure = "";
+        failure = network = ""; unanswered = false;
         if (site == null) { failure = NO_SITE; failed = true; publish(null, true, callback); return; }
         if (!current()) { failure = "config_changed"; failed = true; publish(null, true, callback); return; }
         boolean metadataOnly = retry && metadataFailed && !failed && !pages.items().isEmpty();
@@ -238,6 +240,17 @@ public final class AiDramaRunner {
         } catch (RuntimeException unavailable) { busy = false; failed = true; publish(work, true, callback); }
     }
     private void run(Work work, Consumer<Batch> callback) {
+        // What the requests came to that were made meanwhile, for the log: a round that only says TimeoutException does
+        // not tell a server that gives no answer from a plugin that never asked (2026-12-22).
+        NetTrace.Recording recording = NetTrace.begin();
+        try {
+            runRound(work, callback, recording);
+        } finally {
+            recording.end();
+        }
+    }
+
+    private void runRound(Work work, Consumer<Batch> callback, NetTrace.Recording recording) {
         Outcome outcome;
         try {
             String selection = work.state == null ? savedState : work.state.serialize();
@@ -277,6 +290,7 @@ public final class AiDramaRunner {
                 AiDramaCatalog.State nativeState = restored(nativeMetadata, selection);
                 if (nativeStateEligible(selection, signature, nativeMetadata)) {
                     outcome = cold(work, callback, nativeMetadata, nativeState, selection);
+                    if (outcome.failed) network = recording.end();
                     Outcome completed = outcome;
                     App.post(() -> apply(work, completed, callback));
                     return;
@@ -299,7 +313,8 @@ public final class AiDramaRunner {
             outcome = new Outcome(metadata, requested, page, false, !metadata.complete());
         } catch (Exception error) {
             if (error instanceof InterruptedException) Thread.currentThread().interrupt();
-            failure = reason(error);
+            noteFailure(error);
+            network = recording.end();
             work.cancel(); outcome = new Outcome(null, null, null,
                     !work.pageAccepted && !work.metadataOnly, !work.metadataAccepted);
         }
@@ -310,17 +325,51 @@ public final class AiDramaRunner {
     // The last failed round's cause (exception classes and fixed keywords only), for diagnostics.
     /** {@link #failure()} when the configuration has no 短剧漫剧 source at all. */
     public static final String NO_SITE = "no_site";
-    private volatile String failure = "";
+    private volatile String failure = "", network = "";
+    private volatile boolean unanswered;
 
     public String failure() {
         return failure;
     }
 
+    /** The last failed round's requests, as NetTrace sums them up (host families, times and outcomes only). */
+    public String network() {
+        return network;
+    }
+
+    /** The last round failed because the source gave no answer, not because of the answer it gave. */
+    public boolean unanswered() {
+        return unanswered;
+    }
+
+    private void noteFailure(Throwable error) {
+        failure = reason(error);
+        unanswered = unanswered(error);
+    }
+
+    /**
+     * Out of reach (no such host, no connection), or nothing by the time the round was over. A request's failure that
+     * the plugin kept to itself is among the suppressed ones (WaitLimit), and a request fails for want of an answer only.
+     */
+    static boolean unanswered(Throwable error) {
+        for (int depth = 0; error != null && depth < 8; depth++, error = error.getCause()) {
+            if (silent(error)) return true;
+            for (Throwable kept : error.getSuppressed()) if (kept instanceof java.io.IOException) return true;
+        }
+        return false;
+    }
+
+    private static boolean silent(Throwable error) {
+        return error instanceof java.util.concurrent.TimeoutException || error instanceof java.io.InterruptedIOException
+                || error instanceof java.net.SocketException || error instanceof java.net.UnknownHostException
+                || error instanceof javax.net.ssl.SSLException;
+    }
+
     private static String reason(Throwable error) {
         Throwable root = error;
         for (int i = 0; i < 8 && root.getCause() != null && root.getCause() != root; i++) root = root.getCause();
-        String outcome = com.github.catvod.net.NetTrace.reason(error);
-        return root == error ? outcome : outcome + "<" + com.github.catvod.net.NetTrace.reason(root);
+        String outcome = NetTrace.reason(error);
+        return root == error ? outcome : outcome + "<" + NetTrace.reason(root);
     }
 
     /** Each cold lane is consumed when it finishes, independent of the other lane. */
@@ -372,6 +421,7 @@ public final class AiDramaRunner {
                 } catch (ExecutionException unavailable) {
                     // The topic catalog can still complete and make the filters usable after a page failure.
                     pageFailed = true;
+                    noteFailure(unavailable.getCause() == null ? unavailable : unavailable.getCause());
                 }
             }
         }

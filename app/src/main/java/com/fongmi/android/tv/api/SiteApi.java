@@ -181,18 +181,35 @@ public class SiteApi {
         return cached != null ? cached : withPermit(CRAWLER_INIT_GATE, scope, site::spider);
     }
 
+    /**
+     * How long a request of the 短剧漫剧 plugin may go without an answer. Its first call in a process registers a device at
+     * a server of its own, and its other calls wait behind that. With that request unanswered the shared client's 30
+     * seconds outlast the tab's 15 for a round, so each round queued behind what the one before had left (LDPlayer with
+     * a silent server, 2026-12-22; a phone's log of that day has the same lines). The plugin asks again by itself, three
+     * times a call: that now fits into one round. Its answered calls took 1.8 s at most (120 details and 782 play
+     * addresses in the logs).
+     */
+    private static final int AI_DRAMA_WAIT_MS = 4000;
+
     private static <T> T crawlerCall(Spider spider, String op, Callable<T> operation) throws Exception {
         return crawlerCall(spider, null, op, operation);
     }
 
     /** The call is on the crash trail while it runs: the log names it only once it has returned. */
     private static <T> T crawlerCall(Spider spider, SearchRequestScope scope, String op, Callable<T> operation) throws Exception {
-        long trail = com.fongmi.android.tv.diagnostics.CrashTrail.begin(trailName(spider) + "." + op);
+        String api = trailName(spider);
+        long trail = com.fongmi.android.tv.diagnostics.CrashTrail.begin(api + "." + op);
         try {
-            return gatedCall(spider, scope, operation);
+            return gatedCall(spider, scope, bounded(api, operation));
         } finally {
             com.fongmi.android.tv.diagnostics.CrashTrail.end(trail);
         }
+    }
+
+    /** The call, its requests given up sooner where one without an answer is known to hold the plugin. */
+    static <T> Callable<T> bounded(String api, Callable<T> operation) {
+        return com.fongmi.android.tv.discovery.AiDramaRunner.supportedApi(api)
+                ? () -> com.github.catvod.net.WaitLimit.within(AI_DRAMA_WAIT_MS, operation) : operation;
     }
 
     private static String trailName(Spider spider) {

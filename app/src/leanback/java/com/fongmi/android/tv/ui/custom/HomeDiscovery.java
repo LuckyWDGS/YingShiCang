@@ -18,6 +18,7 @@ import com.fongmi.android.tv.databinding.ActivityHomeBinding;
 import com.fongmi.android.tv.discovery.DiscoveryCatalog;
 import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.discovery.AiDramaCatalog;
+import com.fongmi.android.tv.discovery.AiDramaNotice;
 import com.fongmi.android.tv.discovery.AiDramaRunner;
 import com.fongmi.android.tv.discovery.SourceDiscoveryRunner;
 import com.fongmi.android.tv.discovery.SourceEmptyNotice;
@@ -75,6 +76,8 @@ public final class HomeDiscovery {
     private SourceDiscoveryRunner sourceRunner;
     private final AiDramaRunner.MetadataCache aiDramaCache = new AiDramaRunner.MetadataCache();
     private AiDramaRunner aiDramaRunner;
+    // Shown while the 短剧漫剧 source is asked again after a round without an answer, else empty.
+    private String askingAgain = "";
     private final Map<Integer, SourcePageCursor> providerCursors = new HashMap<>();
     private final DiscoveryScanBudget scanBudget = new DiscoveryScanBudget();
     private final String[] names = {"主页", "热播电影", "热播剧集", "热播综艺", "电影筛选", "电视筛选", "电影榜单", "电视剧榜单", "短剧漫剧"};
@@ -915,6 +918,7 @@ public final class HomeDiscovery {
     private void loadAiDrama(boolean retry, int retryAttempt) {
         if (aiDramaRunner == null) {
             scanBudget.reset();
+            askingAgain = "";
             aiDramaRunner = new AiDramaRunner(client, aiDramaCache, savedAiDrama());
             // A successful metadata cache can restore real choices synchronously.
             // If already expanded, show them before waiting for the page request.
@@ -922,7 +926,7 @@ public final class HomeDiscovery {
         }
         int token = generation;
         busy = true; failed = false; pendingRefresh = false;
-        status("");
+        status(retry ? askingAgain : "");
         int before = items.size();
         beginRound("ai");
         aiDramaRunner.load(retry, batch -> {
@@ -937,7 +941,10 @@ public final class HomeDiscovery {
             render.accept(new ArrayList<>(items));
             binding.recycler.setContentDescription("片单，共" + items.size() + "部");
             more = batch.more();
-            if (!batch.finished()) return;
+            if (!batch.finished()) {
+                if (!askingAgain.isEmpty() && !items.isEmpty()) { askingAgain = ""; status(""); }
+                return;
+            }
             String cause = aiDramaRunner.failure();
             if (AiDramaRunner.NO_SITE.equals(cause)) {
                 // Not a failure to retry: this configuration has no such source. A phone opened the tab on one
@@ -948,18 +955,22 @@ public final class HomeDiscovery {
                 status("当前配置没有短剧漫剧片源");
                 return;
             }
-            logRound(before, batch.failed() ? "failed" + (cause.isEmpty() ? "" : ":" + cause) : batch.metadataFailed() ? "metadata_failed" : null);
+            logRound(before, batch.failed() ? "failed" + (cause.isEmpty() ? "" : ":" + cause) + (aiDramaRunner.network().isEmpty() ? "" : " " + aiDramaRunner.network())
+                    : batch.metadataFailed() ? "metadata_failed" : null);
             busy = false; failed = batch.failed() || batch.metadataFailed();
+            boolean unanswered = batch.failed() && items.isEmpty() && aiDramaRunner.unanswered();
+            askingAgain = AiDramaNotice.retrying(unanswered);
             if (failed) scheduleAutoRetry(token, retryAttempt, () -> loadAiDrama(true, retryAttempt + 1));
             else cancelAutoRetry();
             scanBudget.accept(before, items.size(), more);
             boolean scanMore = more && !failed && !scanBudget.paused();
-            String message = batch.failed() ? items.isEmpty() ? "短剧漫剧加载失败" : "加载更多失败，已保留当前片单"
+            String message = batch.failed() ? items.isEmpty() ? AiDramaNotice.failed(unanswered) : "加载更多失败，已保留当前片单"
                     : batch.metadataFailed() ? items.isEmpty() ? "题材筛选加载失败" : "题材筛选加载失败，已保留当前片单"
                     : items.isEmpty() ? more ? "暂未找到符合条件的短剧漫剧" : "暂无符合条件的短剧漫剧" : "";
             // A failure that will be retried automatically stays silent: showing it for the
-            // ~0.7s backoff only flashed "加载失败" before the retry cleared it.
-            if (failed && autoRetry != null) status("");
+            // ~0.7s backoff only flashed "加载失败" before the retry cleared it. One without an answer
+            // may take its whole time again, and says so.
+            if (failed && autoRetry != null) status(askingAgain);
             else outcome(scanMore && items.isEmpty() ? "" : message,
                     () -> loadAiDrama(true, 0), () -> loadAiDrama(false, 0));
             if (scanMore) binding.recycler.post(() -> {
