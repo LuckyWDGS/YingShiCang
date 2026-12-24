@@ -79,9 +79,8 @@ public class EpisodeGridView extends RecyclerView {
     public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
         if (code != KeyEvent.KEYCODE_DPAD_DOWN && code != KeyEvent.KEYCODE_DPAD_UP) return super.dispatchKeyEvent(event);
-        View item = getFocusedChild() == null ? null : findContainingItemView(getFocusedChild());
         int count = getAdapter() == null ? 0 : getAdapter().getItemCount();
-        int from = pendingFocus != NO_POSITION ? pendingFocus : item == null ? NO_POSITION : getChildAdapterPosition(item);
+        int from = getFocusedPosition();
         if (from == NO_POSITION || from >= count) return super.dispatchKeyEvent(event);
         boolean down = code == KeyEvent.KEYCODE_DPAD_DOWN;
         held = event.getRepeatCount() > 0;
@@ -92,6 +91,13 @@ public class EpisodeGridView extends RecyclerView {
         focusPosition(target);
         playSoundEffect(SoundEffectConstants.getContantForFocusDirection(down ? FOCUS_DOWN : FOCUS_UP));
         return true;
+    }
+
+    /** The place of the card the remote is on, or on its way to; NO_POSITION when the grid does not have the remote. */
+    public int getFocusedPosition() {
+        if (pendingFocus != NO_POSITION) return pendingFocus;
+        View item = getFocusedChild() == null ? null : findContainingItemView(getFocusedChild());
+        return item == null ? NO_POSITION : getChildAdapterPosition(item);
     }
 
     /**

@@ -825,8 +825,10 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void onItemClick(Episode item) {
-        if (shouldEnterFullscreen(item)) return;
-        mVod.selectEpisode(item);
+        boolean entered = shouldEnterFullscreen(item);
+        // The playing episode pressed while its failure shows: asked again, as the failure says (user 2026-12-23).
+        boolean retried = item.isSelected() && mVod.retryShownFailure();
+        if (!entered && !retried) mVod.selectEpisode(item);
     }
 
     @Override

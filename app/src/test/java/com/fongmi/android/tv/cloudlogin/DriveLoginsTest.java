@@ -169,6 +169,33 @@ public class DriveLoginsTest {
         DriveLogins.setScanned(null);
     }
 
+    @Test public void anOnlyLineSaysItsDriveInShort() {
+        DriveLogins.setScanned(Set.of("quark")::contains);
+        assertEquals("夸克✓", DriveLogins.onlyDrive(lines("夸父原1")));
+        // Not scanned in: the drive without the mark.
+        assertEquals("UC", DriveLogins.onlyDrive(lines("优汐智1")));
+        assertEquals("百度", DriveLogins.onlyDrive(lines("嘟嘟无限2")));
+        assertEquals("阿里", DriveLogins.onlyDrive(lines("阿狸原画")));
+        // Only the four drives that can carry the mark; family() takes 线路123 for 123 云盘.
+        for (String name : List.of("线路一", "线路123", "115网盘", "天翼云盘", "Alist")) assertEquals(name, "", DriveLogins.onlyDrive(lines(name)));
+        assertEquals("", DriveLogins.onlyDrive(lines()));
+        assertEquals("several lines have their row", "", DriveLogins.onlyDrive(lines("夸父原1", "夸父原2")));
+        DriveLogins.setScanned(null);
+    }
+
+    @Test public void theOnlyLinesMarkGoesAndComesAsItsChipsWould() {
+        // Refused and playing again are told while nothing counts as scanned: the tally of failures is not kept then.
+        DriveLogins.setScanned(NONE);
+        DriveLogins.failed("夸父原1", new Exception("还没有配置夸克 Cookie，请先去配置中心登录夸克"));
+        DriveLogins.setScanned(Set.of("quark")::contains);
+        assertEquals("夸克", DriveLogins.onlyDrive(lines("夸父原1")));
+        DriveLogins.setScanned(NONE);
+        DriveLogins.played("夸父原1", true);
+        DriveLogins.setScanned(Set.of("quark")::contains);
+        assertEquals("夸克✓", DriveLogins.onlyDrive(lines("夸父原1")));
+        DriveLogins.setScanned(null);
+    }
+
     @Test public void theSourcesWordsLoseTagsAndAddresses() {
         assertEquals("请先登录 …", DriveLogins.readable("[quark] (auth)\n请先登录   https://example.com/login?x=1"));
         assertEquals(61, DriveLogins.readable("请先登录" + "啊".repeat(80)).length());
