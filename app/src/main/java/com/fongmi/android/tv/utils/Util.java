@@ -69,7 +69,8 @@ public class Util {
     }
 
     /**
-     * The one of its siblings that the window gives the focus to when it opens and nothing has it, and with the first key after a touch.
+     * The one of its siblings that the window gives the focus to when it opens and nothing has it, and, from Android 9 on, with the first
+     * key after a touch.
      * For a window about to open requestFocus() alone will not do: a view that is in no window yet is refused in touch mode, and from
      * Android 14 on wherever the firmware's default is touch mode (not a TV's).
      */

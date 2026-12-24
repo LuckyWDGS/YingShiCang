@@ -103,6 +103,11 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
         selectedIndex = current;
     }
 
+    /** Whether the card at this place is the one drawn as playing; after another episode was chosen, still the one before. */
+    public boolean isDrawnPlaying(int place) {
+        return place != RecyclerView.NO_POSITION && place == selectedIndex;
+    }
+
     private int findSelected() {
         for (int i = 0; i < mItems.size(); i++) if (mItems.get(i).isSelected()) return i;
         return RecyclerView.NO_POSITION;

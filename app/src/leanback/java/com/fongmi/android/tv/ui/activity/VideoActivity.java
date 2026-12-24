@@ -781,9 +781,26 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void renderEpisodeSelection(Episode item) {
         followPlayingRange();
+        boolean browsing = isBrowsingEpisodes();
         mBinding.episode.post(mEpisodeAdapter::refreshSelection);
-        // The playing card is scrolled to only when it is among the cards on screen.
-        if (mEpisodeAdapter.getPlayingRange() == mEpisodeAdapter.getRange()) mBinding.episode.setSelectedPosition(mEpisodeAdapter.getPosition());
+        // The playing card is scrolled to only when it is among the cards on screen, and not from under the remote.
+        if (!browsing && mEpisodeAdapter.getPlayingRange() == mEpisodeAdapter.getRange()) mBinding.episode.setSelectedPosition(mEpisodeAdapter.getPosition());
+    }
+
+    private boolean mBrowsingEpisodes;
+
+    /**
+     * Whether the remote is on a card other than the playing one: the user is looking around, and a retry, which says
+     * nothing, took the remote back to the playing card (found in review, 2026-12-23). From the playing card it goes
+     * along when playback moves on. Between putting the cards in anew and their layout no card has a place: what held
+     * before holds.
+     */
+    private boolean isBrowsingEpisodes() {
+        if (!mBinding.episode.hasPendingAdapterUpdates()) {
+            int place = mBinding.episode.getFocusedPosition();
+            mBrowsingEpisodes = place != RecyclerView.NO_POSITION && !mEpisodeAdapter.isDrawnPlaying(place);
+        }
+        return mBrowsingEpisodes && mBinding.episode.hasFocus();
     }
 
     /**
@@ -991,6 +1008,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         // and on its episode (user 2026-12-23): putting the cards in anew takes it off, and it fell to the preview.
         // Asked before that, afterwards the card has no place.
         int browsing = mBinding.episode.hasFocus() || mBinding.range.hasFocus() ? mEpisodeAdapter.getRange() : -1;
+        isBrowsingEpisodes();
         int place = mBinding.episode.getFocusedPosition();
         Episode focused = mEpisodeAdapter.get(place);
         mEpisodeAdapter.setColumnCount(columns);

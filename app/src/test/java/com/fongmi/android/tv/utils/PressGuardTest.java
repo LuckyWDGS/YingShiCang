@@ -98,6 +98,19 @@ public class PressGuardTest {
         assertFalse(up(OK, 1000));
         guard.arm(OK, 1000);
         assertFalse(guard.drops(DOWN, true, 3, 1010));
-        assertFalse(up(OK, 1020));
+        assertFalse(up(DOWN, 1020));
+    }
+
+    /** Down, down, up, up: the second release has no press of its own since the first one opened the panel. */
+    @Test
+    public void ofTwoPressesThatOverlapTheSecondIsDropped() {
+        assertFalse(down(MENU, 900));
+        assertFalse(down(MENU, 930));
+        assertFalse(up(MENU, 1000));
+        guard.arm(MENU, 1000);
+        assertTrue(up(MENU, 1030));
+        // The next one is whole again.
+        assertFalse(down(MENU, 1500));
+        assertFalse(up(MENU, 1550));
     }
 }
