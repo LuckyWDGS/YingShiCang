@@ -74,6 +74,7 @@ import com.fongmi.android.tv.ui.adapter.FlagAdapter;
 import com.fongmi.android.tv.ui.adapter.QuickAdapter;
 import com.fongmi.android.tv.ui.custom.CustomKeyDownVod;
 import com.fongmi.android.tv.ui.custom.CustomMovement;
+import com.fongmi.android.tv.ui.custom.EpisodeGridView;
 import com.fongmi.android.tv.ui.episode.DetailRows;
 import com.fongmi.android.tv.ui.episode.EpisodeRanges;
 import com.fongmi.android.tv.ui.dialog.ChapterDialog;
@@ -748,15 +749,19 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     /**
      * The space above the cards parts them from the row over them. With one line and no ranges there is no such
      * row, only the preview, which keeps a distance of its own: 6dp less there make the fifth row of cards whole
-     * on a TV (it had 265dp of 271; user 2026-12-23).
+     * on a TV (it had 265dp of 271; user 2026-12-23). The gap under the last row, empty and part of every row to
+     * the grid, then reaches below the section: without that the remote on the fifth row pushed the first one up.
      */
     private void spaceCards() {
         boolean row = isVisible(mBinding.flag) || isVisible(mBinding.range);
-        ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) mBinding.episodeSection.getLayoutParams();
+        ViewGroup.MarginLayoutParams section = (ViewGroup.MarginLayoutParams) mBinding.episodeSection.getLayoutParams();
         int top = row ? mCardsTop : mCardsTop - ResUtil.dp2px(6);
-        if (params.topMargin == top) return;
-        params.topMargin = top;
-        mBinding.episodeSection.setLayoutParams(params);
+        if (section.topMargin == top) return;
+        section.topMargin = top;
+        mBinding.episodeSection.setLayoutParams(section);
+        ViewGroup.MarginLayoutParams grid = (ViewGroup.MarginLayoutParams) mBinding.episode.getLayoutParams();
+        grid.bottomMargin = row ? 0 : -ResUtil.dp2px(EpisodeGridView.GAP);
+        mBinding.episode.setLayoutParams(grid);
     }
 
     @Override
