@@ -106,7 +106,8 @@ public class History implements Diffable<History> {
         return findByName(VodConfig.getCid(), name);
     }
 
-    private static List<History> findByName(int cid, String name) {
+    /** The rows of this title, the one watched last first. */
+    public static List<History> findByName(int cid, String name) {
         try {
             return AppDatabase.get().getHistoryDao().findByName(cid, name);
         } catch (Exception e) {

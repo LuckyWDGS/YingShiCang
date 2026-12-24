@@ -41,6 +41,14 @@ public class VodHistoryPolicy {
         return history;
     }
 
+    /** The episode a title is opened for: the one asked for, its row's, or without a row here the one last watched on another source. */
+    public String wanted(String key, int cid, String mark, String name) {
+        if (!TextUtils.isEmpty(mark)) return mark;
+        History history = History.find(cid, key);
+        if (history == null) history = History.findByName(cid, name).stream().findFirst().orElse(null);
+        return history == null ? "" : history.getVodRemarks();
+    }
+
     private History create(String key, int cid, Vod item) {
         History history = new History();
         history.setKey(key);

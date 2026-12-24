@@ -164,6 +164,7 @@ public class VodPlaybackController {
     public void requestDetail() {
         // Another title or source: whatever the last one was waiting for no longer applies.
         cachedDetail = false;
+        copyAside = null;
         deferredFailure = null;
         deferredError = null;
         // After the wait: a result is checked against the revision of the configuration it was asked under.
@@ -196,6 +197,8 @@ public class VodPlaybackController {
     // answer has not come yet. A play address that fails meanwhile waits for it (deferredFailure) rather
     // than counting against the line: the source may need its detail asked first.
     private boolean cachedDetail;
+    // The kept copy while the source itself is asked first (isShort): what there is when that has nothing usable to say.
+    private Vod copyAside;
     private PlaybackResult<VodPlayRequest> deferredFailure;
     private String deferredError;
     private boolean deferredRefused;
@@ -219,6 +222,11 @@ public class VodPlaybackController {
             return;
         }
         Result result = detail.result();
+        if (detail.cached() && isShort(result.getVod())) {
+            copyAside = result.getVod();
+            dataSource.freshDetail(host.getVodKey(), host.getVodId());
+            return;
+        }
         if (detail.cached()) {
             cachedDetail = true;
             deferredFailure = null;
@@ -229,12 +237,36 @@ public class VodPlaybackController {
             freshAfterCached(result);
             return;
         }
-        if (result.getList().isEmpty() || !ResourceHealth.hasPlayableEntry(result.getVod())) detailEmpty(result.hasMsg());
+        boolean usable = !result.getList().isEmpty() && ResourceHealth.hasPlayableEntry(result.getVod());
+        Vod copy = copyAside;
+        copyAside = null;
+        if (copy != null) DiagnosticLog.write(App.get(), "vod_detail_fresh", "usable=" + usable + " retry=false");
+        if (copy != null && !usable) {
+            detailLoaded(copy);
+            return;
+        }
+        if (!usable) detailEmpty(result.hasMsg());
         else {
             detailAt = clock.getAsLong();
             detailLoaded(result.getVod());
         }
         host.showDetailMessage(result.getMsg());
+    }
+
+    /**
+     * The kept copy lacks the episode the title is opened for. It is up to three days old, and a series still running has
+     * grown since: taken for the source's word it had this source passed over, or played the closest episode, or the first
+     * one when the title had been watched further on another source (2026-12-24, found in review). The source is asked
+     * instead, as if nothing had been kept. Not on the way back to the first source (settling): that one has just said
+     * itself that it has no such episode, and its closest is what is wanted.
+     */
+    private boolean isShort(Vod copy) {
+        if (settling != null) return false;
+        copy.checkName(host.getVodName());
+        String wanted = carry != null ? carry.remarks() : historyPolicy.wanted(host.getHistoryKey(), getConfigId(), host.getVodMark(), copy.getName());
+        for (Flag flag : copy.getFlags()) if (!flag.lacks(wanted)) return false;
+        DiagnosticLog.write(App.get(), "vod_detail_short", "number=" + Util.getNumber(wanted) + " lines=" + copy.getFlags().size());
+        return true;
     }
 
     /**
