@@ -164,7 +164,9 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         mBinding.title.setListener(this);
         mBinding.recycler.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override public void onScrolled(@NonNull RecyclerView recycler, int dx, int dy) {
-                if (dy > 0 && discovery != null) recycler.post(() -> discovery.cardsScrolled());
+                if (dy <= 0 || discovery == null) return;
+                discovery.cardsScrolled();
+                recycler.post(discovery::loadNearEnd);
             }
         });
     }
@@ -323,7 +325,8 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
     private void setFocus() {
         mBinding.title.setSelected(true);
         App.post(() -> mBinding.title.setFocusable(true), 500);
-        if (mInitialFocus && !mBinding.recycler.isInTouchMode()) mBinding.recycler.requestFocus();
+        // Not from a tab the user has gone to meanwhile, and out of its open filter panel, into the cards behind it.
+        if (mInitialFocus && !mBinding.recycler.isInTouchMode() && (discovery == null || discovery.isHome())) mBinding.recycler.requestFocus();
         mInitialFocus = false;
     }
 
@@ -715,7 +718,7 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         // MENU opens the filters of a tab that has some (user 2026-12-23), the source list on 主页 and in 历史. A long
         // press that the system takes for itself ends in a cancelled release.
         if (KeyUtil.isMenuKey(event) && !event.isCanceled() && (discovery == null || !discovery.menu())) showDialog();
-        if (discovery != null && discovery.upFromCards(event)) return true;
+        if (discovery != null && (discovery.upFromCards(event) || discovery.downFromTab(event))) return true;
         // Down from the title lands on the open tab (主页 where the title shows), not the first card (user 2026-10-25).
         if (KeyUtil.isActionDown(event) && KeyUtil.isDownKey(event) && getCurrentFocus() == mBinding.title && discovery != null) {
             discovery.focusCurrentTab();

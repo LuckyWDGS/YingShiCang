@@ -18,7 +18,9 @@ public class JarArtifactTest {
     @Rule public TemporaryFolder temp = new TemporaryFolder();
     private void jar(File file) throws IOException {
         try(var out=new ZipOutputStream(Files.newOutputStream(file.toPath()))) {
-            out.putNextEntry(new ZipEntry("classes.dex"));out.write(new byte[]{1,2,3});out.closeEntry();
+            // An entry without a time takes the present one, to two seconds: every now and then the same package came out as two.
+            ZipEntry entry=new ZipEntry("classes.dex");entry.setTime(0);
+            out.putNextEntry(entry);out.write(new byte[]{1,2,3});out.closeEntry();
         }
     }
     private File target(){ return new File(temp.getRoot(),"source.jar"); }

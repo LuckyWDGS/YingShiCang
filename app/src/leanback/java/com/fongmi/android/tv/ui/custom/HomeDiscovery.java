@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.View;
@@ -173,14 +174,20 @@ public final class HomeDiscovery {
         // lit 短剧漫剧 and then jumped to 主页). OK on the open tab still toggles filters.
         binding.categories.getViewTreeObserver().addOnGlobalFocusChangeListener((oldFocus, newFocus) -> {
             binding.categories.removeCallbacks(focusSelect);
-            binding.categories.removeCallbacks(optionSelect);
             tabPending = false;
+            leaveOption();
             Notify.withdraw();
             if (panelOpen()) updatePanelHint();
             if (inCards(newFocus)) settleCards();
             if (newFocus == null || oldFocus == null || newFocus.isInTouchMode() || parkingFocus) return;
             if (!tabs.contains(newFocus)) { followOptionFocus(oldFocus, newFocus); return; }
             if (tabs.indexOf(newFocus) != active) tabPending = binding.categories.postDelayed(focusSelect, FOCUS_SELECT_MS);
+        });
+        // Android 7 has no default focus (updateOptionSelections): with the panel opened by a finger or an air mouse, a
+        // remote's first key went to 主页.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) binding.categories.getViewTreeObserver().addOnTouchModeChangeListener(touch -> {
+            TextView option = touch || !panelOpen() || binding.filterPanel.hasFocus() ? null : firstOption();
+            if (option != null) option.requestFocus();
         });
         select(0);
     }
@@ -261,6 +268,18 @@ public final class HomeDiscovery {
 
     private final Runnable optionSelect = this::selectFocusedOption;
 
+    // The remote has moved to an option that is taken when its 250ms are over.
+    private boolean optionPending;
+
+    private void takeOptionLater() {
+        optionPending = binding.categories.postDelayed(optionSelect, FOCUS_SELECT_MS);
+    }
+
+    private void leaveOption() {
+        binding.categories.removeCallbacks(optionSelect);
+        optionPending = false;
+    }
+
     private FilterRow optionRow(View view) {
         for (FilterRow row : options.values()) if (row.chips.contains(view)) return row;
         return null;
@@ -289,7 +308,7 @@ public final class HomeDiscovery {
     private void followOptionFocus(View oldFocus, View newFocus) {
         FilterRow row = optionRow(newFocus);
         if (row == null || newFocus.isSelected()) return;
-        if (row.chips.contains(oldFocus)) { binding.categories.postDelayed(optionSelect, FOCUS_SELECT_MS); return; }
+        if (row.chips.contains(oldFocus)) { takeOptionLater(); return; }
         TextView selected = row.selected();
         if (selected != null) binding.categories.post(() -> { if (newFocus.isFocused()) selected.requestFocus(); });
     }
@@ -301,10 +320,17 @@ public final class HomeDiscovery {
      */
     private boolean optionKey(View view, int key, KeyEvent event) {
         if (KeyUtil.isEnterKey(event)) {
-            // The press is the view's own business; a release that did not start here is nobody's.
+            // The press is the view's own business, but from here on the release takes the option. Were the 250ms to end
+            // first, a new type of 短剧漫剧 would build the rows anew and the release would find a view that was never
+            // pressed: the choice changed and the panel stayed open (2026-12-23).
+            if (event.getAction() == KeyEvent.ACTION_DOWN) leaveOption();
+            // A release that did not start here is nobody's.
             if (event.getAction() != KeyEvent.ACTION_UP || !view.isPressed()) return false;
             view.setPressed(false);
-            if (event.isCanceled()) return true;
+            if (event.isCanceled()) {
+                if (!view.isSelected()) takeOptionLater();
+                return true;
+            }
             view.performClick();
             closeFilters();
             guardKey();
@@ -313,8 +339,9 @@ public final class HomeDiscovery {
         if (key != KeyEvent.KEYCODE_DPAD_UP && key != KeyEvent.KEYCODE_DPAD_DOWN) return false;
         boolean up = key == KeyEvent.KEYCODE_DPAD_UP;
         // The row below 类型 is that of the type in force: a Down before the 250ms are over takes the type first, or it
-        // would lead into the forms of the one before (2026-12-23).
-        if (!up && event.getAction() == KeyEvent.ACTION_DOWN && formNote != null && !view.isSelected()
+        // would lead into the forms of the one before (2026-12-23). Only then: a type given back for want of cards keeps
+        // the focus, and a Down from it must not ask for it again.
+        if (!up && event.getAction() == KeyEvent.ACTION_DOWN && optionPending && formNote != null
                 && optionRow(view) == options.get(FilterRows.TYPE)) view.callOnClick();
         List<FilterRow> rows = shownRows();
         int index = rows.indexOf(optionRow(view));
@@ -338,6 +365,7 @@ public final class HomeDiscovery {
     }
 
     private void selectFocusedOption() {
+        optionPending = false;
         View focused = binding.filterPanel.findFocus();
         if (optionRow(focused) != null && !focused.isSelected() && activeScreen) focused.performClick();
     }
@@ -349,6 +377,17 @@ public final class HomeDiscovery {
         tabPending = false;
         int index = tabs.indexOf(binding.categories.findFocus());
         if (index >= 0 && index != active && activeScreen) select(index);
+    }
+
+    /**
+     * Down on a tab the focus has only just reached, its 250ms still running: that tab is meant, as with MENU. The key
+     * led into the cards of the tab before, which then stayed open, also with the panel over them (2026-12-23).
+     */
+    public boolean downFromTab(KeyEvent event) {
+        if (!tabPending || !KeyUtil.isActionDown(event) || !KeyUtil.isDownKey(event)) return false;
+        binding.categories.removeCallbacks(focusSelect);
+        selectFocusedTab();
+        return true;
     }
 
     /**
@@ -440,9 +479,12 @@ public final class HomeDiscovery {
         return rows;
     }
 
-    /** Takes over what the last finished round found. Only called with the panel closed. */
+    /**
+     * Takes over what the last finished round found, and drops a choice that was listed only for being in force and no
+     * longer is. Only called with the panel closed.
+     */
     private void adoptReach() {
-        if (!isSourceFilter() || reach.get(active) == shownReach.get(active)) return;
+        if (!isSourceFilter()) return;
         shownReach.put(active, reach.get(active));
         sourceGroups.remove(active);
     }
@@ -562,7 +604,8 @@ public final class HomeDiscovery {
 
     private void select(int index) {
         if (active == index && index > 0 && index < names.length) {
-            if (toggleFilters(null, false)) guardKey();
+            // A finger's tap comes with no key to guard.
+            if (toggleFilters(null, false) && !binding.categories.isInTouchMode()) guardKey();
             return;
         }
         Notify.withdraw();
@@ -643,10 +686,10 @@ public final class HomeDiscovery {
     }
 
     private void updateTabs() {
-        boolean expanded = panelOpen(), rows = canFilter();
+        boolean open = panelOpen(), rows = canFilter();
         for (int i = 0; i < tabs.size(); i++) {
             TextView tab = tabs.get(i);
-            boolean filterable = i == active && rows;
+            boolean filterable = i == active && rows, expanded = filterable && open;
             tab.setSelected(i == active);
             // Every change below relays the tab out; on a slow TV re-applying all of it to nine tabs on
             // each switch was part of the lag (2026-10-25), so only a changed state is applied.
@@ -664,7 +707,7 @@ public final class HomeDiscovery {
             }
             // Same size open or closed, up or down, filterable or not; only visibility and direction change.
             Drawable indicator = androidx.core.content.ContextCompat.getDrawable(activity,
-                    filterable && expanded ? R.drawable.home_filter_chevron_up : R.drawable.home_filter_chevron_down).mutate();
+                    expanded ? R.drawable.home_filter_chevron_up : R.drawable.home_filter_chevron_down).mutate();
             int size = ResUtil.dp2px(FILTER_INDICATOR_DP);
             indicator.setBounds(0, 0, size, size);
             indicator.setAlpha(filterable ? 255 : 0);
@@ -734,7 +777,7 @@ public final class HomeDiscovery {
      * force in the first row (user 2026-12-23); a finger needs no focus. False when there is nothing to filter by (yet).
      */
     private boolean toggleFilters(View card, boolean menu) {
-        if (panelOpen()) return closeFilters();
+        if (panelOpen()) return closeFilters(menu);
         if (!canFilter()) return false;
         preferences.edit().putBoolean(HINT_USED, true).apply();
         Notify.withdraw();
@@ -756,9 +799,10 @@ public final class HomeDiscovery {
         return true;
     }
 
-    /** The film a view among the cards shows, null for any other view. */
+    /** The film a view among the cards shows, null for any other view and for a card already taken out of the list. */
     private Object cardItem(View view) {
-        return view != null && binding.recycler.findContainingViewHolder(view) instanceof ItemBridgeAdapter.ViewHolder holder ? holder.getItem() : null;
+        return view != null && binding.recycler.findContainingViewHolder(view) instanceof ItemBridgeAdapter.ViewHolder holder
+                && holder.getBindingAdapterPosition() != androidx.recyclerview.widget.RecyclerView.NO_POSITION ? holder.getItem() : null;
     }
 
     // One press on some remotes arrives as two, and the second would undo the first or open the film under the panel.
@@ -790,7 +834,8 @@ public final class HomeDiscovery {
 
     /** Once the cards are there, with the remote still on the tab or, by touch, the cards not yet moved: how to open the panel. */
     private void offerHint() {
-        if (hintSaid || !activeScreen || items.isEmpty() || panelOpen() || !canFilter()) return;
+        // While Home starts the cards can be there without being seen yet.
+        if (hintSaid || !activeScreen || items.isEmpty() || !binding.recycler.isShown() || panelOpen() || !canFilter()) return;
         boolean touch = binding.categories.isInTouchMode();
         if (touch ? binding.recycler.canScrollVertically(-1) : !tabs.get(active).isFocused()) return;
         int count = preferences.getInt(HINT_COUNT, 0);
@@ -834,8 +879,15 @@ public final class HomeDiscovery {
      * back to that card, if it still shows the same film; else to the open tab, from where Down leads into the list.
      */
     public boolean closeFilters() {
+        return closeFilters(false);
+    }
+
+    /** menu: MENU is a remote's key also when a finger opened the panel, and leaves the focus somewhere; a finger needs none. */
+    private boolean closeFilters(boolean menu) {
         if (!panelOpen()) return false;
-        if (!binding.filterPanel.isInTouchMode()) {
+        boolean touch = binding.filterPanel.isInTouchMode();
+        if (touch && menu) tabs.get(active).requestFocusFromTouch();
+        else if (!touch) {
             boolean same = returnItem != null && returnGeneration == generation && returnItem == cardItem(returnCard);
             if (!same || !returnCard.requestFocus()) focusCurrentTab();
         }
@@ -1024,9 +1076,10 @@ public final class HomeDiscovery {
     private void rebuildFiltersPreservingFocus() {
         String focusKey = null;
         Object focusValue = null;
+        boolean pending = optionPending, pressed = false;
         for (var group : options.entrySet()) for (TextView view : group.getValue().chips) {
             if (!view.hasFocus() || view.isInTouchMode()) continue;
-            focusKey = group.getKey(); focusValue = view.getTag();
+            focusKey = group.getKey(); focusValue = view.getTag(); pressed = view.isPressed();
         }
         // Hold the focus on the tab meanwhile: the rows it stands in are about to go.
         if (focusKey != null) focusCurrentTab();
@@ -1039,8 +1092,9 @@ public final class HomeDiscovery {
         if (target == null) return;
         parkingFocus = true;
         try { target.requestFocus(); } finally { parkingFocus = false; }
-        // The remote had only just reached this option: it is still taken after its pause.
-        if (!target.isSelected()) binding.categories.postDelayed(optionSelect, FOCUS_SELECT_MS);
+        // The remote had only just reached this option: it is still taken after its pause, or by the release of OK.
+        if (pending && !target.isSelected()) takeOptionLater();
+        target.setPressed(pressed);
     }
 
     /** After a change of the choices or of the rows themselves: the open panel, or only the arrow on the tab. */
@@ -1423,14 +1477,17 @@ public final class HomeDiscovery {
         try { target.requestFocus(); } finally { parkingFocus = false; }
     }
 
-    /** The cards were scrolled down: the user is looking at them (touch scrolling moves no focus). */
+    /**
+     * The cards were scrolled down: the user is looking at them (touch scrolling moves no focus). Said at once: a batch
+     * already on its way to the screen would otherwise still have been laid out anew. What may change the list,
+     * loadNearEnd, has to wait until the scroll is over with.
+     */
     public void cardsScrolled() {
         settleCards();
         Notify.withdraw();
-        loadNearEnd();
     }
 
-    private void loadNearEnd() {
+    public void loadNearEnd() {
         if (!activeScreen || busy || scanBudget.paused() || (failed && !isSourceFilter()) || pendingRefresh || !more || isHistory() || items.isEmpty()
                 || panelOpen()) return;
         var layout = (androidx.recyclerview.widget.GridLayoutManager) binding.recycler.getLayoutManager();

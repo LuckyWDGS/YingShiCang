@@ -614,7 +614,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void stopPlaybackForRefresh() {
         cancelPendingSeek();
-        dropRewind();
+        dropHold();
         player().stop();
         player().clear();
         mClock.setCallback(null);
@@ -628,7 +628,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void resetPlaybackForError(String msg) {
         cancelPendingSeek();
-        dropRewind();
+        dropHold();
         PlaybackReset.afterError(player(), () -> mClock.setCallback(null));
         showError(msg);
     }
@@ -636,6 +636,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void resetPlaybackForLogin(com.fongmi.android.tv.cloudlogin.DriveLogins.Notice notice) {
         cancelPendingSeek();
+        dropHold();
         PlaybackReset.afterError(player(), () -> mClock.setCallback(null));
         showLogin(notice);
         renderSite();
@@ -741,9 +742,10 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private void renderSite() {
         setText(mBinding.site, R.string.detail_site, getSite().getName());
         String drive = mFlagAdapter.getOnlyDrive();
-        mBinding.siteDrive.setText(" · " + drive);
+        boolean named = isVisible(mBinding.site);
+        mBinding.siteDrive.setText(named ? " · " + drive : drive);
         mBinding.siteDrive.setVisibility(drive.isEmpty() ? View.GONE : View.VISIBLE);
-        mBinding.siteCell.setVisibility(mBinding.site.getVisibility());
+        mBinding.siteCell.setVisibility(named || !drive.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
     /**
@@ -994,7 +996,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mEpisodeAdapter.setColumnCount(columns);
         mBinding.episode.setColumnCount(columns);
         mEpisodeAdapter.addAll(items);
-        if (browsing >= 0) mEpisodeAdapter.showRange(browsing);
+        int own = focused == null ? -1 : mEpisodeAdapter.rangeOf(focused);
+        if (browsing >= 0) mEpisodeAdapter.showRange(own >= 0 ? own : browsing);
         renderRanges();
         if (focused != null) mBinding.episode.focusAfterLayout(mEpisodeAdapter.placeOf(focused, place));
         setR2Callback();
@@ -1689,6 +1692,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private void showError(String text) {
         PlaybackAction.hideSpeedHint(mBinding.widget.message);
         errorLook(false, text.length());
+        // The bubble of a seek lies over this text, and nothing took it away any more once the film was given up.
+        hideCenter();
         mBinding.widget.error.setVisibility(View.VISIBLE);
         mBinding.widget.text.setText(text);
         hideProgress();
@@ -1702,6 +1707,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         }
         PlaybackAction.hideSpeedHint(mBinding.widget.message);
         errorLook(true, notice.headline().length());
+        hideCenter();
         mBinding.widget.error.setVisibility(View.VISIBLE);
         mBinding.widget.text.setText(notice.headline());
         part(mBinding.widget.loginSaid, notice.said());
@@ -2251,12 +2257,13 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     /**
-     * The film under the finger is gone, asked again or given up: the hold ends before the finger lifts. A hold
+     * The film under the finger is gone, asked again or given up: the hold ends before the finger lifts. A rewind
      * kept the spinner off, a retry's only sign (user 2026-12-23), and lifting the finger played the film on:
      * after a failure that started the same address once more, in place of the text just shown. A film asked
-     * again starts by itself.
+     * again starts by itself. A hold forward went on drawing its bubble over the text.
      */
-    private void dropRewind() {
+    private void dropHold() {
+        onForwardEnd();
         if (mRewindPosition < 0) return;
         App.removeCallbacks(rewindTick);
         mRewindPosition = -1;

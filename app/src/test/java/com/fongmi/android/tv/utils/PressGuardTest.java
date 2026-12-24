@@ -61,6 +61,27 @@ public class PressGuardTest {
         assertTrue(up(MENU, 3150));
     }
 
+    /** MENU acts on its release alone: let through, it closed the panel that its own first press had just opened. */
+    @Test
+    public void aKeyInBetweenDoesNotLetTheReleaseOfADroppedPressThrough() {
+        guard.arm(MENU, 1000);
+        assertTrue(down(MENU, 1100));
+        assertFalse(down(DOWN, 1150));
+        assertFalse(up(DOWN, 1180));
+        assertTrue(guard.drops(MENU, true, 1, 1190));
+        assertTrue(up(MENU, 1200));
+        // The key in between ended it: the next press is meant, down and up.
+        assertFalse(down(MENU, 1250));
+        assertFalse(up(MENU, 1300));
+
+        // Its release never came: the next press of it is a new one, whatever was being dropped.
+        guard.arm(MENU, 2000);
+        assertTrue(down(MENU, 2100));
+        assertFalse(down(DOWN, 2150));
+        assertFalse(down(MENU, 2200));
+        assertFalse(up(MENU, 2250));
+    }
+
     @Test
     public void aKeyWithoutANameIsNoKeyInBetween() {
         guard.arm(OK, 1000);

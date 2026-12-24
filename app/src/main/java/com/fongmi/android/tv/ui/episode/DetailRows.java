@@ -17,6 +17,15 @@ public final class DetailRows {
     }
 
     /**
+     * The range the remote's episode is in once the line was put in anew, -1 when the line no longer has it. A line
+     * that grew past fifty is cut into ranges, and the episode may stand in another one than before.
+     */
+    public static <T> int range(List<T> line, T focused, EpisodeRanges ranges) {
+        int index = line.indexOf(focused);
+        return index < 0 ? -1 : ranges.rangeOf(index);
+    }
+
+    /**
      * Where the remote goes once the cards were put in anew: to the episode it was on, or, when that is no
      * longer among them, to the same place as far as there are cards. -1 when there are none.
      */

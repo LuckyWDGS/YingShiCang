@@ -1118,6 +1118,38 @@ public class VodLineFlowTest {
     }
 
     @Test
+    public void aFailureThatWaitsForTheSourcesDetailDoesNotReachTheEpisodePickedSince() {
+        saved("线路一", "第3集");
+        openCached(line("线路一", 10));
+        addressFails();
+        controller.selectEpisode(state.getFlag().getEpisodes().get(5));
+        assertEquals("线路一/6", last().getId());
+        addressArrives();
+        int asked = requests.size();
+        // The third episode's failure waited for this. The sixth plays: it was stopped and asked once more for it.
+        open(fresh("线路一", 10));
+        assertEquals(asked, requests.size());
+        assertEquals("第6集", state.getEpisode().getName());
+        assertTrue(errors.isEmpty());
+    }
+
+    @Test
+    public void aPlayersFailureThatWaitsDoesNotReachTheEpisodePickedSinceEither() {
+        saved("线路一", "第3集");
+        openCached(line("线路一", 10));
+        addressArrives();
+        controller.playbackError("HTTP 404");
+        controller.selectEpisode(state.getFlag().getEpisodes().get(5));
+        int asked = requests.size();
+        // Its address is still awaited when the detail arrives.
+        open(fresh("线路一", 10));
+        assertEquals(asked, requests.size());
+        addressArrives();
+        assertEquals("第6集", state.getEpisode().getName());
+        assertTrue(errors.isEmpty());
+    }
+
+    @Test
     public void aPressAsksNothingWhenNothingFailed() {
         saved("线路一", "第5集");
         open(line("线路一", 24));

@@ -160,6 +160,28 @@ public class DiagnosticsRunnerTest {
     }
 
     @Test
+    public void whatATestMeasuredIsSeenAgainAfterTheUploadItWasPressedIn() throws Exception {
+        runner.probe(Job.TYPED, () -> {}, () -> SAMPLE);
+        deliver();
+        State measured = runner.state(Job.TYPED);
+        Held first = held(), second = held();
+        runner.upload(uploader -> first.hold(SENT));
+        assertEquals("not pressed: it stands as it was", measured, runner.state(Job.TYPED));
+        changes.clear();
+        runner.probe(false, "http://127.0.0.1/a.mp4");
+        assertState(Job.TYPED, Step.REFUSED, "", "日志正在上传，传完再测");
+        assertEquals(List.of(Job.TYPED), changes);
+        first.go();
+        deliver();
+        assertEquals(measured, runner.state(Job.TYPED));
+        // The next upload is not the one it was pressed in.
+        runner.upload(uploader -> second.hold(SENT));
+        assertEquals(measured, runner.state(Job.TYPED));
+        second.go();
+        deliver();
+    }
+
+    @Test
     public void aTestGivesWayToWhateverIsStartedNext() throws Exception {
         Held first = held(), second = held();
         AtomicInteger aborted = new AtomicInteger();
@@ -333,7 +355,8 @@ public class DiagnosticsRunnerTest {
             throw new LogUploader.Busy();
         });
         deliver();
-        assertState(Job.UPLOAD, Step.BUSY, "稍后再试", "后台正好在上传日志，请过一会儿再点。");
+        // True of the automatic upload and of one's own that was broken off and has not come to its end.
+        assertState(Job.UPLOAD, Step.BUSY, "稍后再试", "另一次日志上传还没结束，请过一会儿再点。");
         runner.upload(uploader -> new LogUploader.Sent("", true));
         deliver();
         assertState(Job.UPLOAD, Step.NOTHING, "没有新日志", "没有新的日志要上传。");

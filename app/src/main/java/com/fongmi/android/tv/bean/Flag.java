@@ -219,8 +219,11 @@ public class Flag implements Parcelable, Diffable<Flag> {
     public void mergeEpisodes(List<Episode> items, boolean rev) {
         for (Episode item : items) {
             if (getEpisodes().contains(item)) continue;
-            if (rev) getEpisodes().add(0, item);
-            else getEpisodes().add(item);
+            if (rev) {
+                getEpisodes().add(0, item);
+                // The episode in hand moved down a place: a retry asked for the one after it (2026-12-23, found in review).
+                if (position >= 0) position++;
+            } else getEpisodes().add(item);
         }
     }
 
