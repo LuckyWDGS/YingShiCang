@@ -463,8 +463,11 @@ public final class HomeDiscovery {
 
     public boolean isHistory() { return active == HISTORY; }
     public boolean isHome() { return active == 0; }
-    /** 主页 is open and the remote not on its way to another tab. */
-    public boolean restsOnHome() { return isHome() && !tabPending; }
+    /** Whether the remote is where the start of the app put it: on 主页, which is open, and not gone to another tab or a shortcut. */
+    public boolean restsOnHome() {
+        View tab = binding.categories.findFocus();
+        return isHome() && (tab == null || tab == binding.home) && !binding.actions.hasFocus();
+    }
     public boolean isAiDrama() { return active == AI_DRAMA; }
     private boolean isSourceFilter() { return active == 4 || active == 5; }
 

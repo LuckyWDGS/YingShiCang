@@ -404,7 +404,7 @@ public final class SourceDiscoveryRunner {
         for (int i = 0; i < byYear.length; i++)
             byYear[i] = sources.get(i).pages.stream().noneMatch(page -> page.query.mappedConstraints().contains("sort"));
         List<SourceDiscoveryOrder.Card<Vod>> cards = SourceDiscoveryOrder.order(lists, byYear, state.value("sort"), FIELDS);
-        published = new Batch(cards.stream().map(SourceDiscoveryOrder.Card::item).toList(), more, failed, unsupported, finished);
+        published = new Batch(List.of(), more, failed, unsupported, finished);
         publishedAccepted = accepted;
         // Whether the user is in the cards is asked when the batch is drawn, not here (SourceDiscoveryOrder.Shown).
         App.post(() -> {

@@ -8,6 +8,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -48,6 +49,7 @@ public final class SourceDiscoveryOrder {
     /**
      * slots: each source's accepted cards in arrival order; byYear[i]: that source could not sort by 热度
      * itself, so its cards go newest first. sort: the selected 排序 value ("" or U 热度, R 首映时间, S 高分优先).
+     * Every version is in the answer; Shown makes one card of those of a title.
      */
     public static <T> List<Card<T>> order(List<List<T>> slots, boolean[] byYear, String sort, Fields<T> fields) {
         boolean heat = sort == null || sort.isEmpty() || sort.equals("U");
@@ -62,113 +64,77 @@ public final class SourceDiscoveryOrder {
         for (int i = 0; i < count; i++) for (List<T> list : lists) if (i < list.size()) merged.add(list.get(i));
         if ("S".equals(sort)) merged.sort(Comparator.comparingDouble((T item) -> number(fields.score(item))).reversed());
         else if ("R".equals(sort)) merged.sort(newestFirst(fields));
-        return dedupe(merged, fields);
-    }
-
-    /**
-     * One card per title: the first position of the title is kept, showing a non-Cantonese version when there is one.
-     * The card carries the title's year also when the version shown has none of its own.
-     */
-    static <T> List<Card<T>> dedupe(List<T> items, Fields<T> fields) {
-        List<Card<T>> result = new ArrayList<>();
-        Groups titles = new Groups();
-        for (T item : items) {
-            Card<T> card = Card.of(item, fields);
-            int title = titles.of(card).number;
-            if (title == result.size()) {
-                result.add(card);
-                continue;
-            }
-            Card<T> shown = result.get(title), chosen = shown.cantonese() && !card.cantonese() ? card : shown;
-            result.set(title, new Card<>(chosen.item(), chosen.base(), shown.year() == 0 ? card.year() : shown.year(), chosen.cantonese()));
-        }
-        return result;
+        return merged.stream().map(item -> Card.of(item, fields)).toList();
     }
 
     /**
      * Tells titles apart by name and year. A title met without a year takes that of the first version that has one:
-     * standing for every year it hid the film of 2019 behind that of 1994 (2026-12-23, found in review).
+     * standing for every year it hid the film of 2019 behind that of 1994 (2026-12-23, found in review). All versions of
+     * a title are within a year of each other: one of 2019 does not bring the films of 2018 and 2020 together.
      */
-    static final class Groups {
+    private static final class Groups {
         private final Map<String, List<Title>> byName = new HashMap<>();
         private int size;
 
-        /** The card's title; a new one is added. */
-        Title of(Card<?> card) {
+        /** The number of the card's title, counted from 0 in the order met; a new one is added. */
+        int of(Card<?> card) {
             List<Title> titles = byName.computeIfAbsent(card.base(), name -> new ArrayList<>());
-            for (Title title : titles) {
-                if (card.year() != 0 && title.year != 0 && Math.abs(title.year - card.year()) > 1) continue;
-                title.learn(card.year());
-                return title;
-            }
-            Title title = new Title(size++, card.year());
+            for (Title title : titles) if (title.takes(card.year())) return title.number;
+            Title title = new Title(size++);
+            title.takes(card.year());
             titles.add(title);
-            return title;
-        }
-
-        /** Adds a card's title; false when it was met before. */
-        boolean admit(Card<?> card) {
-            int before = size;
-            of(card);
-            return size > before;
+            return title.number;
         }
     }
 
-    /** One title: its number, counted from 0 in the order met, and the year its versions tell, 0 when none has. */
-    static final class Title {
+    private static final class Title {
         final int number;
-        private int year;
+        // The years its versions tell; 0 while none has told one.
+        private int first, last;
 
-        Title(int number, int year) {
+        Title(int number) {
             this.number = number;
-            this.year = year;
         }
 
-        void learn(int year) {
-            if (this.year == 0) this.year = year;
+        boolean takes(int year) {
+            if (year == 0) return true;
+            int from = first == 0 ? year : Math.min(first, year), to = Math.max(last, year);
+            if (to - from > 1) return false;
+            first = from;
+            last = to;
+            return true;
         }
     }
 
     /**
-     * The list the page shows, kept where it is shown. Until the user is in the cards each batch replaces it; from
-     * then on it only grows at its end. The last word is said here, right before a batch is drawn: one put in order
-     * just before the user went into the cards used to arrive just after and moved them under the focus (2026-12-23,
-     * read in the code).
+     * The list the page shows, kept where it is shown: one card per title, in the place of its first version, showing a
+     * non-Cantonese version when there is one. Until the user is in the cards each batch replaces it; from then on it only
+     * grows at its end. The last word is said here, right before a batch is drawn: one put in order just before the user
+     * went into the cards used to arrive just after and moved them under the focus (2026-12-23, read in the code).
      */
     public static final class Shown<T> {
-        // Every version met since the list stands still, on screen or not, with its title.
-        private final Map<T, Title> seen = new IdentityHashMap<>();
-        private List<Card<T>> last = List.of();
+        private final Set<T> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        // At the number of its title.
+        private final List<Card<T>> cards = new ArrayList<>();
+        private Groups groups = new Groups();
         private List<T> items = List.of();
-        private Groups groups;
 
-        /** What to draw for a batch as order() gave it; settled: the user is in the cards, for good. */
+        /** What to draw for a batch as order() gave it, every version in it; settled: the user is in the cards, for good. */
         public List<T> accept(List<Card<T>> batch, boolean settled) {
             if (!settled) {
-                last = batch;
-                return items = batch.stream().map(Card::item).toList();
-            }
-            if (groups == null) {
                 groups = new Groups();
-                for (Card<T> card : last) seen.put(card.item(), groups.of(card));
+                cards.clear();
+                seen.clear();
             }
-            // First the years that versions found since give the films on screen: without them a film of the same name from
-            // another year is taken for the one there, and never comes (2026-12-23, found in review).
+            int still = cards.size();
             for (Card<T> card : batch) {
-                Title title = seen.get(card.item());
-                if (title != null) title.learn(card.year());
+                if (!seen.add(card.item())) continue;
+                int title = groups.of(card);
+                if (title == cards.size()) cards.add(card);
+                // A better version of a card on screen comes too late: what the user sees does not change.
+                else if (title >= still && cards.get(title).cantonese() && !card.cantonese()) cards.set(title, card);
             }
-            List<T> added = new ArrayList<>();
-            for (Card<T> card : batch) {
-                if (seen.containsKey(card.item())) continue;
-                int before = groups.size;
-                seen.put(card.item(), groups.of(card));
-                if (groups.size > before) added.add(card.item());
-            }
-            if (added.isEmpty()) return items;
-            List<T> next = new ArrayList<>(items);
-            next.addAll(added);
-            return items = Collections.unmodifiableList(next);
+            return settled && cards.size() == still ? items : (items = cards.stream().map(Card::item).toList());
         }
     }
 

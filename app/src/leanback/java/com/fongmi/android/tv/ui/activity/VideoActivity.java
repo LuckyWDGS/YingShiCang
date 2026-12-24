@@ -785,14 +785,13 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
      */
     @Override
     public void renderEpisodeSelection(Episode item) {
-        boolean browsing = isBrowsingEpisodes(), along = !browsing && mBinding.episode.hasRemote();
+        boolean elsewhere = isBrowsingEpisodes() || mBinding.range.getFocusedChild() != null;
         int playing = mEpisodeAdapter.getPlayingRange();
         mRangeAdapter.setPlaying(playing);
-        if (!browsing && mBinding.range.getFocusedChild() == null) showRange(playing);
+        if (!elsewhere) showRange(playing);
         mBinding.episode.post(mEpisodeAdapter::refreshSelection);
-        // The playing card is scrolled to only when it is among the cards on screen, and not from under the remote.
-        if (browsing || playing != mEpisodeAdapter.getRange()) return;
-        if (along) mBinding.episode.focusAfterLayout(mEpisodeAdapter.getPosition());
+        if (elsewhere) return;
+        if (mBinding.episode.hasRemote()) mBinding.episode.focusAfterLayout(mEpisodeAdapter.getPosition());
         else mBinding.episode.setSelectedPosition(mEpisodeAdapter.getPosition());
     }
 
@@ -2211,8 +2210,9 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
             hideSeek();
             return;
         }
-        // Over the words of a failure nothing else would take the bubble away: the film does not move.
-        if (seekTo(time) || isBuffering() || isVisible(mBinding.widget.error)) hideSeek();
+        // While a failure shows or waits for the source's detail the film does not move, and nothing else would take the
+        // bubble away.
+        if (seekTo(time) || isBuffering() || mVod.isAddressAwaited() || isVisible(mBinding.widget.error)) hideSeek();
         mKeyDown.reset();
     }
 
