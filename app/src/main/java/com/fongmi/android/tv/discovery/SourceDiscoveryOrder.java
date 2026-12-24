@@ -32,7 +32,17 @@ public final class SourceDiscoveryOrder {
     private static final Pattern CANTONESE = Pattern.compile("[(（\\[【]\\s*(?:粤|粵|粤语|粵語|粤配|粵配)(?:版)?\\s*[)）\\]】]\\s*$");
     private static final Pattern YEAR = Pattern.compile("(?<!\\d)(?:18|19|20)\\d{2}(?!\\d)");
 
-    private static final int NONE = Integer.MIN_VALUE;
+    /**
+     * A card with what tells whether two are the same title; year 0: none is known. Worked out once, where there is time
+     * for it: a title is HTML to begin with, and several hundred of them on the main thread held it up just as the user
+     * went into the cards.
+     */
+    public record Card<T>(T item, String base, int year, boolean cantonese) {
+        static <T> Card<T> of(T item, Fields<T> fields) {
+            String title = fields.title(item);
+            return new Card<>(item, baseTitle(title), SourceDiscoveryOrder.year(fields.year(item)), SourceDiscoveryOrder.cantonese(title));
+        }
+    }
 
     private SourceDiscoveryOrder() {}
 
@@ -40,7 +50,7 @@ public final class SourceDiscoveryOrder {
      * slots: each source's accepted cards in arrival order; byYear[i]: that source could not sort by 热度
      * itself, so its cards go newest first. sort: the selected 排序 value ("" or U 热度, R 首映时间, S 高分优先).
      */
-    public static <T> List<T> order(List<List<T>> slots, boolean[] byYear, String sort, Fields<T> fields) {
+    public static <T> List<Card<T>> order(List<List<T>> slots, boolean[] byYear, String sort, Fields<T> fields) {
         boolean heat = sort == null || sort.isEmpty() || sort.equals("U");
         List<List<T>> lists = new ArrayList<>();
         for (int i = 0; i < slots.size(); i++) {
@@ -56,50 +66,51 @@ public final class SourceDiscoveryOrder {
         return dedupe(merged, fields);
     }
 
-    /** One card per title: the first position of the title is kept, showing a non-Cantonese version when there is one. */
-    public static <T> List<T> dedupe(List<T> items, Fields<T> fields) {
-        List<List<T>> groups = new ArrayList<>();
-        Groups<T> index = new Groups<>(fields);
+    /**
+     * One card per title: the first position of the title is kept, showing a non-Cantonese version when there is one.
+     * The card carries the title's year also when the version shown has none of its own.
+     */
+    static <T> List<Card<T>> dedupe(List<T> items, Fields<T> fields) {
+        List<Card<T>> result = new ArrayList<>();
+        Groups titles = new Groups();
         for (T item : items) {
-            int group = index.find(item);
-            if (group == NONE) {
-                index.add(item, groups.size());
-                List<T> members = new ArrayList<>(); members.add(item); groups.add(members);
-            } else groups.get(group).add(item);
-        }
-        List<T> result = new ArrayList<>();
-        for (List<T> members : groups) {
-            T chosen = members.get(0);
-            if (cantonese(fields.title(chosen))) for (T member : members) if (!cantonese(fields.title(member))) { chosen = member; break; }
-            result.add(chosen);
+            Card<T> card = Card.of(item, fields);
+            int title = titles.of(card);
+            if (title == result.size()) {
+                result.add(card);
+                continue;
+            }
+            Card<T> shown = result.get(title), chosen = shown.cantonese() && !card.cantonese() ? card : shown;
+            result.set(title, new Card<>(chosen.item(), chosen.base(), shown.year() == 0 ? card.year() : shown.year(), chosen.cantonese()));
         }
         return result;
     }
 
-    /** Titles already shown; once the user is in the cards, later versions of them are left out. */
-    public static final class Groups<T> {
-        private final Fields<T> fields;
-        private final Map<String, List<int[]>> byTitle = new HashMap<>();
+    /**
+     * Tells titles apart by name and year. A title met without a year takes that of the first version that has one:
+     * standing for every year it hid the film of 2019 behind that of 1994 (2026-12-23, found in review).
+     */
+    static final class Groups {
+        private final Map<String, List<int[]>> byName = new HashMap<>();
+        private int size;
 
-        public Groups(Fields<T> fields) { this.fields = fields; }
-
-        /** Adds item unless it is a version of a title already added; returns whether it was added. */
-        public boolean admit(T item) {
-            if (find(item) != NONE) return false;
-            add(item, -1);
-            return true;
+        /** The number of the card's title, counted from 0 in the order met; a new one is added. */
+        int of(Card<?> card) {
+            List<int[]> years = byName.computeIfAbsent(card.base(), name -> new ArrayList<>());
+            for (int[] title : years) {
+                if (card.year() != 0 && title[0] != 0 && Math.abs(title[0] - card.year()) > 1) continue;
+                if (title[0] == 0) title[0] = card.year();
+                return title[1];
+            }
+            years.add(new int[]{card.year(), size});
+            return size++;
         }
 
-        /** The group of an earlier version of item, or NONE. */
-        int find(T item) {
-            int year = year(fields.year(item));
-            for (int[] entry : byTitle.getOrDefault(baseTitle(fields.title(item)), List.of()))
-                if (year == 0 || entry[0] == 0 || Math.abs(entry[0] - year) <= 1) return entry[1];
-            return NONE;
-        }
-
-        void add(T item, int group) {
-            byTitle.computeIfAbsent(baseTitle(fields.title(item)), key -> new ArrayList<>()).add(new int[]{year(fields.year(item)), group});
+        /** Adds a card's title; false when it was met before. */
+        boolean admit(Card<?> card) {
+            int before = size;
+            of(card);
+            return size > before;
         }
     }
 
@@ -110,22 +121,23 @@ public final class SourceDiscoveryOrder {
      * read in the code).
      */
     public static final class Shown<T> {
-        private final Fields<T> fields;
         private final Set<T> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        private List<Card<T>> last = List.of();
         private List<T> items = List.of();
-        private Groups<T> groups;
+        private Groups groups;
 
-        public Shown(Fields<T> fields) { this.fields = fields; }
-
-        /** The cards to draw for a batch; settled: the user is in the cards, for good. */
-        public List<T> accept(List<T> batch, boolean settled) {
-            if (!settled) return items = batch;
+        /** What to draw for a batch as order() gave it; settled: the user is in the cards, for good. */
+        public List<T> accept(List<Card<T>> batch, boolean settled) {
+            if (!settled) {
+                last = batch;
+                return items = batch.stream().map(Card::item).toList();
+            }
             if (groups == null) {
-                groups = new Groups<>(fields);
-                for (T item : items) if (seen.add(item)) groups.admit(item);
+                groups = new Groups();
+                for (Card<T> card : last) if (seen.add(card.item())) groups.admit(card);
             }
             List<T> added = new ArrayList<>();
-            for (T item : batch) if (seen.add(item) && groups.admit(item)) added.add(item);
+            for (Card<T> card : batch) if (seen.add(card.item()) && groups.admit(card)) added.add(card.item());
             if (added.isEmpty()) return items;
             List<T> next = new ArrayList<>(items);
             next.addAll(added);

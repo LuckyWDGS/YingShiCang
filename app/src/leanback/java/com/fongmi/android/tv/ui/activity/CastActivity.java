@@ -245,6 +245,8 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
 
     private void showError(String text) {
         PlaybackAction.hideSpeedHint(mBinding.widget.message);
+        // The bubble of a seek lies over the failure text, and nothing took it away any more once the film was given up.
+        hideCenter();
         mBinding.widget.error.setVisibility(View.VISIBLE);
         mBinding.widget.text.setText(text);
         hideProgress();
@@ -396,6 +398,8 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
                 break;
             case Player.STATE_ENDED:
                 cancelPendingSeek();
+                // As on the detail page: a seek to the end while the film still loads comes here without a READY.
+                hideProgress();
                 checkEnded();
                 break;
         }

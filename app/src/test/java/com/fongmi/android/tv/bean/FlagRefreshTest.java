@@ -61,6 +61,23 @@ public class FlagRefreshTest {
         assertEquals("old/1", playing.getUrl());
     }
 
+    /** What a play address brings along is added to the list; in 倒序 it goes in front of the episode in hand. */
+    @Test
+    public void episodesAddedInFrontLeaveTheOneInHandInHand() {
+        Flag kept = line("old/", "第3集", "第2集", "第1集");
+        Episode playing = kept.getEpisodes().get(1);
+        kept.toggle(true, playing);
+        kept.mergeEpisodes(line("new/", "第4集", "第5集").getEpisodes(), true);
+        assertEquals(List.of("第5集", "第4集", "第3集", "第2集", "第1集"), names(kept));
+        assertSame(playing, kept.getEpisodes().get(kept.getPosition()));
+        kept.mergeEpisodes(line("later/", "第6集").getEpisodes(), false);
+        assertSame(playing, kept.getEpisodes().get(kept.getPosition()));
+        // Without an episode in hand there is none to move.
+        Flag idle = line("old/", "第1集");
+        idle.mergeEpisodes(line("new/", "第2集").getEpisodes(), true);
+        assertEquals(-1, idle.getPosition());
+    }
+
     @Test
     public void aReversedListStaysReversed() {
         Flag kept = line("old/", "第3集", "第2集", "第1集");

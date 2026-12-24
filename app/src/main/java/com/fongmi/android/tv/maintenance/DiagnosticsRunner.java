@@ -12,9 +12,11 @@ import com.fongmi.android.tv.diagnostics.PlaybackHealth;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Future;
@@ -32,7 +34,7 @@ public final class DiagnosticsRunner {
     /** What has a state: the upload, the test of the line last played and the test of the address typed. */
     public enum Job {UPLOAD, LAST_LINE, TYPED}
 
-    /** BUSY: the automatic upload was at it. NOTHING: there was no log to send. REFUSED: a test that was not started. */
+    /** BUSY: another upload, the automatic one as a rule, was at it. NOTHING: there was no log to send. REFUSED: a test that was not started. */
     public enum Step {IDLE, RUNNING, DONE, FAILED, CANCELLED, BUSY, NOTHING, REFUSED}
 
     /**
@@ -61,6 +63,8 @@ public final class DiagnosticsRunner {
     private static final State WAIT = new State(Step.REFUSED, "", "日志正在上传，传完再测");
 
     private final Map<Job, State> states = new EnumMap<>(Job.class);
+    /** The tests pressed during the upload that runs; what they measured before stays and is seen again after it. */
+    private final Set<Job> waiting = EnumSet.noneOf(Job.class);
     private final Listener listener;
     private final Executor main;
     private Job running;
@@ -82,9 +86,8 @@ public final class DiagnosticsRunner {
     }
 
     public State state(Job job) {
-        State state = states.getOrDefault(job, IDLE);
         // 传完再测 is true as long as the upload runs, not after it.
-        return state == WAIT && running != Job.UPLOAD ? IDLE : state;
+        return running == Job.UPLOAD && waiting.contains(job) ? WAIT : states.getOrDefault(job, IDLE);
     }
 
     /** Ends what runs, if anything does; the other rows keep what they stand at. @return the answer to the press. */
@@ -98,7 +101,8 @@ public final class DiagnosticsRunner {
         Job job = previous ? Job.LAST_LINE : Job.TYPED;
         // An upload is not broken off for a sample: it sends a batch and takes one of the day's twenty places.
         if (running == Job.UPLOAD) {
-            put(job, WAIT);
+            waiting.add(job);
+            listener.changed(job);
             return;
         }
         if (PlaybackHealth.active()) {
@@ -131,6 +135,7 @@ public final class DiagnosticsRunner {
     void upload(Sender sender) {
         // The log is on its way: another press changes nothing (user 2026-12-23: a second tap broke the first upload off).
         if (running == Job.UPLOAD) return;
+        waiting.clear();
         LogUploader uploader = new LogUploader();
         start(Job.UPLOAD, uploader::cancel, () -> uploaded(sender.send(uploader)));
         lastUpload = operation;
@@ -210,7 +215,8 @@ public final class DiagnosticsRunner {
     }
 
     private static State failed(Job job, Throwable error) {
-        if (error instanceof LogUploader.Busy) return new State(Step.BUSY, "稍后再试", "后台正好在上传日志，请过一会儿再点。");
+        // The automatic one, or the user's own that was broken off a moment ago and has not come to its end.
+        if (error instanceof LogUploader.Busy) return new State(Step.BUSY, "稍后再试", "另一次日志上传还没结束，请过一会儿再点。");
         String why = LogUploader.explain(error);
         if (job != Job.UPLOAD) return new State(Step.FAILED, "测试未完成", "测试未完成：" + (own(error) ? error.getMessage() + "。" : why));
         // The day's limit is not a fault to look into: its sentence stands first.

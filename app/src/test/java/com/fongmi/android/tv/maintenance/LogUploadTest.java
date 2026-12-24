@@ -123,6 +123,9 @@ public class LogUploadTest {
                     List.of(new LogUploader.Receiver("r2", r2.url()), new LogUploader.Receiver("aliyun", aliyun.url())), "", "", "manual");
             assertEquals(new LogUploader.Sent("test-report", false), sent);
             assertFalse(aliyun.headers.isDone());
+            // Its line in the log tells the two apart; LogSummary counts both as uploaded.
+            assertEquals("ok_uncleared", LogUploader.outcome(sent.cleared()));
+            assertEquals("ok", LogUploader.outcome(true));
             ByteArrayOutputStream out = new ByteArrayOutputStream(); ring.stream(ring.snapshot(), out);
             assertEquals("kept\nx", out.toString("UTF-8"));
         }

@@ -127,7 +127,7 @@ public final class SourceDiscoveryRunner {
     };
     // Until the user is in the cards, each batch lays the whole list out again in its final order;
     // after that cards are only appended, so nothing moves above the focused card. Main thread only.
-    private final SourceDiscoveryOrder.Shown<Vod> shown = new SourceDiscoveryOrder.Shown<>(FIELDS);
+    private final SourceDiscoveryOrder.Shown<Vod> shown = new SourceDiscoveryOrder.Shown<>();
     private boolean settled;
     private int publishedAccepted = -1;
     private final MetadataCache cache;
@@ -403,13 +403,12 @@ public final class SourceDiscoveryRunner {
         boolean[] byYear = new boolean[sources.size()];
         for (int i = 0; i < byYear.length; i++)
             byYear[i] = sources.get(i).pages.stream().noneMatch(page -> page.query.mappedConstraints().contains("sort"));
-        SourceDiscoveryOrder.Groups<Vod> titles = new SourceDiscoveryOrder.Groups<>(FIELDS);
-        List<Vod> ordered = SourceDiscoveryOrder.order(lists, byYear, state.value("sort"), FIELDS).stream().filter(titles::admit).toList();
-        Batch batch = new Batch(ordered, more, failed, unsupported, finished);
-        published = batch; publishedAccepted = accepted;
+        List<SourceDiscoveryOrder.Card<Vod>> cards = SourceDiscoveryOrder.order(lists, byYear, state.value("sort"), FIELDS);
+        published = new Batch(cards.stream().map(SourceDiscoveryOrder.Card::item).toList(), more, failed, unsupported, finished);
+        publishedAccepted = accepted;
         // Whether the user is in the cards is asked when the batch is drawn, not here (SourceDiscoveryOrder.Shown).
         App.post(() -> {
-            if (valid(token) && current()) callback.accept(new Batch(shown.accept(ordered, settled), more, failed, unsupported, finished));
+            if (valid(token) && current()) callback.accept(new Batch(shown.accept(cards, settled), more, failed, unsupported, finished));
         });
         if (finished) {
             long delay = sources.stream().filter(slot -> slot.resting).mapToLong(slot -> bench.remaining(slot.benchId))

@@ -127,7 +127,7 @@ public final class LogUploader {
                     continue;
                 }
                 boolean cleared = clear(store, batch);
-                log(cleared ? "ok" : "ok_uncleared", receiver.name(), body, started);
+                log(outcome(cleared), receiver.name(), body, started);
                 return new Sent(reportId, cleared);
             }
         } finally {
@@ -135,6 +135,11 @@ public final class LogUploader {
             BUSY.set(false);
             call = null;
         }
+    }
+
+    /** The word log_upload has for a confirmed upload; LogSummary counts every one that begins with ok. */
+    static String outcome(boolean cleared) {
+        return cleared ? "ok" : "ok_uncleared";
     }
 
     /**

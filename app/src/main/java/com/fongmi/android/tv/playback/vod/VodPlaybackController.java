@@ -179,6 +179,18 @@ public class VodPlaybackController {
     private String deferredError;
     private boolean deferredRefused;
 
+    /**
+     * Something is asked or plays: a failure from before has nothing left to say. One still waiting for the source's
+     * detail stopped the episode picked meanwhile and asked it a second time (2026-12-23, found in review; 3.7.8 did
+     * so too).
+     */
+    private void forgetFailure() {
+        shownFailure = null;
+        deferredFailure = null;
+        deferredError = null;
+        deferredRefused = false;
+    }
+
     public void onDetailResult(VodDetailResult detail) {
         if (detail == null || !detail.matches(host.getVodKey(), host.getVodId())) return;
         if (state.getResourceRevision() != VodConfig.getDiscoveryRevision()) return;
@@ -386,7 +398,7 @@ public class VodPlaybackController {
     }
 
     private void startPlayback(Result result, long startPositionMs, Episode episode) {
-        shownFailure = null;
+        forgetFailure();
         MediaMetadata metadata = publishPlaybackMetadata(episode);
         host.startPlayback(result, state.isUseParse(), startPositionMs, metadata);
     }
@@ -1072,7 +1084,7 @@ public class VodPlaybackController {
     }
 
     private void requestPlayer(Flag flag, Episode episode) {
-        shownFailure = null;
+        forgetFailure();
         addressAskedAt = clock.getAsLong();
         historyPolicy.updateEpisode(state.getHistory(), flag, episode);
         VodPlayRequest request = VodPlayRequest.create(host.getVodKey(), flag, episode);

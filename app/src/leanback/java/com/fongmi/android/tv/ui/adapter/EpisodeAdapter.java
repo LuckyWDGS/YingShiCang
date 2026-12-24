@@ -118,6 +118,11 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
         return place >= 0 && place < mItems.size() ? mItems.get(place) : null;
     }
 
+    /** The range this episode is in; -1 when the line does not have it. */
+    public int rangeOf(Episode item) {
+        return DetailRows.range(mAll, item, ranges);
+    }
+
     /** Where the remote goes that was on this episode's card, at this place, before the cards were put in anew. */
     public int placeOf(Episode item, int place) {
         return DetailRows.place(mItems, item, place);

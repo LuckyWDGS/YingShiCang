@@ -126,11 +126,8 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     /** What 取消当前测速／上传 answered; it holds until something runs or ends again. */
     private String cancelAnswer = "";
     /** The upload and the speed samples themselves; the phone's diagnostics page runs the same. */
-    private final DiagnosticsRunner runner = new DiagnosticsRunner(job -> {
-        cancelAnswer = "";
-        // The word in the row and the panel's text together: drawn apart, the row went on saying 上传中….
-        if (!isFinishing() && !isDestroyed()) refresh();
-    });
+    private final DiagnosticsRunner runner = new DiagnosticsRunner(this::jobChanged);
+    private Row upload, cancel;
 
     private static class Page {
         final int title, hint, tab, icon;
@@ -405,14 +402,24 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         // page has no 最高画质优先 (under 播放), no second 检查更新 and no 返回 button.
         Page diagnostics = pages[DIAGNOSTICS] = new Page(R.string.setting_version, 0, ABOUT, R.drawable.ic_setting_diagnostics);
         diagnostics.rows.add(group(R.string.setting_home_group_upload));
-        diagnostics.rows.add(uploadRow());
+        diagnostics.rows.add(upload = uploadRow());
         diagnostics.rows.add(group(R.string.setting_home_group_probe));
         diagnostics.rows.add(new Row(INPUT, R.string.setting_home_media_url, R.string.setting_home_media_url_hint));
         diagnostics.rows.add(probeRow(R.string.setting_home_probe_previous, DiagnosticsRunner.Job.LAST_LINE, () -> runner.probe(true, null)).facts(this::sampleFacts));
         diagnostics.rows.add(probeRow(R.string.setting_home_probe_typed, DiagnosticsRunner.Job.TYPED, () -> runner.probe(false, mediaUrl.getText().toString())));
-        diagnostics.rows.add(action(R.string.setting_home_probe_cancel, R.string.setting_home_probe_cancel_hint, () -> cancelAnswer = runner.cancel()).status(() -> cancelAnswer));
+        diagnostics.rows.add(cancel = action(R.string.setting_home_probe_cancel, R.string.setting_home_probe_cancel_hint, () -> cancelAnswer = runner.cancel()).status(() -> cancelAnswer));
 
         for (Page item : pages) inflate(item);
+    }
+
+    private void jobChanged(DiagnosticsRunner.Job job) {
+        // 取消 came when the server already had the log. The panel then turns to the upload with its number: by touch its
+        // row cannot be looked at without sending another.
+        if (described == cancel && !cancelAnswer.isEmpty() && job == DiagnosticsRunner.Job.UPLOAD
+                && runner.state(job).step() == DiagnosticsRunner.Step.DONE) described = upload;
+        cancelAnswer = "";
+        // The word in the row and the panel's text together: drawn apart, the row went on saying 上传中….
+        if (!isFinishing() && !isDestroyed()) refresh();
     }
 
     /**
