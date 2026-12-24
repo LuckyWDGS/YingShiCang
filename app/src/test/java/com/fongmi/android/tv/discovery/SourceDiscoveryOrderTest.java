@@ -15,7 +15,9 @@ public class SourceDiscoveryOrderTest {
     private static Item scored(String title, String score) { return new Item(title, "", score); }
     private static SourceDiscoveryOrder.Card<Item> card(Item item) { return SourceDiscoveryOrder.Card.of(item, FIELDS); }
     private static List<SourceDiscoveryOrder.Card<Item>> batch(Item... items) { return List.of(items).stream().map(SourceDiscoveryOrderTest::card).toList(); }
-    private static List<String> titles(List<SourceDiscoveryOrder.Card<Item>> cards) { return shown(cards.stream().map(SourceDiscoveryOrder.Card::item).toList()); }
+    /** A batch as the page shows it before the user is in the cards. */
+    private static List<Item> once(List<SourceDiscoveryOrder.Card<Item>> cards) { return new SourceDiscoveryOrder.Shown<Item>().accept(cards, false); }
+    private static List<String> titles(List<SourceDiscoveryOrder.Card<Item>> cards) { return shown(once(cards)); }
     private static List<String> shown(List<Item> items) { return items.stream().map(Item::title).toList(); }
 
     @Test public void baseTitleDropsOnlyLanguageMarks() {
@@ -30,16 +32,16 @@ public class SourceDiscoveryOrderTest {
     @Test public void versionsOfOneTitleShareTheFirstPositionPreferringNonCantonese() {
         List<Item> items = List.of(item("智勇双妹唛(粤)", "1990"), item("妙探对讲机(粤)", "1991"), item("智勇双妹唛(普通话)", "1990"),
                 item("妙探对讲机", ""), item("另一部", "2020"));
-        assertEquals(List.of("智勇双妹唛(普通话)", "妙探对讲机", "另一部"), titles(SourceDiscoveryOrder.dedupe(items, FIELDS)));
+        assertEquals(List.of("智勇双妹唛(普通话)", "妙探对讲机", "另一部"), titles(batch(items.toArray(Item[]::new))));
         // Only Cantonese versions: the first one stays.
-        assertEquals(List.of("A(粤)"), titles(SourceDiscoveryOrder.dedupe(List.of(item("A(粤)", "2000"), item("A(粵語)", "2000")), FIELDS)));
+        assertEquals(List.of("A(粤)"), titles(batch(item("A(粤)", "2000"), item("A(粵語)", "2000"))));
     }
 
     @Test public void sameTitleFromDifferentYearsStaysSeparate() {
-        List<Item> items = List.of(item("小妇人", "1994"), item("小妇人", "2019"), item("小妇人", "2020"), item("小妇人(国语)", ""));
-        assertEquals(List.of("小妇人", "小妇人"), titles(SourceDiscoveryOrder.dedupe(items, FIELDS)));
-        assertEquals("1994", SourceDiscoveryOrder.dedupe(items, FIELDS).get(0).item().year());
-        assertEquals("2019", SourceDiscoveryOrder.dedupe(items, FIELDS).get(1).item().year());
+        List<Item> shown = once(batch(item("小妇人", "1994"), item("小妇人", "2019"), item("小妇人", "2020"), item("小妇人(国语)", "")));
+        assertEquals(List.of("1994", "2019"), shown.stream().map(Item::year).toList());
+        // The one of 2019 is a year from both others, which are two apart.
+        assertEquals(List.of("2019", "2018"), once(batch(item("甲", "2019"), item("甲", "2020"), item("甲", "2018"))).stream().map(Item::year).toList());
     }
 
     /** A version without a year stood for the title in every year, and the other film never came to the screen. */
@@ -48,7 +50,6 @@ public class SourceDiscoveryOrderTest {
         for (List<Item> source : List.of(List.of(cantonese, mandarin, other), List.of(mandarin, cantonese, other))) {
             List<SourceDiscoveryOrder.Card<Item>> ordered = SourceDiscoveryOrder.order(List.of(source), new boolean[]{false}, "", FIELDS);
             assertEquals(List.of("小妇人(国语)", "小妇人"), titles(ordered));
-            assertEquals("the card knows its year from the other version", 1994, ordered.get(0).year());
             // As the runner hands it on, before and after the user goes into the cards.
             SourceDiscoveryOrder.Shown<Item> shown = new SourceDiscoveryOrder.Shown<>();
             assertEquals(List.of("小妇人(国语)", "小妇人"), shown(shown.accept(ordered, false)));
@@ -66,12 +67,36 @@ public class SourceDiscoveryOrderTest {
     /** On screen without a year; a version found later tells it, and only then the film of another year comes in. */
     @Test public void theYearOfAFilmOnScreenCanComeLater() {
         Item mandarin = item("小妇人(国语)", ""), cantonese = item("小妇人(粤)", "1994"), other = item("小妇人", "2019");
-        for (List<Item> last : List.of(List.of(mandarin, cantonese, other), List.of(other, mandarin, cantonese))) {
+        // Wherever the order of the last batch puts the other film: the one on screen knows its year by now.
+        for (List<Item> last : List.of(List.of(mandarin, cantonese, other), List.of(mandarin, other, cantonese), List.of(other, mandarin, cantonese))) {
             SourceDiscoveryOrder.Shown<Item> shown = new SourceDiscoveryOrder.Shown<>();
-            assertEquals(List.of(mandarin), shown.accept(SourceDiscoveryOrder.dedupe(List.of(mandarin), FIELDS), false));
-            assertEquals(List.of(mandarin), shown.accept(SourceDiscoveryOrder.dedupe(List.of(mandarin, cantonese), FIELDS), true));
-            // Its own order puts the other film first or last: the one on screen knows its year by now.
-            assertEquals(List.of(mandarin, other), shown.accept(SourceDiscoveryOrder.dedupe(last, FIELDS), true));
+            assertEquals(List.of(mandarin), shown.accept(batch(mandarin), false));
+            assertEquals(List.of(mandarin), shown.accept(batch(mandarin, cantonese), true));
+            assertEquals(List.of(mandarin, other), shown.accept(batch(last.toArray(Item[]::new)), true));
+        }
+    }
+
+    /** Sources that answer in any order, films of one name, the user in the cards from some batch on: none is lost, none twice. */
+    @Test public void noFilmIsLostOrMovedHoweverTheVersionsArrive() {
+        java.util.Random random = new java.util.Random(20261223);
+        String[] years = {"", "1994", "1995", "1996", "2019"}, marks = {"", "(国语)", "(粤)"};
+        for (int round = 0; round < 3000; round++) {
+            SourceDiscoveryOrder.Shown<Item> shown = new SourceDiscoveryOrder.Shown<>();
+            List<Item> versions = new java.util.ArrayList<>(), before = List.of();
+            int still = 1 + random.nextInt(4);
+            for (int step = 0; step < 6; step++) {
+                for (int i = random.nextInt(3); i >= 0; i--) versions.add(item("甲" + marks[random.nextInt(3)], years[random.nextInt(5)]));
+                java.util.Collections.shuffle(versions, random);
+                List<Item> now = shown.accept(batch(versions.toArray(Item[]::new)), step >= still);
+                if (step >= still) assertEquals("what is on screen stays", before, now.subList(0, before.size()));
+                java.util.TreeSet<Integer> known = new java.util.TreeSet<>();
+                for (Item version : versions) if (!version.year().isEmpty()) known.add(Integer.parseInt(version.year()));
+                // At least as many cards as it takes when each stands for two years running, at most one for each year.
+                int least = 0, until = 0;
+                for (int year : known) if (year > until) { least++; until = year + 1; }
+                assertTrue(known + " " + now, now.size() >= Math.max(1, least) && now.size() <= Math.max(1, known.size()));
+                before = now;
+            }
         }
     }
 
@@ -99,14 +124,10 @@ public class SourceDiscoveryOrderTest {
         assertEquals(List.of("同一部", "甲", "乙"), titles(SourceDiscoveryOrder.order(List.of(a, b), new boolean[]{false, false}, "U", FIELDS)));
     }
 
-    @Test public void groupsAdmitEachTitleOnce() {
-        SourceDiscoveryOrder.Groups shown = new SourceDiscoveryOrder.Groups();
-        assertTrue(shown.admit(card(item("皆大欢喜古装版(粤)", "2001"))));
-        assertFalse(shown.admit(card(item("皆大欢喜古装版(普通话)", "2001"))));
-        assertTrue(shown.admit(card(item("皆大欢喜时装版(粤)", "2003"))));
-        assertTrue(shown.admit(card(item("皆大欢喜古装版", "2015"))));
-        // Without a year it is taken for one of them.
-        assertFalse(shown.admit(card(item("皆大欢喜古装版", ""))));
+    @Test public void eachTitleHasOneCard() {
+        // The last one, without a year, is taken for one of them.
+        assertEquals(List.of("皆大欢喜古装版(普通话)", "皆大欢喜时装版(粤)", "皆大欢喜古装版"), titles(batch(item("皆大欢喜古装版(粤)", "2001"),
+                item("皆大欢喜古装版(普通话)", "2001"), item("皆大欢喜时装版(粤)", "2003"), item("皆大欢喜古装版", "2015"), item("皆大欢喜古装版", ""))));
     }
 
     @Test public void eachBatchReplacesTheListUntilTheUserIsInTheCards() {
