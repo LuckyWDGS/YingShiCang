@@ -70,6 +70,19 @@ public class SiteViewModel extends ViewModel {
         });
     }
 
+    /** Every source of the search begun last has answered. */
+    public boolean isSearchFinished() { return searches.finished(); }
+
+    /**
+     * A configuration has been loaded, or could not be. A search that was over by then has nothing left to notice it by, so
+     * its page is told as of its end, once it shows. Nothing is waited for here: whenReady loads a configuration that is not
+     * there, and as every load ends in this event one that cannot be loaded would be asked for without end.
+     */
+    public void configLoaded() {
+        int generation = searchGeneration;
+        App.post(() -> { if (generation == searchGeneration) searchDone.setValue(generation); });
+    }
+
     private final ViewModelTaskRunner<TaskType> tasks;
     private final ViewModelSearchRunner searches;
 

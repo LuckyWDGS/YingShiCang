@@ -290,10 +290,10 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
     }
     /**
      * Every source has answered, or a configuration loaded meanwhile cut the search short: then it is begun again. The
-     * cards stay where they are when it is the same configuration.
+     * cards stay where they are when it is the same configuration, and nothing is searched again once all have answered.
      */
     private void searchEnded() {
-        searchSources.searchEnded(replaced -> {
+        searchSources.searchEnded(model.isSearchFinished(), replaced -> {
             com.fongmi.android.tv.diagnostics.DiagnosticLog.write(this, "vod_config_changed", "for=results replaced=" + replaced);
             if (replaced) forgetResults();
         });
@@ -317,7 +317,9 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
     }
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onConfigEvent(ConfigEvent event) {
-        if (event.isVod() && !isFinishing() && !isDestroyed()) searchSources.configReady();
+        if (!event.isVod() || isFinishing() || isDestroyed()) return;
+        searchSources.configReady();
+        model.configLoaded();
     }
     private String saveKeyword() {
         List<String> history;

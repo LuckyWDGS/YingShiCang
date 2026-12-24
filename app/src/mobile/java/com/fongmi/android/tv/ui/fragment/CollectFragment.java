@@ -22,6 +22,7 @@ import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.databinding.FragmentCollectBinding;
+import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.android.tv.ui.activity.FolderActivity;
 import com.fongmi.android.tv.ui.activity.VideoActivity;
@@ -31,7 +32,12 @@ import com.fongmi.android.tv.ui.base.BaseFragment;
 import com.fongmi.android.tv.ui.custom.CustomScroller;
 import com.fongmi.android.tv.utils.ResUtil;
 
+import org.greenrobot.eventbus.EventBus;
+import org.greenrobot.eventbus.Subscribe;
+import org.greenrobot.eventbus.ThreadMode;
+
 import java.util.List;
+import java.util.Objects;
 
 public class CollectFragment extends BaseFragment implements MenuProvider, CollectAdapter.OnClickListener, SearchAdapter.OnClickListener, CustomScroller.Callback {
 
@@ -42,6 +48,7 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
     private SiteViewModel mViewModel;
     private List<Site> mSites;
     private long mRevision;
+    private String mAddress;
 
     public static CollectFragment newInstance(String keyword) {
         Bundle args = new Bundle();
@@ -72,6 +79,7 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
 
     @Override
     protected void initView() {
+        EventBus.getDefault().register(this);
         mScroller = new CustomScroller(this);
         setRecyclerView();
         setViewModel();
@@ -127,13 +135,23 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
 
     private void search() {
         mRevision = VodConfig.getDiscoveryRevision();
+        mAddress = VodConfig.getUrl();
         if (mSites.isEmpty()) return;
         mCollectAdapter.setItems(List.of(Collect.all()), () -> mViewModel.searchContent(mSites, getKeyword(), false));
     }
 
-    /** A configuration loaded meanwhile cut the search short, which stayed at 搜索中 12/80 for good: the sources there now are asked. */
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onConfigEvent(ConfigEvent event) {
+        if (event.isVod()) mViewModel.configLoaded();
+    }
+
+    /**
+     * A configuration loaded meanwhile cut the search short, which stayed at 搜索中 12/80 for good: the sources there now are
+     * asked. Once all have answered only when it is another one: the cards are not of its sources (SearchSourceGate).
+     */
     private void searchEnded(Integer generation) {
         if (!mViewModel.isCurrentSearch(generation) || mRevision == VodConfig.getDiscoveryRevision()) return;
+        if (mViewModel.isSearchFinished() && Objects.equals(mAddress, VodConfig.getUrl())) return;
         setSites();
         setWidth();
         // Once the list is empty: cards added to it before that would bring the old ones back.
@@ -202,6 +220,7 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        EventBus.getDefault().unregister(this);
         mViewModel.stopSearch();
         requireActivity().removeMenuProvider(this);
     }

@@ -24,7 +24,12 @@ public class SearchSourceGateTest {
 
     /** What the page does before the sources are asked again: it lets go of the cards of a configuration replaced. */
     private void ended(SearchSourceGate gate) {
-        gate.searchEnded(replaced -> told.add(replaced ? "replaced" : "same"));
+        gate.searchEnded(false, replaced -> told.add(replaced ? "replaced" : "same"));
+    }
+
+    /** As ended, every source having answered. */
+    private void finished(SearchSourceGate gate) {
+        gate.searchEnded(true, replaced -> told.add(replaced ? "replaced" : "same"));
     }
 
     @Test public void coldSearchUsesConfiguredSourcesOnceTheyBecomeReady() {
@@ -116,9 +121,9 @@ public class SearchSourceGateTest {
         gate.search(sites -> order.add("search"));
         revision++;
         address = "二";
-        gate.searchEnded(replaced -> order.add(replaced ? "cards go" : "cards stay"));
+        gate.searchEnded(false, replaced -> order.add(replaced ? "cards go" : "cards stay"));
         assertEquals(List.of("search", "cards go", "search"), order);
-        gate.searchEnded(replaced -> order.add("again"));
+        gate.searchEnded(false, replaced -> order.add("again"));
         assertEquals(3, order.size());
     }
 
@@ -130,6 +135,39 @@ public class SearchSourceGateTest {
         ended(gate);
         assertEquals(1, searches.size());
         assertTrue(told.isEmpty());
+    }
+
+    /** A phone put another configuration in place once the search was over: pressed, its cards said 暂时无法连接此资源. */
+    @Test public void aFinishedSearchIsBegunAgainInAnotherConfiguration() {
+        SearchSourceGate gate = gate(() -> List.of(new Site()));
+        List<List<Site>> searches = new ArrayList<>();
+        gate.search(searches::add);
+        finished(gate);
+        assertEquals(1, searches.size());
+        revision++;
+        address = "二";
+        finished(gate);
+        assertEquals("the cards go", List.of("replaced"), told);
+        assertEquals(2, searches.size());
+        finished(gate);
+        assertEquals("once", 2, searches.size());
+    }
+
+    /** Loaded anew, or back after a switch that failed, it still has the sources the cards are from. */
+    @Test public void aFinishedSearchIsLeftAloneByTheSameConfiguration() {
+        SearchSourceGate gate = gate(() -> List.of(new Site()));
+        List<List<Site>> searches = new ArrayList<>();
+        gate.search(searches::add);
+        finished(gate);
+        revision += 3;
+        finished(gate);
+        assertEquals(1, searches.size());
+        assertTrue(told.isEmpty());
+        revision++;
+        address = "二";
+        finished(gate);
+        assertEquals("another one after that", 2, searches.size());
+        assertEquals(List.of("replaced"), told);
     }
 
     /** Another load took the place of the one waited for: its sources are asked once they are there. */
