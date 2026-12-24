@@ -71,6 +71,22 @@ public class ViewModelTaskRunnerTest {
         } finally { task.release.countDown(); runner.cancelAll(); workers.shutdownNow(); timer.shutdownNow(); }
     }
 
+    /** A newer task or cancelAll makes a task's end void. One a source ends as cancelled by itself has failed, and says so. */
+    @Test public void aTaskThatEndsAsCancelledByItselfHasFailed() throws Exception {
+        var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
+        var timer = Executors.newSingleThreadScheduledExecutor();
+        var runner = new ViewModelTaskRunner<>(Type.class, workers, timer);
+        Callable<String> cancelled = () -> { throw new java.util.concurrent.CancellationException("Job was cancelled"); };
+        var plain = new CountDownLatch(1);
+        var pausable = new CountDownLatch(1);
+        try {
+            runner.execute(Type.SEARCH, 5000, cancelled, result -> fail(), error -> plain.countDown());
+            assertTrue("No answer at all", plain.await(1, TimeUnit.SECONDS));
+            runner.execute(Type.SEARCH, 5000, () -> 0, cancelled, result -> fail(), error -> pausable.countDown());
+            assertTrue("No answer at all to a call that may be paused", pausable.await(1, TimeUnit.SECONDS));
+        } finally { runner.cancelAll(); workers.shutdownNow(); timer.shutdownNow(); }
+    }
+
     @Test public void pausedTimeDoesNotCountAgainstTheTimeout() throws Exception {
         var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
         var timer = Executors.newSingleThreadScheduledExecutor();

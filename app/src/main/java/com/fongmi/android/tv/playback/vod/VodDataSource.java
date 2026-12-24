@@ -11,6 +11,11 @@ public interface VodDataSource {
         ready.run();
     }
 
+    /** The address of the configuration in use. Loaded anew it is the same one, with the same sources. */
+    default String configUrl() {
+        return "";
+    }
+
     void detailContent(String key, String id);
 
     /** The source's own detail, never the kept copy: for a title already on screen whose lines stopped working. */

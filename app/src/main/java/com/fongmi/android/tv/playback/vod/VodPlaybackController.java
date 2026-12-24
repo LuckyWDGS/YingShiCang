@@ -4,6 +4,7 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
@@ -20,6 +21,7 @@ import com.fongmi.android.tv.utils.Util;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.LongSupplier;
 
 public class VodPlaybackController {
@@ -48,6 +50,7 @@ public class VodPlaybackController {
     static final String PICKED_LINE_HINT = "\n已停在你选的线路，可重试或改选其他线路";
     // A title with one line, picked or not: there is no other to pick, and the TV has no row to press (user 2026-12-23).
     static final String ONLY_LINE_HINT = "\n可在选集里再点这一集重试";
+    static final String CONFIG_REPLACED = "配置已更换，请重新查找这部影片";
     // When the source last answered this title's detail, on the controller's clock; -1 while only the kept copy is known.
     private long detailAt = -1;
     // The source's detail was asked again for the failure in hand: not twice until something plays.
@@ -166,7 +169,7 @@ public class VodPlaybackController {
         dataSource.awaitConfig(() -> {
             String key = host.getVodKey();
             String id = host.getVodId();
-            state.setDetailRequest(key, id);
+            state.setDetailRequest(key, id, dataSource.configUrl());
             dataSource.detailContent(key, id);
         });
     }
@@ -193,7 +196,10 @@ public class VodPlaybackController {
 
     public void onDetailResult(VodDetailResult detail) {
         if (detail == null || !detail.matches(host.getVodKey(), host.getVodId())) return;
-        if (state.getResourceRevision() != VodConfig.getDiscoveryRevision()) return;
+        if (isConfigChanged()) {
+            detailOutdated();
+            return;
+        }
         Result result = detail.result();
         if (detail.cached()) {
             cachedDetail = true;
@@ -211,6 +217,68 @@ public class VodPlaybackController {
             detailLoaded(result.getVod());
         }
         host.showDetailMessage(result.getMsg());
+    }
+
+    /**
+     * The configuration was loaded anew, or another put in its place, since anything was last asked for. An answer from
+     * before is not used. It was dropped without a word, and so was every one after it: the spinner stayed for good
+     * (2026-12-23, found in review).
+     */
+    private boolean isConfigChanged() {
+        return state.getResourceRevision() != VodConfig.getDiscoveryRevision();
+    }
+
+    /**
+     * Another one is in its place, whose sources do not know this title. Loaded anew it has the same ones; a pushed
+     * address or a file of the device is of none, and plays under any.
+     */
+    private boolean isConfigReplaced() {
+        return isConfigChanged() && !SiteApi.PUSH.equals(host.getVodKey()) && !Objects.equals(state.getDetailConfig(), dataSource.configUrl());
+    }
+
+    private void detailOutdated() {
+        boolean replaced = isConfigReplaced();
+        DiagnosticLog.write(App.get(), "vod_config_changed", "for=detail replaced=" + replaced);
+        if (!replaced) {
+            if (cachedDetail) askAgain();
+            else requestDetail();
+            return;
+        }
+        cachedDetail = false;
+        // With its lines on screen the page waits for this detail only if an address does. What plays goes on.
+        if (isAddressAwaited()) sayConfigReplaced();
+        else if (!state.hasFlags()) {
+            detailEmpty(true);
+            host.showDetailMessage(CONFIG_REPLACED);
+        }
+    }
+
+    private void addressOutdated() {
+        boolean replaced = isConfigReplaced();
+        DiagnosticLog.write(App.get(), "vod_config_changed", "for=address replaced=" + replaced);
+        if (replaced) sayConfigReplaced();
+        else askAgain();
+    }
+
+    /**
+     * What is awaited is asked for again as soon as the configuration loaded anew is there. All of it at once: there is one
+     * wait, and a later one takes its place (SiteViewModel.awaitConfig).
+     */
+    private void askAgain() {
+        dataSource.awaitConfig(() -> {
+            // Replaced after all meanwhile: the answer then finds it so and ends in words.
+            if (!isConfigReplaced()) state.useCurrentRevision();
+            if (state.getPendingRequest() != null && state.getPendingRequest() != shownFailure) askAddress();
+            if (cachedDetail) dataSource.freshDetail(host.getVodKey(), host.getVodId());
+        });
+    }
+
+    /** Final: no other line or source is tried. The episode pressed looks again: a switch that failed brings the old one back. */
+    private void sayConfigReplaced() {
+        forgetFailure();
+        shownFailure = state.getActiveRequest();
+        preloader.clear();
+        host.resetPlaybackForError(CONFIG_REPLACED);
     }
 
     private void freshAfterCached(Result result) {
@@ -278,8 +346,10 @@ public class VodPlaybackController {
 
     public void onPlaybackResult(PlaybackResult<VodPlayRequest> playback) {
         if (playback == null || cannotApply(playback)) return;
-        if (ResourceHealth.isCancellation(playback.error())) return;
-        if (state.getResourceRevision() != VodConfig.getDiscoveryRevision()) return;
+        if (isConfigChanged()) {
+            addressOutdated();
+            return;
+        }
         ResourceHealth.Status health = ResourceHealth.playbackStatus(playback.result(), playback.error());
         if (health != ResourceHealth.Status.AVAILABLE) {
             if (cachedDetail) {
@@ -298,7 +368,8 @@ public class VodPlaybackController {
                 requestSelectedEpisode();
                 return;
             }
-            recordPlaybackHealth(playback.request(), health);
+            // A call the source speaks of as cancelled has failed too: dropped, it left the spinner for good. It says nothing of the line.
+            if (!ResourceHealth.isCancellation(playback.error())) recordPlaybackHealth(playback.request(), health);
             preloader.clear();
             shownFailure = playback.request();
             boolean login = loginNeeded(playback);
@@ -533,6 +604,7 @@ public class VodPlaybackController {
     }
 
     public void selectEpisode(Episode item) {
+        if (!state.hasFlags()) return;
         origin = null;
         state.clearFailedLines();
         if (returnHome(item)) return;
@@ -658,7 +730,7 @@ public class VodPlaybackController {
      */
     private boolean askStaleDetail() {
         long now = clock.getAsLong();
-        if (staleAsked || detailAt < 0 || now - detailAt < STALE_DETAIL_MS || !state.hasFlags()) return false;
+        if (staleAsked || detailAt < 0 || now - detailAt < STALE_DETAIL_MS || !state.hasFlags() || isConfigReplaced()) return false;
         staleAsked = true;
         cachedDetail = true;
         deferredFailure = null;
@@ -695,6 +767,10 @@ public class VodPlaybackController {
         setHomeLine(null);
         preloader.clear();
         state.clearPlayRequest();
+        // The key is the next source's from here on, its lines come with its detail. The old ones, still on screen,
+        // were asked for under the new key when 下集, a card or a line was pressed in between (2026-12-23, found in
+        // review): with none in hand such a press does nothing, and the carry opens the episode being watched.
+        state.setFlags(Collections.emptyList());
         host.prepareSource(item);
         requestDetail();
     }
@@ -788,7 +864,7 @@ public class VodPlaybackController {
     }
 
     private void recordPlaybackHealth(VodPlayRequest request, ResourceHealth.Status status) {
-        if (state.getResourceRevision() != VodConfig.getDiscoveryRevision() || findEpisode(request) == null) return;
+        if (isConfigChanged() || findEpisode(request) == null) return;
         ResourceHealth.recordPlayback(host.getVodKey(), host.getVodId(), request, state.getFlags(), status, state.getResourceRevision());
     }
 
@@ -938,7 +1014,7 @@ public class VodPlaybackController {
     }
 
     public void onPreloadResult(PlaybackResult<VodPlayRequest> preload) {
-        if (state.getResourceRevision() != VodConfig.getDiscoveryRevision()) return;
+        if (isConfigChanged()) return;
         preloader.onResult(preload);
     }
 
@@ -1093,13 +1169,17 @@ public class VodPlaybackController {
 
     private void requestPlayer(Flag flag, Episode episode) {
         forgetFailure();
-        addressAskedAt = clock.getAsLong();
         historyPolicy.updateEpisode(state.getHistory(), flag, episode);
-        VodPlayRequest request = VodPlayRequest.create(host.getVodKey(), flag, episode);
-        state.setPendingRequest(request);
+        state.setPendingRequest(VodPlayRequest.create(host.getVodKey(), flag, episode));
         publishPlaybackMetadata(episode);
-        dataSource.playerContent(request);
-        host.onPlaybackRequested();
+        if (isConfigChanged()) addressOutdated();
+        else askAddress();
+        if (isAddressAwaited()) host.onPlaybackRequested();
+    }
+
+    private void askAddress() {
+        addressAskedAt = clock.getAsLong();
+        dataSource.playerContent(state.getPendingRequest());
     }
 
     private Episode findEpisode(VodPlayRequest request) {
@@ -1152,11 +1232,15 @@ public class VodPlaybackController {
         return null;
     }
 
+    /**
+     * No answer to the request in hand: an older one's, or for a page that closes. Nothing comes of it. Any other is one,
+     * whichever line it names (2026-12-23, found in review: 夸克 for what was asked as 夸克1 was dropped and the spinner
+     * stayed for good). The request says which line was asked; the name in the answer is for its parser (Result.isUseParse).
+     */
     private boolean cannotApply(PlaybackResult<VodPlayRequest> playback) {
         VodPlayRequest pending = state.getPendingRequest();
         VodPlayRequest request = playback.request();
         if (host.isHostFinishing() || pending == null || request == null) return true;
-        return pending != request || findEpisode(request) == null
-                || (playback.error() == null && !request.accepts(playback.result()));
+        return pending != request || findEpisode(request) == null;
     }
 }

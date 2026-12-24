@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
 
+import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
@@ -48,6 +49,14 @@ public class VodLineFlowTest {
     private int quietRetries;
     private int spinners;
     private boolean changeable = true;
+    private int details;
+    private int finished;
+    // The configuration's address, whether it is there, and what waits for it: one at a time, as SiteViewModel.awaitConfig has it.
+    private String config = "配置一";
+    private boolean configReady = true;
+    private Runnable configWait;
+    private boolean preloading;
+    private final List<VodPlayRequest> preloads = new ArrayList<>();
     private VodPlaybackController controller;
     private final SavedHistory policy = new SavedHistory();
 
@@ -57,16 +66,21 @@ public class VodLineFlowTest {
         saved.setKey(KEY + "@@@" + ID + "@@@0");
         saved.setPosition(C.TIME_UNSET);
         VodDataSource source = new VodDataSource() {
-            @Override public void detailContent(String key, String id) {}
+            @Override public String configUrl() { return config; }
+            @Override public void awaitConfig(Runnable ready) {
+                configWait = configReady ? null : ready;
+                if (configReady) ready.run();
+            }
+            @Override public void detailContent(String key, String id) { details++; }
             @Override public void freshDetail(String key, String id) { freshDetails++; }
             @Override public void playerContent(VodPlayRequest request) { requests.add(request); }
-            @Override public void preloadContent(VodPlayRequest request) {}
+            @Override public void preloadContent(VodPlayRequest request) { preloads.add(request); }
             @Override public void searchContent(List<Site> sites, String keyword, boolean quick) { searches.add(keyword); }
         };
         controller = new VodPlaybackController(new Screen(), source, state, policy, () -> now) {
             @Override MediaMetadata metadata(Episode episode) { return MediaMetadata.EMPTY; }
         };
-        state.setDetailRequest(KEY, ID);
+        state.setDetailRequest(KEY, ID, config);
     }
 
     @After
@@ -1333,6 +1347,461 @@ public class VodLineFlowTest {
         assertTrue("nothing has been given up yet", controller.isAddressAwaited());
     }
 
+    /** The user picks another source of the same title from the list. */
+    private void pickSource(String site) {
+        Vod vod = new Vod() {
+            @Override public String getName() { return "QA"; }
+            @Override public String getId() { return ID; }
+        };
+        vod.setSite(Site.get(site, site.toUpperCase()));
+        controller.selectSource(vod);
+    }
+
+    /**
+     * From the change of source on the key is the new one's, while the lines and cards on screen stay the old one's until
+     * the new detail is there. Whatever is pressed in between asks nothing, and the new source opens as without the press.
+     */
+    private void pressedWhileTheNewSourcesDetailIsAwaited(java.util.function.BiConsumer<Flag, Episode> press) {
+        saved("线路一", "第5集");
+        saved.setPosition(600_000);
+        saved.setDuration(1_200_000);
+        open(line("线路一", 24), line("线路二", 24));
+        addressArrives();
+        controller.playbackReady();
+        Flag shownLine = state.getFlags().get(1);
+        Episode shownCard = state.getFlags().get(0).getEpisodes().get(7);
+        int asked = requests.size();
+        pickSource("other");
+        press.accept(shownLine, shownCard);
+        assertEquals("nothing of the old source under the new one's key", asked, requests.size());
+        open(line("线路一", 24), line("线路二", 24));
+        assertEquals(asked + 1, requests.size());
+        assertEquals("other", last().getKey());
+        assertEquals("the episode that was watched", "线路一/5", last().getId());
+        assertEquals("where it was", 600_000, stored.get("other@@@1@@@0").getPosition());
+        addressFails();
+        assertEquals("no line was picked", "线路二", last().getFlag());
+    }
+
+    @Test
+    public void theNextEpisodeIsNotAskedOfASourceWhoseDetailIsAwaited() {
+        pressedWhileTheNewSourcesDetailIsAwaited((line, card) -> controller.nextEpisode(true));
+    }
+
+    @Test
+    public void theEpisodeBeforeIsNotAskedOfASourceWhoseDetailIsAwaited() {
+        pressedWhileTheNewSourcesDetailIsAwaited((line, card) -> controller.prevEpisode(true));
+    }
+
+    @Test
+    public void aCardOfTheOldSourceIsNotAskedOfTheNewOne() {
+        pressedWhileTheNewSourcesDetailIsAwaited((line, card) -> controller.selectEpisode(card));
+    }
+
+    @Test
+    public void aLineOfTheOldSourceIsNotAskedOfTheNewOne() {
+        pressedWhileTheNewSourcesDetailIsAwaited((line, card) -> controller.pickFlag(line));
+    }
+
+    /** 刷新, and the page come back to while the player belongs to another. */
+    @Test
+    public void aRefreshDoesNotAskTheOldSourcesEpisodeOfTheNewOne() {
+        pressedWhileTheNewSourcesDetailIsAwaited((line, card) -> controller.refresh());
+    }
+
+    /** The app's own change of source; the way back to the first one (whenOtherSourcesLackItToo…) is not lost by the press. */
+    @Test
+    public void aCardPressedWhileTheAppTriesAnotherSourceDoesNotEndTheSearchForTheEpisode() {
+        saved("线路一", "第20集");
+        saved.setPosition(600_000);
+        saved.setDuration(2_400_000);
+        Flag first = line("线路一", 12);
+        open(first);
+        otherSource("qb");
+        assertEquals("qb", key);
+        controller.selectEpisode(first.getEpisodes().get(2));
+        assertTrue(requests.isEmpty());
+        open(line("线路A", 10));
+        controller.onSearchFinished();
+        assertEquals(KEY, key);
+        open(line("线路一", 12));
+        assertEquals("线路一/12", last().getId());
+        assertEquals(List.of("其他片源也没有第20集，改为播放第12集"), notices);
+    }
+
+    /** An address, with the line the source itself names in its answer. */
+    private static Result naming(String line) {
+        Result result = new Result();
+        result.setFlag(line);
+        result.setUrl("http://127.0.0.1/" + line);
+        return result;
+    }
+
+    /** Asked as 夸克1, answered as 夸克: the request says which line was asked, the answer's own name is for its parser. */
+    @Test
+    public void anAnswerThatNamesAnotherLineIsPlayed() {
+        saved("夸克1", "第5集");
+        open(line("夸克1", 24), line("线路二", 24));
+        VodPlayRequest asked = last();
+        Result answer = naming("夸克");
+        controller.onPlaybackResult(new PlaybackResult<>(asked, answer));
+        assertFalse("the spinner goes", controller.isAddressAwaited());
+        assertEquals(asked, state.getPlayingRequest());
+        assertEquals("夸克1", state.getFlag().getFlag());
+        assertEquals("left as the source gave it", "夸克", answer.getFlag());
+        assertEquals(1, requests.size());
+        assertTrue(errors.isEmpty());
+    }
+
+    @Test
+    public void anAnswerThatNamesAnotherLineIsPreparedAheadToo() {
+        preloading = true;
+        saved("夸克1", "第5集");
+        open(line("夸克1", 24));
+        addressArrives();
+        assertEquals("夸克1/6", preloads.get(0).getId());
+        controller.onPreloadResult(new PlaybackResult<>(preloads.get(0), naming("夸克")));
+        controller.nextEpisode(true);
+        assertEquals("no need to ask", 1, requests.size());
+        assertEquals("夸克1/6", state.getPlayingRequest().getId());
+    }
+
+    @Test
+    public void noAnswerAtAllIsAFailureLikeAnyOther() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        controller.onPlaybackResult(new PlaybackResult<>(last(), null));
+        assertEquals("a quick one is asked once more", 2, requests.size());
+        controller.onPlaybackResult(new PlaybackResult<>(last(), null));
+        assertEquals("线路二/5", last().getId());
+        now += VodPlaybackController.QUICK_FAILURE_MS + 1;
+        controller.onPlaybackResult(new PlaybackResult<>(last(), null));
+        assertEquals("此线路暂时无法连接", shown());
+        assertFalse(controller.isAddressAwaited());
+        assertTrue(controller.retryShownFailure());
+    }
+
+    /** What the app calls off itself never gets this far (ViewModelTaskRunner): these are a source's own words. */
+    @Test
+    public void aSourceThatSpeaksOfACancelledCallHasFailedToo() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        sourceSays("java.io.IOException: Canceled");
+        assertEquals("线路二/5", last().getId());
+        sourceSays("thread interrupted");
+        assertEquals("此线路暂时无法连接", shown());
+        assertFalse(controller.isAddressAwaited());
+    }
+
+    @Test
+    public void anAnswerToAnOlderRequestIsDroppedQuietly() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        VodPlayRequest older = last();
+        controller.nextEpisode(true);
+        controller.onPlaybackResult(new PlaybackResult<>(older, naming("线路一")));
+        controller.onPlaybackResult(new PlaybackResult<>(older, naming("别的线路")));
+        controller.onPlaybackResult(new PlaybackResult<>(older, null));
+        controller.onPlaybackResult(new PlaybackResult<>(older, null, new java.io.IOException("connection reset")));
+        controller.onPlaybackResult(new PlaybackResult<>(older, null, new java.io.IOException("Canceled")));
+        assertEquals(2, requests.size());
+        assertTrue(errors.isEmpty());
+        assertTrue("the newer one is still awaited", controller.isAddressAwaited());
+        addressArrives();
+        assertEquals("线路一/6", state.getPlayingRequest().getId());
+    }
+
+    /** What is asked for stays in the lists whatever the source's detail brings meanwhile: the answer has an episode to go to. */
+    @Test
+    public void theEpisodeAskedForStaysInTheListUntilItsAnswerIsThere() {
+        saved("线路一", "第3集");
+        openCached(line("线路一", 10), line("线路二", 10));
+        open(named("线路二", "第1集", "第2集"));
+        addressArrives();
+        assertEquals("线路一/3", state.getPlayingRequest().getId());
+        assertFalse(controller.isAddressAwaited());
+    }
+
+    /** A configuration starts loading: the one in use once more, or another in its place. Its sources are not there yet. */
+    private void configLoads(String address) {
+        config = address;
+        configReady = false;
+        new VodConfig().config(null);
+    }
+
+    /** The load is over; what waited for it goes on. */
+    private void configIsThere() {
+        configReady = true;
+        Runnable waiting = configWait;
+        configWait = null;
+        if (waiting != null) waiting.run();
+    }
+
+    private void configLoadedAnew() {
+        configLoads(config);
+        configIsThere();
+    }
+
+    private void configReplaced() {
+        configLoads("配置二");
+        configIsThere();
+    }
+
+    @Test
+    public void anAddressFromBeforeTheConfigurationWasLoadedAnewIsAskedForAgain() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        configLoads(config);
+        addressArrives();
+        assertEquals("its sources are not there yet", 1, requests.size());
+        assertTrue(controller.isAddressAwaited());
+        configIsThere();
+        assertEquals(2, requests.size());
+        assertEquals("线路一/5", last().getId());
+        addressArrives();
+        assertEquals("线路一/5", state.getPlayingRequest().getId());
+        assertFalse(controller.isAddressAwaited());
+        assertTrue(errors.isEmpty());
+    }
+
+    @Test
+    public void aFailureFromBeforeTheConfigurationWasLoadedAnewIsNotHeldAgainstTheLine() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        configLoadedAnew();
+        addressFails();
+        assertEquals(2, requests.size());
+        assertEquals("线路一/5", last().getId());
+        assertTrue(errors.isEmpty());
+        // One since then counts as ever: quick, so it is asked once more, then the next line.
+        addressHiccups();
+        assertEquals("线路一/5", last().getId());
+        addressHiccups();
+        assertEquals("线路二/5", last().getId());
+    }
+
+    /** Every load left the page dead, long over or not: what it asked later was dropped as well. */
+    @Test
+    public void anEpisodePressedAfterTheConfigurationWasLoadedAnewPlays() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressArrives();
+        controller.playbackReady();
+        configLoadedAnew();
+        controller.nextEpisode(true);
+        assertEquals("线路一/6", last().getId());
+        assertEquals(2, requests.size());
+        addressArrives();
+        assertEquals("线路一/6", state.getPlayingRequest().getId());
+        // While it loads the press waits for it, with the spinner on screen.
+        configLoads(config);
+        controller.nextEpisode(true);
+        assertEquals(2, requests.size());
+        assertTrue(controller.isAddressAwaited());
+        configIsThere();
+        assertEquals("线路一/7", last().getId());
+        addressArrives();
+        assertEquals("线路一/7", state.getPlayingRequest().getId());
+        assertTrue(errors.isEmpty());
+    }
+
+    @Test
+    public void aDetailFromBeforeTheConfigurationWasLoadedAnewIsAskedForAgain() {
+        saved("线路一", "第5集");
+        configLoads(config);
+        open(line("线路一", 24));
+        assertEquals("its sources are not there yet", 0, details);
+        configIsThere();
+        assertEquals(1, details);
+        assertTrue(requests.isEmpty());
+        open(line("线路一", 24));
+        assertEquals("线路一/5", last().getId());
+        assertEquals(0, finished);
+    }
+
+    @Test
+    public void anAddressAwaitedWhenTheConfigurationIsReplacedEndsInWords() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        configReplaced();
+        addressArrives();
+        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), errors);
+        assertFalse("the spinner goes", controller.isAddressAwaited());
+        assertEquals(null, state.getPlayingRequest());
+        assertEquals("nothing is asked of the other configuration's sources", 1, requests.size());
+        assertTrue(switched.isEmpty());
+        assertTrue(searches.isEmpty());
+    }
+
+    @Test
+    public void anEpisodePressedAfterTheConfigurationWasReplacedSaysSoAtOnce() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        addressArrives();
+        controller.playbackReady();
+        configReplaced();
+        assertTrue("what plays goes on", errors.isEmpty());
+        int spun = spinners;
+        controller.nextEpisode(true);
+        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), errors);
+        assertEquals("nothing is asked of the other configuration's sources", 1, requests.size());
+        assertEquals("nothing to wait for", spun, spinners);
+        assertFalse(controller.isAddressAwaited());
+        assertTrue(searches.isEmpty());
+        // Pressed again it looks again.
+        assertTrue(controller.retryShownFailure());
+        assertEquals(2, errors.size());
+        assertEquals(1, requests.size());
+    }
+
+    /** 切换失败，已保留原线路: the configuration that was taken for replaced is the one in use after all. */
+    @Test
+    public void anEpisodePressedOnceTheOldConfigurationIsBackPlays() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        configLoads("配置二");
+        addressArrives();
+        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), errors);
+        configLoads("配置一");
+        configIsThere();
+        assertTrue(controller.retryShownFailure());
+        assertEquals(2, requests.size());
+        assertEquals("线路一/5", last().getId());
+        addressArrives();
+        assertEquals("线路一/5", state.getPlayingRequest().getId());
+    }
+
+    @Test
+    public void aPageStillWaitingForItsDetailWhenTheConfigurationIsReplacedClosesWithWords() {
+        saved("线路一", "第5集");
+        configReplaced();
+        open(line("线路一", 24));
+        assertEquals(1, finished);
+        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), notices);
+        assertEquals("nothing of it is taken up", 0, details);
+        assertTrue(requests.isEmpty());
+        assertFalse(state.hasFlags());
+    }
+
+    /** A pushed address and a file of the device are of no configuration: under another one they play as well. */
+    @Test
+    public void aPushedFilmIsAskedForAgainUnderAnotherConfiguration() {
+        key = SiteApi.PUSH;
+        saved.setKey(key + "@@@" + ID + "@@@0");
+        saved("线路一", "第1集");
+        open(line("线路一", 2));
+        configReplaced();
+        addressArrives();
+        assertTrue(errors.isEmpty());
+        assertEquals(2, requests.size());
+        addressArrives();
+        assertEquals("线路一/1", state.getPlayingRequest().getId());
+        controller.nextEpisode(true);
+        addressArrives();
+        assertEquals("线路一/2", state.getPlayingRequest().getId());
+        assertTrue(errors.isEmpty());
+    }
+
+    /** A start on the kept copy awaits two answers, and there is one wait for the configuration. */
+    @Test
+    public void theAddressAndTheSourcesDetailFromBeforeAreBothAskedForAgain() {
+        saved("线路一", "第3集");
+        openCached(line("线路一", 10));
+        configLoads(config);
+        addressArrives();
+        open(fresh("线路一", 10));
+        assertEquals(1, requests.size());
+        assertEquals(0, freshDetails);
+        configIsThere();
+        assertEquals(2, requests.size());
+        assertEquals(1, freshDetails);
+        addressArrives();
+        open(fresh("线路一", 12));
+        assertEquals("线路一/3", state.getPlayingRequest().getId());
+        assertEquals(12, state.getFlags().get(0).getEpisodes().size());
+        assertEquals("nothing is asked a third time", 2, requests.size());
+        assertTrue(errors.isEmpty());
+    }
+
+    @Test
+    public void theSourcesDetailComingAfterTheConfigurationWasReplacedLeavesWhatPlaysAlone() {
+        saved("线路一", "第3集");
+        openCached(line("线路一", 10));
+        addressArrives();
+        controller.playbackReady();
+        configReplaced();
+        open(fresh("线路一", 10));
+        assertTrue(errors.isEmpty());
+        assertTrue(notices.isEmpty());
+        assertEquals(0, finished);
+        // Nor does a failure wait for another one.
+        controller.playbackError("stalled");
+        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), errors);
+        assertFalse(controller.isAddressAwaited());
+        assertEquals(1, requests.size());
+    }
+
+    @Test
+    public void aFailureThatWaitsForTheSourcesDetailEndsInWordsWhenTheConfigurationIsReplaced() {
+        saved("线路一", "第3集");
+        openCached(line("线路一", 10));
+        addressFails();
+        assertTrue(controller.isAddressAwaited());
+        configReplaced();
+        open(fresh("线路一", 10));
+        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), errors);
+        assertFalse(controller.isAddressAwaited());
+        assertEquals(1, requests.size());
+        assertEquals(0, finished);
+    }
+
+    /** An old detail is asked for again before a failure counts: of the configuration loaded anew, not of another one's source. */
+    @Test
+    public void anOldDetailIsAskedForOnlyUnderItsOwnConfiguration() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        addressArrives();
+        now += 2 * 60 * 60_000L;
+        configLoadedAnew();
+        controller.playbackError("HTTP 404");
+        assertEquals(1, freshDetails);
+        open(fresh("线路一", 24), fresh("线路二", 24));
+        open(fresh("线路一", 24), fresh("线路二", 24));
+        assertEquals("新/线路一/5", last().getId());
+        addressArrives();
+        now += 2 * 60 * 60_000L;
+        int asked = freshDetails;
+        controller.playbackReady();
+        controller.nextEpisode(true);
+        addressArrives();
+        configReplaced();
+        controller.playbackError("HTTP 404");
+        assertEquals(asked, freshDetails);
+        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), errors);
+    }
+
+    @Test
+    public void aSourcePickedAfterTheConfigurationWasReplacedOpensAsEver() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        configReplaced();
+        addressArrives();
+        assertEquals(1, errors.size());
+        pickSource("other");
+        open(line("线路A", 24));
+        assertEquals("other", last().getKey());
+        assertEquals("线路A/5", last().getId());
+        addressArrives();
+        assertEquals("线路A/5", state.getPlayingRequest().getId());
+        assertEquals(1, errors.size());
+        // Its detail awaited when the configuration is replaced again: there are no lines to stay with.
+        pickSource("another");
+        configLoads("配置三");
+        open(line("线路B", 24));
+        assertEquals(1, finished);
+        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), notices);
+    }
+
     private final class SavedHistory extends VodHistoryPolicy {
         // The first source's history is the saved one; another source has its own (stale, or none yet).
         @Override public History findOrCreate(String key, String mark, Vod item) {
@@ -1373,7 +1842,7 @@ public class VodLineFlowTest {
         @Override public boolean isFullscreenForPlayback() { return false; }
         @Override public boolean isLivePlayback() { return false; }
         @Override public boolean canTrackPlaybackProgress() { return false; }
-        @Override public boolean canPreloadNext() { return false; }
+        @Override public boolean canPreloadNext() { return preloading; }
         @Override public void onPlaybackRetry(boolean quiet) { retried++; if (quiet) quietRetries++; }
         @Override public long getPlayerPosition() { return 0; }
         @Override public long getPlayerDuration() { return 0; }
@@ -1384,7 +1853,7 @@ public class VodLineFlowTest {
         @Override public void resetPlaybackForError(String msg) { errors.add(msg); }
         @Override public void replay(long position) {}
         @Override public void startPlayback(Result result, boolean useParse, long startPositionMs, MediaMetadata metadata) {}
-        @Override public boolean preloadPlayback(Result result, long startPositionMs, MediaMetadata metadata) { return false; }
+        @Override public boolean preloadPlayback(Result result, long startPositionMs, MediaMetadata metadata) { return preloading; }
         @Override public void clearPreload() {}
         @Override public void loadDanmaku(Result result, History history, Episode episode) {}
         @Override public void renderDetail(Vod item, History history) {}
@@ -1414,6 +1883,6 @@ public class VodLineFlowTest {
         @Override public void showSwitchSource(Vod item) {}
         @Override public void showNoNext(boolean reversed) {}
         @Override public void showNoPrev(boolean reversed) {}
-        @Override public void finishVod() {}
+        @Override public void finishVod() { finished++; }
     }
 }

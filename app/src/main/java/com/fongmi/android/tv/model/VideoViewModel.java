@@ -28,7 +28,7 @@ public class VideoViewModel extends SiteViewModel implements VodDataSource {
     private final MutableLiveData<PlaybackResult<VodPlayRequest>> playback;
     private final ViewModelTaskRunner<TaskType> requestTasks;
     private final VodPlaybackState playbackState;
-    private int detailGeneration, playbackGeneration, preloadGeneration;
+    private int detailGeneration, fetchGeneration, playbackGeneration, preloadGeneration;
 
     public VideoViewModel() {
         detail = new MutableLiveData<>();
@@ -61,6 +61,13 @@ public class VideoViewModel extends SiteViewModel implements VodDataSource {
     private final Runnable freshDetailDue = this::startFreshDetail;
 
     @Override
+    public String configUrl() {
+        return VodConfig.getUrl();
+    }
+
+    // Only a newer request makes an answer void. One from before the configuration was loaded anew or replaced is handed on
+    // like any other: the page asks again or says so (VodPlaybackController.isConfigChanged). Dropped here, it waited for good.
+    @Override
     public void detailContent(String key, String id) {
         requestTasks.cancelAll();
         int generation = ++detailGeneration;
@@ -70,7 +77,7 @@ public class VideoViewModel extends SiteViewModel implements VodDataSource {
         Task.execute(() -> {
             Result cached = VodDetailCache.get(config, key, id, System.currentTimeMillis());
             App.post(() -> {
-                if (generation != detailGeneration || revision != VodConfig.getDiscoveryRevision()) return;
+                if (generation != detailGeneration) return;
                 if (cached == null) {
                     fetchDetail(key, id, config, generation, revision);
                     return;
@@ -102,6 +109,7 @@ public class VideoViewModel extends SiteViewModel implements VodDataSource {
     }
 
     private void fetchDetail(String key, String id, String config, int generation, long revision) {
+        int token = ++fetchGeneration;
         requestTasks.execute(
                 TaskType.DETAIL,
                 Constant.TIMEOUT_VOD,
@@ -109,14 +117,14 @@ public class VideoViewModel extends SiteViewModel implements VodDataSource {
                 value -> {
                     String kept = VodDetailCache.encode(config, key, id, value.result(), System.currentTimeMillis());
                     App.post(() -> {
-                        if (generation != detailGeneration || revision != VodConfig.getDiscoveryRevision()) return;
+                        if (generation != detailGeneration || token != fetchGeneration) return;
                         ResourceHealth.recordDetail(key, id, value.result(), revision);
-                        Task.execute(() -> VodDetailCache.write(config, key, id, kept));
+                        if (revision == VodConfig.getDiscoveryRevision()) Task.execute(() -> VodDetailCache.write(config, key, id, kept));
                         detail.setValue(value);
                     });
                 },
                 error -> App.post(() -> {
-                    if (generation != detailGeneration || revision != VodConfig.getDiscoveryRevision()) return;
+                    if (generation != detailGeneration || token != fetchGeneration) return;
                     ResourceHealth.recordDetailFailure(key, id, error, revision);
                     detail.setValue(new VodDetailResult(key, id, Result.error(
                             ResourceHealth.failureStatus(error) == ResourceHealth.Status.INVALID
@@ -158,9 +166,8 @@ public class VideoViewModel extends SiteViewModel implements VodDataSource {
     private void loadPlayback(VodPlayRequest request, TaskType type, MutableLiveData<PlaybackResult<VodPlayRequest>> output) {
         int detailToken = detailGeneration;
         int token = type == TaskType.PLAYBACK ? ++playbackGeneration : ++preloadGeneration;
-        long revision = VodConfig.getDiscoveryRevision();
         java.util.function.Consumer<PlaybackResult<VodPlayRequest>> publish = value -> App.post(() -> {
-            if (detailToken != detailGeneration || revision != VodConfig.getDiscoveryRevision()) return;
+            if (detailToken != detailGeneration) return;
             if (token != (type == TaskType.PLAYBACK ? playbackGeneration : preloadGeneration)) return;
             output.setValue(value);
             if (type == TaskType.PLAYBACK) startFreshDetail();
