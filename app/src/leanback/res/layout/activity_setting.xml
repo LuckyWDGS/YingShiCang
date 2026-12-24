@@ -10,7 +10,8 @@
         <TextView android:id="@+id/navPlayback" style="@style/SettingHomeNav" android:text="@string/setting_home_playback"/>
         <TextView android:id="@+id/navDanmaku" style="@style/SettingHomeNav" android:text="@string/setting_home_danmaku"/>
         <TextView android:id="@+id/navGeneral" style="@style/SettingHomeNav" android:text="@string/setting_home_general"/>
-        <TextView android:id="@+id/navAbout" style="@style/SettingHomeNav" android:text="@string/setting_home_about"/>
+        <!-- At its end the dot of a waiting update: 12dp from the edge, 7dp wide, 4dp from the name at least. -->
+        <TextView android:id="@+id/navAbout" style="@style/SettingHomeNav" android:paddingEnd="23dp" android:text="@string/setting_home_about"/>
     </LinearLayout>
     <View android:layout_width="1dp" android:layout_height="match_parent" android:layout_marginStart="18dp" android:layout_marginEnd="18dp" android:background="#242424"/>
     <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:orientation="vertical">

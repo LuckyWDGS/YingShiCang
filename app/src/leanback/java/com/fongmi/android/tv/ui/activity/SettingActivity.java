@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
@@ -100,10 +101,10 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     /** LINK opens a window or a page (arrow), TOGGLE is a switch, CHOICE goes to its next value, ACTION does something at once. */
     private static final int LINK = 0, TOGGLE = 1, CHOICE = 2, ACTION = 3, INFO = 4, INPUT = 5, GROUP = 6;
     private static final int[] NAV_ICONS = {R.drawable.ic_setting_sources, R.drawable.ic_setting_play, R.drawable.ic_setting_danmaku, R.drawable.ic_setting_general, R.drawable.ic_setting_update};
+    private static final int NAV_ICON_DP = 24;
 
     private ActivitySettingBinding mBinding;
     private final Page[] pages = new Page[8];
-    private final Drawable[] navIcons = new Drawable[NAV_ICONS.length];
     private TextView[] nav;
     private int page = -1;
     /** The row a second-level page was opened from; Back returns focus to it. */
@@ -232,6 +233,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         cache = getString(R.string.setting_home_loading);
         buildPages();
         initNav(savedInstanceState);
+        fitAbout();
         fitShortScreen();
         setUpdateText();
         setCacheText();
@@ -676,9 +678,9 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         nav = new TextView[]{mBinding.navSources, mBinding.navPlayback, mBinding.navDanmaku, mBinding.navGeneral, mBinding.navAbout};
         for (int i = 0; i < nav.length; i++) {
             final int tab = i;
-            navIcons[i] = ContextCompat.getDrawable(this, NAV_ICONS[i]);
-            if (navIcons[i] != null) navIcons[i].setBounds(0, 0, ResUtil.dp2px(24), ResUtil.dp2px(24));
-            nav[i].setCompoundDrawablesRelative(navIcons[i], null, null, null);
+            Drawable icon = ContextCompat.getDrawable(this, NAV_ICONS[i]);
+            if (icon != null) icon.setBounds(0, 0, ResUtil.dp2px(NAV_ICON_DP), ResUtil.dp2px(NAV_ICON_DP));
+            nav[i].setCompoundDrawablesRelative(icon, null, null, null);
             nav[i].setOnFocusChangeListener((view, focused) -> {
                 if (!focused || switching) return;
                 described = null;
@@ -805,6 +807,20 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         if (top >= 0 && top < mBinding.sectionScroll.getScrollY()) mBinding.sectionScroll.smoothScrollTo(0, top);
     }
 
+    /**
+     * 关于与更新 lost its last character to the dot of a waiting update (2026-12-23). Beside the dot the name has room at the
+     * usual font size. With a larger system font it is drawn as large as fits there, also while no update waits: the
+     * name stays as it is when one comes.
+     */
+    private void fitAbout() {
+        TextView tab = mBinding.navAbout;
+        // The width of the column, which is a fixed one: nothing is laid out yet.
+        int room = ((View) tab.getParent()).getLayoutParams().width - tab.getPaddingStart() - tab.getPaddingEnd()
+                - ResUtil.dp2px(NAV_ICON_DP) - tab.getCompoundDrawablePadding();
+        float name = tab.getPaint().measureText(tab.getText().toString());
+        if (name > room) tab.setTextSize(TypedValue.COMPLEX_UNIT_PX, (float) Math.floor(tab.getTextSize() * room / name));
+    }
+
     private void fitShortScreen() {
         // The TV UI also runs on wide phones; keep all five tabs on screen.
         if (ResUtil.getScreenHeight(this) >= ResUtil.dp2px(500)) return;
@@ -840,9 +856,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         }
         UpdateTag.animate(updateArrow, waiting && resumed);
         describe();
-        Drawable dot = waiting ? ContextCompat.getDrawable(this, R.drawable.shape_update_dot) : null;
-        if (dot != null) dot.setBounds(0, 0, ResUtil.dp2px(7), ResUtil.dp2px(7));
-        mBinding.navAbout.setCompoundDrawablesRelative(navIcons[ABOUT], null, dot, null);
+        mBinding.navAbout.setForeground(waiting ? ContextCompat.getDrawable(this, R.drawable.shape_update_dot) : null);
     }
 
     @Override
