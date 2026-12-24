@@ -156,7 +156,12 @@ public final class HomeDiscovery {
             view.setPadding(ResUtil.dp2px(6), 0, ResUtil.dp2px(6), 0);
             tabs.add(view);
             binding.categories.addView(view);
-            view.setOnClickListener(v -> select(index));
+            view.setOnClickListener(v -> {
+                boolean opens = index != active;
+                select(index);
+                // The second half of a press sent twice would open the filters of the tab the first one opened.
+                if (opens && !v.isInTouchMode()) guardKey();
+            });
         }
         wireCategoryFocus();
         // The filter indicator is a fixed end drawable, hidden unless the tab is open: as an inline text
@@ -164,6 +169,7 @@ public final class HomeDiscovery {
         // a full row clipped it. Every tab, 主页 included, reserves the same end space, so the labels
         // sit at equal gaps (user 2026-10-24: 主页 was closer to its neighbour than the others).
         for (TextView tab : tabs) {
+            tab.setOnKeyListener((view, key, event) -> tabKey(view, event));
             tab.setCompoundDrawablePadding(ResUtil.dp2px(3));
             tab.setCompoundDrawableTintList(androidx.core.content.ContextCompat.getColorStateList(activity, R.color.home_category_text));
         }
@@ -186,7 +192,7 @@ public final class HomeDiscovery {
             if (inCards(newFocus)) settleCards();
             if (newFocus == null || oldFocus == null || newFocus.isInTouchMode() || parkingFocus) return;
             if (!tabs.contains(newFocus)) { followOptionFocus(oldFocus, newFocus); return; }
-            if (tabs.indexOf(newFocus) != active) tabPending = binding.categories.postDelayed(focusSelect, FOCUS_SELECT_MS);
+            if (tabs.indexOf(newFocus) != active) openTabLater();
         });
         // A panel opened by a finger or an air mouse has no focus. A remote's first key then gives it to the default focus
         // (updateOptionSelections), but up to Android 8.1 to the view at the top left, 主页. Posted: that search is to use
@@ -376,9 +382,9 @@ public final class HomeDiscovery {
         return true;
     }
 
-    /** Whether what the rows below list depends on the choice made in this one. */
+    /** 类型, on whose choice the rows below can depend: alike on every configuration, also on one without forms. */
     private boolean rulesOthers(FilterRow row) {
-        return row != null && row == options.get(formNote != null ? FilterRows.TYPE : active == AI_DRAMA ? AiDramaCatalog.CATEGORY : "");
+        return row != null && row == options.get(active == AI_DRAMA ? AiDramaCatalog.CATEGORY : isSourceFilter() ? FilterRows.TYPE : "");
     }
 
     private void selectFocusedOption() {
@@ -389,6 +395,23 @@ public final class HomeDiscovery {
 
     // A tab has the focus and opens when its 250ms are over.
     private boolean tabPending;
+
+    private void openTabLater() {
+        tabPending = binding.categories.postDelayed(focusSelect, FOCUS_SELECT_MS);
+    }
+
+    /**
+     * OK on a tab only just reached: from the press on its release opens the tab. Were the 250ms to end first, the release
+     * found it open and opened its filters as well, with the remote in them (2026-12-23, LDPlayer).
+     */
+    private boolean tabKey(View tab, KeyEvent event) {
+        if (!KeyUtil.isEnterKey(event)) return false;
+        if (event.getAction() == KeyEvent.ACTION_DOWN && tabPending) {
+            binding.categories.removeCallbacks(focusSelect);
+            tabPending = false;
+        } else if (event.getAction() == KeyEvent.ACTION_UP && event.isCanceled() && tab.isFocused() && tabs.indexOf(tab) != active) openTabLater();
+        return false;
+    }
 
     private void selectFocusedTab() {
         tabPending = false;
@@ -440,6 +463,8 @@ public final class HomeDiscovery {
 
     public boolean isHistory() { return active == HISTORY; }
     public boolean isHome() { return active == 0; }
+    /** 主页 is open and the remote not on its way to another tab. */
+    public boolean restsOnHome() { return isHome() && !tabPending; }
     public boolean isAiDrama() { return active == AI_DRAMA; }
     private boolean isSourceFilter() { return active == 4 || active == 5; }
 
@@ -912,10 +937,13 @@ public final class HomeDiscovery {
     private boolean closeFilters(boolean menu) {
         if (!panelOpen()) return false;
         boolean touch = binding.filterPanel.isInTouchMode();
-        if (touch && menu) tabs.get(active).requestFocusFromTouch();
-        else if (!touch) {
+        if (!touch || menu) {
             boolean same = returnItem != null && returnGeneration == generation && returnItem == cardItem(returnCard);
-            if (!same || !returnCard.requestFocus()) focusCurrentTab();
+            // The finger may have touched the panel meanwhile: the key ends touch mode first.
+            if (!same || !returnCard.requestFocusFromTouch()) {
+                if (touch) tabs.get(active).requestFocusFromTouch();
+                else focusCurrentTab();
+            }
         }
         showFilters(false);
         return true;
@@ -1113,11 +1141,14 @@ public final class HomeDiscovery {
         revealBeforeDraw(options.values());
         FilterRow row = focusKey == null ? null : options.get(focusKey);
         if (row == null || !row.shown()) return;
-        TextView target = row.selected();
-        for (TextView view : row.chips) if (Objects.equals(view.getTag(), focusValue)) target = view;
+        TextView same = null;
+        for (TextView view : row.chips) if (Objects.equals(view.getTag(), focusValue)) same = view;
+        TextView target = same != null ? same : row.selected();
         if (target == null) return;
         parkingFocus = true;
         try { target.requestFocus(); } finally { parkingFocus = false; }
+        // The option is no longer offered: the release of OK is not for the one that stands in for it.
+        if (same == null) return;
         // The remote had only just reached this option: it is still taken after its pause, or by the release of OK.
         if (pending && !target.isSelected()) takeOptionLater();
         target.setPressed(pressed);

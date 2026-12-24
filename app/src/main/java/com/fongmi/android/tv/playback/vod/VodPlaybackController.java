@@ -495,9 +495,10 @@ public class VodPlaybackController {
         return shownFailure != null && shownFailure == state.getActiveRequest();
     }
 
-    /** The address in hand was asked for and has neither come nor been given up: the spinner belongs on screen. */
+    /** The address in hand was asked for and has neither come nor been given up, or will be asked for again once the
+     *  source's detail is there: the spinner belongs on screen. */
     public boolean isAddressAwaited() {
-        return state.getPendingRequest() != null && state.getPendingRequest() != shownFailure;
+        return deferredError != null || state.getPendingRequest() != null && state.getPendingRequest() != shownFailure;
     }
 
     private void selectFlag(Flag item, boolean force) {
@@ -746,16 +747,14 @@ public class VodPlaybackController {
         // The same address started once more (OK in full screen) and failed again: nothing shown until it is dealt with.
         shownFailure = null;
         if (cachedDetail) {
-            deferredError = msg;
-            deferredRefused = sourceRefused;
+            deferError(msg, sourceRefused);
             return;
         }
         VodPlayRequest playing = state.getPlayingRequest();
         // Never played and the detail is old: its addresses are the first suspect, before the same one is
         // asked twice more. A stall in something that was playing is retried in place first.
         if (playing != null && !playing.matches(startedRequest) && askStaleDetail()) {
-            deferredError = msg;
-            deferredRefused = sourceRefused;
+            deferError(msg, sourceRefused);
             return;
         }
         if (retries.take(playing, clock.getAsLong(), sourceRefused ? REFUSED_RETRIES : VodRetryBudget.RETRIES)) {
@@ -767,8 +766,7 @@ public class VodPlaybackController {
             return;
         }
         if (askStaleDetail()) {
-            deferredError = msg;
-            deferredRefused = sourceRefused;
+            deferError(msg, sourceRefused);
             return;
         }
         preloader.clear();
@@ -782,6 +780,13 @@ public class VodPlaybackController {
         fallbackPolicy.playbackError();
     }
 
+    /** The player's failure waits for the source's detail, after which the film is asked for again: the spinner stands meanwhile. */
+    private void deferError(String msg, boolean sourceRefused) {
+        deferredError = msg;
+        deferredRefused = sourceRefused;
+        host.onPlaybackRequested();
+    }
+
     private void recordPlaybackHealth(VodPlayRequest request, ResourceHealth.Status status) {
         if (state.getResourceRevision() != VodConfig.getDiscoveryRevision() || findEpisode(request) == null) return;
         ResourceHealth.recordPlayback(host.getVodKey(), host.getVodId(), request, state.getFlags(), status, state.getResourceRevision());
@@ -793,7 +798,9 @@ public class VodPlaybackController {
     public void playbackReady() {
         if (state.getPlayingRequest() == null) return;
         startedRequest = state.getPlayingRequest();
-        shownFailure = null;
+        // Also one that waits: the same address was started once more (OK in full screen) and plays, and the source's
+        // detail, when it comes, must not stop the film for it.
+        forgetFailure();
         origin = null;
         staleAsked = false;
         addressRetried = null;

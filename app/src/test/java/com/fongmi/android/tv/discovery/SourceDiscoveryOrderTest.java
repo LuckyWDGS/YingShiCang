@@ -63,6 +63,18 @@ public class SourceDiscoveryOrderTest {
         assertEquals(List.of("小妇人(国语)", "小妇人"), shown(shown.accept(batch(other), true)));
     }
 
+    /** On screen without a year; a version found later tells it, and only then the film of another year comes in. */
+    @Test public void theYearOfAFilmOnScreenCanComeLater() {
+        Item mandarin = item("小妇人(国语)", ""), cantonese = item("小妇人(粤)", "1994"), other = item("小妇人", "2019");
+        for (List<Item> last : List.of(List.of(mandarin, cantonese, other), List.of(other, mandarin, cantonese))) {
+            SourceDiscoveryOrder.Shown<Item> shown = new SourceDiscoveryOrder.Shown<>();
+            assertEquals(List.of(mandarin), shown.accept(SourceDiscoveryOrder.dedupe(List.of(mandarin), FIELDS), false));
+            assertEquals(List.of(mandarin), shown.accept(SourceDiscoveryOrder.dedupe(List.of(mandarin, cantonese), FIELDS), true));
+            // Its own order puts the other film first or last: the one on screen knows its year by now.
+            assertEquals(List.of(mandarin, other), shown.accept(SourceDiscoveryOrder.dedupe(last, FIELDS), true));
+        }
+    }
+
     @Test public void heatOrdersSourcesWithoutTheirOwnSortNewestFirstThenTakesTurns() {
         List<Item> oldFirst = List.of(item("老1", "1990"), item("新1", "2025"), item("无年份", ""), item("中1", "2010"));
         List<Item> sorted = List.of(item("热A", "2001"), item("热B", "2024"));

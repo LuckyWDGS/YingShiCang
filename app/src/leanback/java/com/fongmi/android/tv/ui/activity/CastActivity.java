@@ -475,7 +475,8 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
         }
         mKeyDown.reset();
         seekTo(time);
-        if (isBuffering()) hideSeek();
+        // As on the detail page: over the words of a failure nothing else would take the bubble away.
+        if (isBuffering() || isVisible(mBinding.widget.error)) hideSeek();
     }
 
     @Override

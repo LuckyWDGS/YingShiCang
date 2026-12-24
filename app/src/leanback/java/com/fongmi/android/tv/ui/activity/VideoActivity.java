@@ -778,29 +778,37 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         notifyItemChanged(mBinding.flag, mFlagAdapter);
     }
 
+    /**
+     * Playback moved on: the grid goes to the range of the episode now playing, unless the remote is among the ranges or on
+     * another card, where the user is looking at another part of the line. On the playing card it goes along, into the next
+     * range as well, and to the same episode of another line, whose places can be others.
+     */
     @Override
     public void renderEpisodeSelection(Episode item) {
-        followPlayingRange();
-        boolean browsing = isBrowsingEpisodes();
+        boolean browsing = isBrowsingEpisodes(), along = !browsing && mBinding.episode.hasRemote();
+        int playing = mEpisodeAdapter.getPlayingRange();
+        mRangeAdapter.setPlaying(playing);
+        if (!browsing && mBinding.range.getFocusedChild() == null) showRange(playing);
         mBinding.episode.post(mEpisodeAdapter::refreshSelection);
         // The playing card is scrolled to only when it is among the cards on screen, and not from under the remote.
-        if (!browsing && mEpisodeAdapter.getPlayingRange() == mEpisodeAdapter.getRange()) mBinding.episode.setSelectedPosition(mEpisodeAdapter.getPosition());
+        if (browsing || playing != mEpisodeAdapter.getRange()) return;
+        if (along) mBinding.episode.focusAfterLayout(mEpisodeAdapter.getPosition());
+        else mBinding.episode.setSelectedPosition(mEpisodeAdapter.getPosition());
     }
 
     private boolean mBrowsingEpisodes;
 
     /**
      * Whether the remote is on a card other than the playing one: the user is looking around, and a retry, which says
-     * nothing, took the remote back to the playing card (found in review, 2026-12-23). From the playing card it goes
-     * along when playback moves on. Between putting the cards in anew and their layout no card has a place: what held
-     * before holds.
+     * nothing, took the remote back to the playing card (found in review, 2026-12-23). Cards put in anew may not know yet
+     * which of them plays: until the remote has reached its place among them, what held before holds.
      */
     private boolean isBrowsingEpisodes() {
-        if (!mBinding.episode.hasPendingAdapterUpdates()) {
+        if (!mBinding.episode.isFocusAwaited()) {
             int place = mBinding.episode.getFocusedPosition();
             mBrowsingEpisodes = place != RecyclerView.NO_POSITION && !mEpisodeAdapter.isDrawnPlaying(place);
         }
-        return mBrowsingEpisodes && mBinding.episode.hasFocus();
+        return mBrowsingEpisodes && mBinding.episode.hasRemote();
     }
 
     /**
@@ -1007,7 +1015,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         // The same line shown again (its fresh detail arriving) leaves the remote in the range it is browsing,
         // and on its episode (user 2026-12-23): putting the cards in anew takes it off, and it fell to the preview.
         // Asked before that, afterwards the card has no place.
-        int browsing = mBinding.episode.hasFocus() || mBinding.range.hasFocus() ? mEpisodeAdapter.getRange() : -1;
+        int browsing = mBinding.episode.hasRemote() || mBinding.range.getFocusedChild() != null ? mEpisodeAdapter.getRange() : -1;
         isBrowsingEpisodes();
         int place = mBinding.episode.getFocusedPosition();
         Episode focused = mEpisodeAdapter.get(place);
@@ -1049,18 +1057,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         if (!mEpisodeAdapter.showRange(range)) return;
         mRangeAdapter.setShown(range);
         mBinding.episode.showRow(mEpisodeAdapter.getPosition());
-        if (!mBinding.range.hasFocus()) mBinding.range.setSelectedPosition(range);
-    }
-
-    /**
-     * Playback moved on: the grid goes to the range of the episode now playing, unless the remote is among
-     * the ranges or the cards, where the user is looking at another part of the line.
-     */
-    private void followPlayingRange() {
-        int playing = mEpisodeAdapter.getPlayingRange();
-        mRangeAdapter.setPlaying(playing);
-        if (mBinding.episode.hasFocus() || mBinding.range.hasFocus()) return;
-        showRange(playing);
+        if (mBinding.range.getFocusedChild() == null) mBinding.range.setSelectedPosition(range);
     }
 
     /** The row reports every change of its selection; only one that follows the remote is the user's. */
@@ -1939,6 +1936,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     protected void onError(String msg) {
         cancelPendingSeek();
+        // Here already: a failure that waits for the source's detail is dealt with only when that has come.
+        dropHold();
         mVod.playbackError(msg, player().takeSourceRefused());
     }
 
@@ -2212,7 +2211,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
             hideSeek();
             return;
         }
-        if (seekTo(time) || isBuffering()) hideSeek();
+        // Over the words of a failure nothing else would take the bubble away: the film does not move.
+        if (seekTo(time) || isBuffering() || isVisible(mBinding.widget.error)) hideSeek();
         mKeyDown.reset();
     }
 

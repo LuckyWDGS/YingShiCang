@@ -8,7 +8,6 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -75,7 +74,7 @@ public final class SourceDiscoveryOrder {
         Groups titles = new Groups();
         for (T item : items) {
             Card<T> card = Card.of(item, fields);
-            int title = titles.of(card);
+            int title = titles.of(card).number;
             if (title == result.size()) {
                 result.add(card);
                 continue;
@@ -91,19 +90,20 @@ public final class SourceDiscoveryOrder {
      * standing for every year it hid the film of 2019 behind that of 1994 (2026-12-23, found in review).
      */
     static final class Groups {
-        private final Map<String, List<int[]>> byName = new HashMap<>();
+        private final Map<String, List<Title>> byName = new HashMap<>();
         private int size;
 
-        /** The number of the card's title, counted from 0 in the order met; a new one is added. */
-        int of(Card<?> card) {
-            List<int[]> years = byName.computeIfAbsent(card.base(), name -> new ArrayList<>());
-            for (int[] title : years) {
-                if (card.year() != 0 && title[0] != 0 && Math.abs(title[0] - card.year()) > 1) continue;
-                if (title[0] == 0) title[0] = card.year();
-                return title[1];
+        /** The card's title; a new one is added. */
+        Title of(Card<?> card) {
+            List<Title> titles = byName.computeIfAbsent(card.base(), name -> new ArrayList<>());
+            for (Title title : titles) {
+                if (card.year() != 0 && title.year != 0 && Math.abs(title.year - card.year()) > 1) continue;
+                title.learn(card.year());
+                return title;
             }
-            years.add(new int[]{card.year(), size});
-            return size++;
+            Title title = new Title(size++, card.year());
+            titles.add(title);
+            return title;
         }
 
         /** Adds a card's title; false when it was met before. */
@@ -114,6 +114,21 @@ public final class SourceDiscoveryOrder {
         }
     }
 
+    /** One title: its number, counted from 0 in the order met, and the year its versions tell, 0 when none has. */
+    static final class Title {
+        final int number;
+        private int year;
+
+        Title(int number, int year) {
+            this.number = number;
+            this.year = year;
+        }
+
+        void learn(int year) {
+            if (this.year == 0) this.year = year;
+        }
+    }
+
     /**
      * The list the page shows, kept where it is shown. Until the user is in the cards each batch replaces it; from
      * then on it only grows at its end. The last word is said here, right before a batch is drawn: one put in order
@@ -121,7 +136,8 @@ public final class SourceDiscoveryOrder {
      * read in the code).
      */
     public static final class Shown<T> {
-        private final Set<T> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        // Every version met since the list stands still, on screen or not, with its title.
+        private final Map<T, Title> seen = new IdentityHashMap<>();
         private List<Card<T>> last = List.of();
         private List<T> items = List.of();
         private Groups groups;
@@ -134,10 +150,21 @@ public final class SourceDiscoveryOrder {
             }
             if (groups == null) {
                 groups = new Groups();
-                for (Card<T> card : last) if (seen.add(card.item())) groups.admit(card);
+                for (Card<T> card : last) seen.put(card.item(), groups.of(card));
+            }
+            // First the years that versions found since give the films on screen: without them a film of the same name from
+            // another year is taken for the one there, and never comes (2026-12-23, found in review).
+            for (Card<T> card : batch) {
+                Title title = seen.get(card.item());
+                if (title != null) title.learn(card.year());
             }
             List<T> added = new ArrayList<>();
-            for (Card<T> card : batch) if (seen.add(card.item()) && groups.admit(card)) added.add(card.item());
+            for (Card<T> card : batch) {
+                if (seen.containsKey(card.item())) continue;
+                int before = groups.size;
+                seen.put(card.item(), groups.of(card));
+                if (groups.size > before) added.add(card.item());
+            }
             if (added.isEmpty()) return items;
             List<T> next = new ArrayList<>(items);
             next.addAll(added);
