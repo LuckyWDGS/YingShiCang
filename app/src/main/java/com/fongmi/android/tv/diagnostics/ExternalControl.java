@@ -64,7 +64,8 @@ public final class ExternalControl {
     }
 
     /**
-     * A key press seen by a screen. Media keys are always of interest; any other key only when it was not
+     * A key press seen by a screen. Media keys are always of interest, and so is MENU: it opens Home's filter panel
+     * (user 2026-12-23), many remotes have none, and nothing said how many. Any other key only when it was not
      * pressed on a device (an injected key has the virtual keyboard's id), which is how another app plays the remote.
      */
     public static void key(Activity screen, KeyEvent event) {
@@ -82,7 +83,7 @@ public final class ExternalControl {
 
     /** The line for a key press, or null when it is an ordinary press on the remote. */
     static String keyDetail(String code, boolean media, boolean virtual, String screen) {
-        if (!media && !virtual) return null;
+        if (!media && !virtual && !"KEYCODE_MENU".equals(code)) return null;
         // A key the system could not name tells nothing, and a Sony BRAVIA sends them from a virtual device all
         // the time: 984 of its 1033 lines in three hours (2026-11-29), which used up every minute's lines.
         if (!media && "KEYCODE_UNKNOWN".equals(code)) return null;

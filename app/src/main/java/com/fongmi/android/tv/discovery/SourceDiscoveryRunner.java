@@ -120,16 +120,15 @@ public final class SourceDiscoveryRunner {
     private final long revision = VodConfig.getDiscoveryRevision();
     private final DiscoveryCatalog.State state;
     private final List<SourceSlot> sources = new ArrayList<>();
-    private final Map<String, Vod> visible = new LinkedHashMap<>();
     private static final SourceDiscoveryOrder.Fields<Vod> FIELDS = new SourceDiscoveryOrder.Fields<>() {
         @Override public String title(Vod item) { return item.getName(); }
         @Override public String year(Vod item) { return item.getYear(); }
         @Override public String score(Vod item) { return item.getScore(); }
     };
-    private final SourceDiscoveryOrder.Groups<Vod> shown = new SourceDiscoveryOrder.Groups<>(FIELDS);
-    // Until the user is in the cards, each publish lays the whole list out again in its final order;
-    // after that cards are only appended, so nothing moves above the focused card.
-    private volatile boolean settled;
+    // Until the user is in the cards, each batch lays the whole list out again in its final order;
+    // after that cards are only appended, so nothing moves above the focused card. Main thread only.
+    private final SourceDiscoveryOrder.Shown<Vod> shown = new SourceDiscoveryOrder.Shown<>(FIELDS);
+    private boolean settled;
     private int publishedAccepted = -1;
     private final MetadataCache cache;
     private final OkHttpClient client;
@@ -404,19 +403,14 @@ public final class SourceDiscoveryRunner {
         boolean[] byYear = new boolean[sources.size()];
         for (int i = 0; i < byYear.length; i++)
             byYear[i] = sources.get(i).pages.stream().noneMatch(page -> page.query.mappedConstraints().contains("sort"));
-        List<Vod> ordered = SourceDiscoveryOrder.order(lists, byYear, state.value("sort"), FIELDS);
-        if (!settled) {
-            visible.clear(); shown.clear();
-            for (Vod item : ordered) if (shown.admit(item)) visible.put(item.getSiteKey() + "\0" + item.getId(), item);
-        } else {
-            // Append newly arrived cards; never insert above the user's focused/visible page.
-            for (Vod item : ordered)
-                if (!visible.containsKey(item.getSiteKey() + "\0" + item.getId()) && shown.admit(item))
-                    visible.put(item.getSiteKey() + "\0" + item.getId(), item);
-        }
-        Batch batch = new Batch(List.copyOf(visible.values()), more, failed, unsupported, finished);
+        SourceDiscoveryOrder.Groups<Vod> titles = new SourceDiscoveryOrder.Groups<>(FIELDS);
+        List<Vod> ordered = SourceDiscoveryOrder.order(lists, byYear, state.value("sort"), FIELDS).stream().filter(titles::admit).toList();
+        Batch batch = new Batch(ordered, more, failed, unsupported, finished);
         published = batch; publishedAccepted = accepted;
-        App.post(() -> { if (valid(token) && current()) callback.accept(batch); });
+        // Whether the user is in the cards is asked when the batch is drawn, not here (SourceDiscoveryOrder.Shown).
+        App.post(() -> {
+            if (valid(token) && current()) callback.accept(new Batch(shown.accept(ordered, settled), more, failed, unsupported, finished));
+        });
         if (finished) {
             long delay = sources.stream().filter(slot -> slot.resting).mapToLong(slot -> bench.remaining(slot.benchId))
                     .filter(left -> left > 0).min().orElse(0);
@@ -428,7 +422,7 @@ public final class SourceDiscoveryRunner {
     private static double number(String text) {
         try { return Double.parseDouble(text); } catch (RuntimeException ignored) { return 0; }
     }
-    /** The user is in the cards (focus moved into them or a further page was asked for): only append from now on. */
+    /** The user is in the cards (focus moved into them, they were scrolled, 继续查找 was picked): only append from now on. */
     public void settle() {
         settled = true;
     }

@@ -40,6 +40,7 @@ public class Notify {
     private AlertDialog mDialog;
     private Toast mToast;
     private View mNotice;
+    private View mOffered;
     private WindowManager mNoticeManager;
     private Lifecycle mNoticeOwner;
     // The notice window belongs to its activity; close it with the activity.
@@ -86,6 +87,22 @@ public class Notify {
             return;
         }
         get().makeText(text);
+    }
+
+    /**
+     * A line that can do without being read: shown only while no other is up, so that it never takes the place of
+     * one that is said only once (发现新版本). Returns whether it is on screen. Main thread.
+     */
+    public static boolean offer(String text) {
+        Notify notify = get();
+        if (notify.mNotice != null || !notify.showNotice(App.activity(), text)) return false;
+        notify.mOffered = notify.mNotice;
+        return true;
+    }
+
+    /** Takes the offered line away before its time, if it is still up. Main thread. */
+    public static void withdraw() {
+        if (get().mOffered != null) get().hideNotice();
     }
 
     public static void progress(Context context) {
@@ -172,6 +189,7 @@ public class Notify {
         WindowManager manager = mNoticeManager;
         if (mNoticeOwner != null) mNoticeOwner.removeObserver(mHostObserver);
         mNotice = null;
+        mOffered = null;
         mNoticeManager = null;
         mNoticeOwner = null;
         if (view == null || manager == null) return;

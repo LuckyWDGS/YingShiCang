@@ -1,0 +1,5 @@
+<!-- Behind the grey line of the 形式 place: without it the words were lost over a light poster. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="@color/tv_theme_filter_shade_note"/>
+    <corners android:radius="8dp"/>
+</shape>

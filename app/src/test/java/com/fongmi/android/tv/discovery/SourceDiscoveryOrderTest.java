@@ -69,7 +69,26 @@ public class SourceDiscoveryOrderTest {
         assertFalse(shown.admit(item("皆大欢喜古装版(普通话)", "2001")));
         assertTrue(shown.admit(item("皆大欢喜时装版(粤)", "2003")));
         assertTrue(shown.admit(item("皆大欢喜古装版", "2015")));
-        shown.clear();
-        assertTrue(shown.admit(item("皆大欢喜古装版(普通话)", "2001")));
+    }
+
+    @Test public void eachBatchReplacesTheListUntilTheUserIsInTheCards() {
+        SourceDiscoveryOrder.Shown<Item> shown = new SourceDiscoveryOrder.Shown<>(FIELDS);
+        Item low = scored("低分", "6.0"), high = scored("高分", "9.0"), middle = scored("中分", "8.0");
+        assertEquals(List.of("低分"), titles(shown.accept(List.of(low), false)));
+        assertEquals(List.of("高分", "低分"), titles(shown.accept(List.of(high, low), false)));
+        // Put in order before the user went into the cards, drawn after: what is on screen stays where it is.
+        assertEquals(List.of("高分", "低分", "中分"), titles(shown.accept(List.of(high, middle, low), true)));
+        // So do later batches, whose own order never knew of it.
+        Item best = scored("最高分", "9.9");
+        assertEquals(List.of("高分", "低分", "中分", "最高分"), titles(shown.accept(List.of(best, high, middle, low), true)));
+        assertEquals(List.of("高分", "低分", "中分", "最高分"), titles(shown.accept(List.of(best, high, middle, low), true)));
+    }
+
+    @Test public void aVersionOfATitleOnScreenIsNotAppended() {
+        SourceDiscoveryOrder.Shown<Item> shown = new SourceDiscoveryOrder.Shown<>(FIELDS);
+        Item cantonese = item("出更二人组(粤)", "2001"), mandarin = item("出更二人组(国语)", "2001"), other = item("出更二人组", "2015");
+        assertEquals(List.of("出更二人组(粤)"), titles(shown.accept(List.of(cantonese), false)));
+        // The batch prefers the version that is not Cantonese; on screen the title is there already.
+        assertEquals(List.of("出更二人组(粤)", "出更二人组"), titles(shown.accept(List.of(mandarin, other), true)));
     }
 }

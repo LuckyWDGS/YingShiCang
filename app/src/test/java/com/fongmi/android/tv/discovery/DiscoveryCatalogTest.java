@@ -26,6 +26,12 @@ public class DiscoveryCatalogTest {
         assertEquals("tvN", optionLabels(5, "platform").get(11));
     }
 
+    /** Decides the tabs with an arrow, where OK and MENU open the panel: not 主页 (0) and 历史 (9); 短剧漫剧 (8) gets its rows from its source. */
+    @Test public void everyTabInBetweenHasRowsOfItsOwn() {
+        for (int tab = 1; tab <= 7; tab++) assertFalse("tab " + tab, DiscoveryCatalog.groups(tab).isEmpty());
+        for (int tab : new int[]{0, 8, 9}) assertTrue("tab " + tab, DiscoveryCatalog.groups(tab).isEmpty());
+    }
+
     @Test public void movieSortAndRegionAreBothIncludedAndPaginationUsesOffset() {
         DiscoveryCatalog.State state = new DiscoveryCatalog.State(1);
         state.select("sort", "time"); state.select("region", "华语");

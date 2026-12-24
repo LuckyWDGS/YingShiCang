@@ -1,0 +1,82 @@
+package com.fongmi.android.tv.utils;
+
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+public class PressGuardTest {
+    private static final int OK = 23, MENU = 82, DOWN = 20, BACK = 4, UNKNOWN = 0;
+    private final PressGuard guard = new PressGuard();
+
+    private boolean down(int key, long time) { return guard.drops(key, true, 0, time); }
+    private boolean up(int key, long time) { return guard.drops(key, false, 0, time); }
+
+    @Test
+    public void nothingIsDroppedUntilAKeyHasDoneItsWork() {
+        assertFalse(down(OK, 0));
+        assertFalse(up(OK, 60));
+        assertFalse(down(OK, 100));
+        assertFalse(up(OK, 160));
+    }
+
+    @Test
+    public void theSecondHalfOfADoublePressIsDroppedWhole() {
+        guard.arm(OK, 1000);
+        assertTrue(down(OK, 1120));
+        assertTrue(guard.drops(OK, true, 1, 1150));
+        assertTrue(up(OK, 1180));
+        // Each dropped press starts the time again: a held OK that arrives as many presses does nothing further.
+        for (long time = 1500; time < 5000; time += 300) {
+            assertTrue(down(OK, time));
+            assertTrue(up(OK, time + 50));
+        }
+    }
+
+    @Test
+    public void aPressAfterThePauseCounts() {
+        guard.arm(OK, 1000);
+        assertFalse(down(OK, 1400));
+        assertFalse(up(OK, 1450));
+        assertFalse(down(OK, 1500));
+    }
+
+    @Test
+    public void onlyTheSameKeyAndNothingInBetween() {
+        guard.arm(OK, 1000);
+        assertFalse(down(MENU, 1050));
+        assertFalse(up(MENU, 1080));
+        // OK, 菜单, OK: the last OK is meant.
+        assertFalse(down(OK, 1100));
+
+        guard.arm(OK, 2000);
+        for (int key : new int[]{DOWN, BACK}) {
+            assertFalse(down(key, 2050));
+            assertFalse(up(key, 2080));
+        }
+        assertFalse(down(OK, 2100));
+
+        guard.arm(MENU, 3000);
+        assertTrue(down(MENU, 3100));
+        assertTrue(up(MENU, 3150));
+    }
+
+    @Test
+    public void aKeyWithoutANameIsNoKeyInBetween() {
+        guard.arm(OK, 1000);
+        assertFalse(down(UNKNOWN, 1050));
+        assertFalse(up(UNKNOWN, 1060));
+        assertTrue(down(OK, 1100));
+        assertTrue(up(OK, 1150));
+    }
+
+    @Test
+    public void theReleaseThatArmedItIsNotItsOwnVictim() {
+        // The panel opens on the release of OK; a late repeat of another key held meanwhile is let through.
+        assertFalse(down(OK, 900));
+        assertFalse(up(OK, 1000));
+        guard.arm(OK, 1000);
+        assertFalse(guard.drops(DOWN, true, 3, 1010));
+        assertFalse(up(OK, 1020));
+    }
+}
