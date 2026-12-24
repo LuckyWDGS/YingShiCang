@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.drawable.Drawable;
-import android.os.Build;
 import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.View;
@@ -65,7 +64,10 @@ public final class HomeDiscovery {
         }
         private void reveal() {
             View target = strip.hasFocus() ? strip.findFocus() : selected();
-            if (target != null) strip.scrollTo(FilterRows.scroll(target.getLeft(), target.getRight(), strip.getWidth()), 0);
+            if (target == null) return;
+            strip.scrollTo(FilterRows.scroll(target.getLeft(), target.getRight(), strip.getWidth()), 0);
+            // Ends a glide the closing of the panel cut short: it went on to its end at the next drawing, away from here.
+            strip.smoothScrollBy(0, 0);
         }
     }
     private final Activity activity;
@@ -183,11 +185,14 @@ public final class HomeDiscovery {
             if (!tabs.contains(newFocus)) { followOptionFocus(oldFocus, newFocus); return; }
             if (tabs.indexOf(newFocus) != active) tabPending = binding.categories.postDelayed(focusSelect, FOCUS_SELECT_MS);
         });
-        // Android 7 has no default focus (updateOptionSelections): with the panel opened by a finger or an air mouse, a
-        // remote's first key went to 主页.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) binding.categories.getViewTreeObserver().addOnTouchModeChangeListener(touch -> {
-            TextView option = touch || !panelOpen() || binding.filterPanel.hasFocus() ? null : firstOption();
-            if (option != null) option.requestFocus();
+        // A panel opened by a finger or an air mouse has no focus. A remote's first key then gives it to the default focus
+        // (updateOptionSelections), but up to Android 8.1 to the view at the top left, 主页. Posted: that search is to use
+        // the key up, which an option focused right here would get as well.
+        binding.categories.getViewTreeObserver().addOnTouchModeChangeListener(touch -> {
+            if (!touch && panelOpen()) binding.categories.post(() -> {
+                TextView option = panelOpen() && !binding.filterPanel.hasFocus() ? firstOption() : null;
+                if (option != null) option.requestFocus();
+            });
         });
         select(0);
     }
@@ -338,11 +343,15 @@ public final class HomeDiscovery {
         }
         if (key != KeyEvent.KEYCODE_DPAD_UP && key != KeyEvent.KEYCODE_DPAD_DOWN) return false;
         boolean up = key == KeyEvent.KEYCODE_DPAD_UP;
-        // The row below 类型 is that of the type in force: a Down before the 250ms are over takes the type first, or it
-        // would lead into the forms of the one before (2026-12-23). Only then: a type given back for want of cards keeps
-        // the focus, and a Down from it must not ask for it again.
-        if (!up && event.getAction() == KeyEvent.ACTION_DOWN && optionPending && formNote != null
-                && optionRow(view) == options.get(FilterRows.TYPE)) view.callOnClick();
+        // The rows below 类型 are those of the type in force: a Down before the 250ms are over takes the type first, or it
+        // would lead into the forms, or the topics of 短剧漫剧, of the one before (2026-12-23). Only then: a type given back
+        // for want of cards keeps the focus, and a Down from it must not ask for it again.
+        if (!up && event.getAction() == KeyEvent.ACTION_DOWN && optionPending && rulesOthers(optionRow(view))) {
+            view.callOnClick();
+            // 短剧漫剧 has built its rows anew: on from the option that took this one's place.
+            View now = binding.filterPanel.findFocus();
+            if (optionRow(now) != null) view = now;
+        }
         List<FilterRow> rows = shownRows();
         int index = rows.indexOf(optionRow(view));
         if (index < 0) return false;
@@ -364,6 +373,11 @@ public final class HomeDiscovery {
         return true;
     }
 
+    /** Whether what the rows below list depends on the choice made in this one. */
+    private boolean rulesOthers(FilterRow row) {
+        return row != null && row == options.get(formNote != null ? FilterRows.TYPE : active == AI_DRAMA ? AiDramaCatalog.CATEGORY : "");
+    }
+
     private void selectFocusedOption() {
         optionPending = false;
         View focused = binding.filterPanel.findFocus();
@@ -380,14 +394,21 @@ public final class HomeDiscovery {
     }
 
     /**
-     * Down on a tab the focus has only just reached, its 250ms still running: that tab is meant, as with MENU. The key
-     * led into the cards of the tab before, which then stayed open, also with the panel over them (2026-12-23).
+     * Down, before it moves the focus. On a tab only just reached, its 250ms still running, that tab is meant, as with
+     * MENU: the key led into the cards of the tab before, which then stayed open, also with the panel over them. And
+     * cards put in anew stand on screen as they were until the next frame: one about to go got the focus and took it
+     * along, and it fell to 主页. They are laid out first (both seen on LDPlayer, 2026-12-23).
      */
-    public boolean downFromTab(KeyEvent event) {
-        if (!tabPending || !KeyUtil.isActionDown(event) || !KeyUtil.isDownKey(event)) return false;
-        binding.categories.removeCallbacks(focusSelect);
-        selectFocusedTab();
-        return true;
+    public boolean down(KeyEvent event) {
+        if (!KeyUtil.isActionDown(event) || !KeyUtil.isDownKey(event)) return false;
+        if (tabPending) {
+            binding.categories.removeCallbacks(focusSelect);
+            selectFocusedTab();
+            return true;
+        }
+        // A scroll by nothing lays out what waits, at once.
+        if (binding.recycler.hasPendingAdapterUpdates() && binding.recycler.isShown() && !binding.recycler.hasFocus()) binding.recycler.scrollBy(0, 0);
+        return false;
     }
 
     /**
@@ -432,6 +453,8 @@ public final class HomeDiscovery {
         cancel(); sourceCache.clear(); aiDramaCache.clear();
         reach.clear(); shownReach.clear(); sourceGroups.clear(); lastGood.clear(); reachKnown = 0; reachEpoch++;
         for (DiscoveryCatalog.State state : states.values()) state.select("content", "");
+        // The cards go, and with the remote among them the focus would fall to 主页: a load that ends after the user went on.
+        if (active > 0 && active < tabs.size() && binding.recycler.hasFocus() && !binding.recycler.isInTouchMode()) focusCurrentTab();
         items.clear(); showCards();
         pendingRefresh = false; more = false; failed = false;
         updateOptions(); status("");
@@ -1118,7 +1141,8 @@ public final class HomeDiscovery {
             }
         }
         updateForms();
-        // A panel opened by a finger has no focus: a remote's first key starts on this option instead of on 主页 (Android 8 and later).
+        // A panel opened by a finger has no focus: a remote's first key starts on this option instead of on 主页 (Android 9
+        // and later; before, the touch mode listener sees to it).
         TextView first = firstOption();
         if (first != null) Util.focusByDefault(first);
         updatePanelHint();

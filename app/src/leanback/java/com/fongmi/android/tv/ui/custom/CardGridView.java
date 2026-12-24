@@ -5,6 +5,7 @@ import android.util.AttributeSet;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewParent;
+import android.view.ViewTreeObserver;
 
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -22,6 +23,11 @@ public class CardGridView extends RecyclerView {
     private boolean holdingDirection;
     private RequestManager pausedImages;
     private Runnable onHoldEnd;
+    // Up held from deep in the cards ends on a tab, and the release goes there: the posters stayed blank, those of the
+    // list opened next too, until a key reached the cards again (since 3.6.0; found in review, 2026-12-23).
+    private final ViewTreeObserver.OnGlobalFocusChangeListener onFocusMoved = (oldFocus, newFocus) -> {
+        if (holdingDirection && !hasFocus()) stopHold();
+    };
 
     public CardGridView(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -31,7 +37,7 @@ public class CardGridView extends RecyclerView {
         return holdingDirection;
     }
 
-    /** Runs on the main thread when a held Up/Down is released (or the window loses focus). */
+    /** Runs on the main thread when a held Up/Down is released, or leaves the cards, or the window loses focus. */
     public void setOnHoldEnd(Runnable onHoldEnd) {
         this.onHoldEnd = onHoldEnd;
     }
@@ -57,14 +63,18 @@ public class CardGridView extends RecyclerView {
     @Override
     public void onWindowFocusChanged(boolean hasWindowFocus) {
         super.onWindowFocusChanged(hasWindowFocus);
-        if (!hasWindowFocus && holdingDirection) {
-            holdingDirection = false;
-            endHold();
-        }
+        if (!hasWindowFocus && holdingDirection) stopHold();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        getViewTreeObserver().addOnGlobalFocusChangeListener(onFocusMoved);
     }
 
     @Override
     protected void onDetachedFromWindow() {
+        getViewTreeObserver().removeOnGlobalFocusChangeListener(onFocusMoved);
         holdingDirection = false;
         resumeImages();
         super.onDetachedFromWindow();
@@ -84,6 +94,11 @@ public class CardGridView extends RecyclerView {
         RequestManager manager = pausedImages;
         pausedImages = null;
         if (manager != null) manager.resumeRequests();
+    }
+
+    private void stopHold() {
+        holdingDirection = false;
+        endHold();
     }
 
     private void endHold() {

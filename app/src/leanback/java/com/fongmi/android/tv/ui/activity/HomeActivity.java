@@ -718,7 +718,7 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         // MENU opens the filters of a tab that has some (user 2026-12-23), the source list on 主页 and in 历史. A long
         // press that the system takes for itself ends in a cancelled release.
         if (KeyUtil.isMenuKey(event) && !event.isCanceled() && (discovery == null || !discovery.menu())) showDialog();
-        if (discovery != null && (discovery.upFromCards(event) || discovery.downFromTab(event))) return true;
+        if (discovery != null && (discovery.upFromCards(event) || discovery.down(event))) return true;
         // Down from the title lands on the open tab (主页 where the title shows), not the first card (user 2026-10-25).
         if (KeyUtil.isActionDown(event) && KeyUtil.isDownKey(event) && getCurrentFocus() == mBinding.title && discovery != null) {
             discovery.focusCurrentTab();

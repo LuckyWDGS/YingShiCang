@@ -353,7 +353,8 @@ public class VodPlaybackController {
 
     /** A failure of another kind, with the drives still waiting for a login named below it. */
     private String withLoginHint(String msg) {
-        if (state.getLoginNeeded().isEmpty()) return msg;
+        // Of a single line there are no others: refused, scanned in and then failing otherwise it was named as one.
+        if (onlyLine() || state.getLoginNeeded().isEmpty()) return msg;
         java.util.List<String> drives = new java.util.ArrayList<>();
         for (DriveLogins.LoginNeeded login : state.getLoginNeeded()) if (!drives.contains(login.drive())) drives.add(login.drive());
         return msg + "\n其余线路需要先登录" + String.join("、", drives);

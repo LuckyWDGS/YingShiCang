@@ -6,8 +6,8 @@ package com.fongmi.android.tv.utils;
  * and gives it back as it closes, so the second press landed on the option just focused and closed the panel
  * again, or on a card and opened a film. Only the same key is dropped, the whole press with its release; each
  * dropped press starts the time again; any other key in between ends it, for the next press: one already being
- * dropped is dropped to its end (MENU acts on its release alone). Pure Java: the caller hands over the event's own
- * times.
+ * dropped is dropped to its end (MENU acts on its release alone). So is a release without a press of its own since
+ * then: two presses that overlap. Pure Java: the caller hands over the event's own times.
  */
 public final class PressGuard {
     static final long MS = 400;
@@ -34,7 +34,7 @@ public final class PressGuard {
             if (again) dropping = key;
             else if (key == dropping) dropping = NONE;
         }
-        if (key != dropping) return false;
+        if (key != dropping) return !down && key == this.key;
         last = time;
         if (!down) dropping = NONE;
         return true;

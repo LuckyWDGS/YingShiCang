@@ -1261,6 +1261,18 @@ public class VodLineFlowTest {
         assertEquals("picked by the press", notice, shown());
     }
 
+    /** 其余线路需要先登录 of a line that is alone: scanned in since, it fails otherwise, and was named as the other one. */
+    @Test
+    public void anOnlyLineRefusedForItsLoginIsNotTheOtherOneAfterwards() {
+        DriveLogins.setScanned(family -> false);
+        saved("夸克1", "第5集");
+        open(line("夸克1", 24));
+        sourceSays("还没有配置夸克 Cookie，请先去配置中心登录夸克");
+        assertTrue(controller.retryShownFailure());
+        addressFails();
+        assertEquals("此线路暂时无法连接" + VodPlaybackController.ONLY_LINE_HINT, shown());
+    }
+
     @Test
     public void theLoginNoticeOfAPickedLineOfSeveralIsAsBefore() {
         DriveLogins.setScanned(family -> false);
