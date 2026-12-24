@@ -41,6 +41,7 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
     private CustomScroller mScroller;
     private SiteViewModel mViewModel;
     private List<Site> mSites;
+    private long mRevision;
 
     public static CollectFragment newInstance(String keyword) {
         Bundle args = new Bundle();
@@ -102,6 +103,7 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
     private void setViewModel() {
         mViewModel = new ViewModelProvider(this).get(SiteViewModel.class).init();
         mViewModel.getSearchStatus().observe(getViewLifecycleOwner(), status -> mBinding.toolbar.setSubtitle(status));
+        mViewModel.getSearchDone().observe(getViewLifecycleOwner(), this::searchEnded);
         mViewModel.getSearch().observe(this, this::setCollect);
         mViewModel.getResult().observe(this, this::setSearch);
     }
@@ -124,8 +126,18 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
     }
 
     private void search() {
+        mRevision = VodConfig.getDiscoveryRevision();
         if (mSites.isEmpty()) return;
         mCollectAdapter.setItems(List.of(Collect.all()), () -> mViewModel.searchContent(mSites, getKeyword(), false));
+    }
+
+    /** A configuration loaded meanwhile cut the search short, which stayed at 搜索中 12/80 for good: the sources there now are asked. */
+    private void searchEnded(Integer generation) {
+        if (!mViewModel.isCurrentSearch(generation) || mRevision == VodConfig.getDiscoveryRevision()) return;
+        setSites();
+        setWidth();
+        // Once the list is empty: cards added to it before that would bring the old ones back.
+        mSearchAdapter.clear(this::search);
     }
 
     private int getCount() {

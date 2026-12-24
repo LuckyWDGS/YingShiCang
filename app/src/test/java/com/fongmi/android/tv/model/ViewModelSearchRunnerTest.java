@@ -595,6 +595,25 @@ public class ViewModelSearchRunnerTest {
         } finally { release.countDown(); runner.stop(); http.shutdownNow(); timer.shutdownNow(); }
     }
 
+    /** Behind the player while a phone puts another configuration in place: on the way back none of the old one's sources is started. */
+    @Test public void aPausedSearchFromBeforeAConfigurationAsksNobodyOnReturnAndSaysSo() throws Exception {
+        var http = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
+        var timer = Executors.newSingleThreadScheduledExecutor();
+        var runner = new ViewModelSearchRunner(http, timer, 5000, 1);
+        AtomicInteger asked = new AtomicInteger(), cuts = new AtomicInteger();
+        try {
+            runner.pause();
+            runner.start(java.util.List.of(new Site(), new Site()), 1, (site, query) -> () -> { asked.incrementAndGet(); return null; },
+                    result -> {}, status -> {}, cuts::incrementAndGet);
+            new com.fongmi.android.tv.api.config.VodConfig().config(null);
+            assertEquals("told on the way back", 0, cuts.get());
+            runner.resume();
+            http.submit(() -> {}).get(1, TimeUnit.SECONDS);
+            assertEquals("a source of the configuration before was asked", 0, asked.get());
+            assertEquals(1, cuts.get());
+            assertEquals("nothing is left of it", -1, runner.pause());
+        } finally { runner.stop(); http.shutdownNow(); timer.shutdownNow(); }
+    }
     @Test public void aSearchStartedWhilePausedWaitsForTheScreen() throws Exception {
         var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
         var timer = Executors.newSingleThreadScheduledExecutor();

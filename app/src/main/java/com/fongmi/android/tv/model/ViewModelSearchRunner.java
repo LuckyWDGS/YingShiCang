@@ -201,7 +201,7 @@ final class ViewModelSearchRunner {
         Task.purgeSearchTasks();
     }
     private synchronized void dispatch(int current, BiFunction<Site,Integer,Callable<Result>> factory,Consumer<Result> results) {
-        if(epoch.get()!=current || dispatching || paused)return;
+        if(epoch.get()!=current || dispatching || paused || stopIfOutdated())return;
         dispatching = true;
         try {
             Attempt attempt;
@@ -229,6 +229,13 @@ final class ViewModelSearchRunner {
             }
         } finally { dispatching = false; }
     }
+    /** The sources are those there when the search was started: once a configuration is loaded none is started, and the page is told. */
+    private boolean stopIfOutdated() {
+        if (revision == VodConfig.getDiscoveryRevision()) return false;
+        stop();
+        cutShort.run();
+        return true;
+    }
     private Attempt nextAvailable() {
         for (Iterator<Attempt> iterator = pending.iterator(); iterator.hasNext();) {
             Attempt attempt = iterator.next();
@@ -247,7 +254,7 @@ final class ViewModelSearchRunner {
         job.resource.close();
         if (error != null && job.submitted != null) job.submitted.cancel(true);
         if(epoch.get()!=current)return;
-        if(revision != VodConfig.getDiscoveryRevision()) { stop(); cutShort.run(); return; }
+        if (stopIfOutdated()) return;
         // A timeout callback and the underlying task completion can race.  The
         // timeout closes/cancels the task, but an uninterruptible crawler may
         // still return and invoke the original future callback afterwards.
