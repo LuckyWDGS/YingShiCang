@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
-    <solid android:color="#FFE53935" />
-</shape>
+<!-- The dot of a waiting update on Settings' 关于与更新, drawn over the end of the tab: it takes nothing of the name's room. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:width="7dp" android:height="7dp" android:end="12dp" android:gravity="end|center_vertical"><shape android:shape="oval"><solid android:color="#FFE53935"/></shape></item>
+</layer-list>
