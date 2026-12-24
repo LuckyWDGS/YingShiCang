@@ -25,6 +25,8 @@ public class EpisodeGridView extends RecyclerView {
     private GridSpacing spacing;
     // Row the remote is moving to while it is still being laid out; held keys continue from it.
     private int pendingFocus = NO_POSITION;
+    // The card focusAfterLayout() is on its way to. Cards put in anew before that layout go on from here.
+    private int awaited = NO_POSITION;
     // A held Up/Down key: rows scroll into view at once instead of animating, since the next repeat
     // arrives before a smooth scroll ends and the two fought (user 2026-10-25: fast scrolling stuttered).
     private boolean held;
@@ -93,9 +95,20 @@ public class EpisodeGridView extends RecyclerView {
         return true;
     }
 
+    /** Whether the remote is on a card, or on its way to one. A finger leaves the focus with the grid itself: that is no card. */
+    public boolean hasRemote() {
+        return getFocusedChild() != null || awaited != NO_POSITION;
+    }
+
+    /** The cards were put in anew and the remote waits for their layout. */
+    public boolean isFocusAwaited() {
+        return awaited != NO_POSITION;
+    }
+
     /** The place of the card the remote is on, or on its way to; NO_POSITION when the grid does not have the remote. */
     public int getFocusedPosition() {
         if (pendingFocus != NO_POSITION) return pendingFocus;
+        if (awaited != NO_POSITION) return awaited;
         View item = getFocusedChild() == null ? null : findContainingItemView(getFocusedChild());
         return item == null ? NO_POSITION : getChildAdapterPosition(item);
     }
@@ -114,7 +127,7 @@ public class EpisodeGridView extends RecyclerView {
             holder = findViewHolderForAdapterPosition(position);
         }
         if (holder != null) {
-            pendingFocus = NO_POSITION;
+            pendingFocus = awaited = NO_POSITION;
             holder.itemView.requestFocus();
             return;
         }
@@ -139,20 +152,25 @@ public class EpisodeGridView extends RecyclerView {
 
     /**
      * Focuses the card at position once the grid is laid out (it may have been hidden in full screen, so its
-     * holders are stale); the frame waits for the move so the old card never draws focused.
+     * holders are stale); the frame waits for the move so the old card never draws focused. Asked again before
+     * that, the last call counts.
      */
     public void focusAfterLayout(int position) {
         if (position < 0 || getAdapter() == null || position >= getAdapter().getItemCount()) return;
         ViewHolder holder = findViewHolderForAdapterPosition(position);
         if (holder != null && !isLayoutRequested()) {
+            awaited = NO_POSITION;
             holder.itemView.requestFocus();
             return;
         }
+        awaited = position;
         scrollToPosition(position);
         getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
             @Override
             public boolean onPreDraw() {
                 getViewTreeObserver().removeOnPreDrawListener(this);
+                if (awaited != position) return true;
+                awaited = NO_POSITION;
                 ViewHolder target = findViewHolderForAdapterPosition(position);
                 if (target == null) return true;
                 target.itemView.requestFocus();

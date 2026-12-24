@@ -82,6 +82,27 @@ public class PressGuardTest {
         assertFalse(up(MENU, 2250));
     }
 
+    /** MENU opened the panel and its second half is still down when OK closes it: its release must not open it again. */
+    @Test
+    public void theOtherKeyDoingItsWorkDoesNotLetTheReleaseThroughEither() {
+        guard.arm(MENU, 1000);
+        assertTrue(down(MENU, 1100));
+        assertFalse(down(OK, 1150));
+        assertFalse(up(OK, 1180));
+        guard.arm(OK, 1180);
+        assertTrue(up(MENU, 1220));
+        // The time of OK runs from OK alone.
+        assertFalse(down(OK, 1590));
+        assertFalse(up(OK, 1620));
+
+        guard.arm(MENU, 2000);
+        assertTrue(down(MENU, 2100));
+        guard.arm(OK, 2150);
+        assertTrue(down(OK, 2200));
+        assertTrue(up(MENU, 2230));
+        assertTrue(up(OK, 2250));
+    }
+
     @Test
     public void aKeyWithoutANameIsNoKeyInBetween() {
         guard.arm(OK, 1000);

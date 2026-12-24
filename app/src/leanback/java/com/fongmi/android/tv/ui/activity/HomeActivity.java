@@ -326,7 +326,7 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         mBinding.title.setSelected(true);
         App.post(() -> mBinding.title.setFocusable(true), 500);
         // Not from a tab the user has gone to meanwhile, and out of its open filter panel, into the cards behind it.
-        if (mInitialFocus && !mBinding.recycler.isInTouchMode() && (discovery == null || discovery.isHome())) mBinding.recycler.requestFocus();
+        if (mInitialFocus && !mBinding.recycler.isInTouchMode() && (discovery == null || discovery.restsOnHome())) mBinding.recycler.requestFocus();
         mInitialFocus = false;
     }
 

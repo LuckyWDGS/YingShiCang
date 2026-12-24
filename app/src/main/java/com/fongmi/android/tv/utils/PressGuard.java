@@ -1,5 +1,8 @@
 package com.fongmi.android.tv.utils;
 
+import java.util.HashSet;
+import java.util.Set;
+
 /**
  * Drops a second press of the key that has just opened or closed something. Some remotes send one press twice, and
  * a TV sent a held OK as presses of its own (55 in 30s, 2026-11-23). The filter panel takes the focus as it opens
@@ -14,14 +17,14 @@ public final class PressGuard {
     private static final int NONE = 0; // KEYCODE_UNKNOWN
     private int key = NONE;
     private long last;
-    // The key whose press is being dropped, until its release.
-    private int dropping = NONE;
+    // The keys whose press is being dropped, until their release: the other key may arm it anew in between.
+    private final Set<Integer> dropping = new HashSet<>();
 
     /** key has just done its work, with the event of this time. */
     public void arm(int key, long time) {
         this.key = key;
         last = time;
-        dropping = NONE;
+        dropping.remove(key);
     }
 
     /** True when this event is part of a press to leave out. */
@@ -29,14 +32,15 @@ public final class PressGuard {
         // A key the system could not name is no key in between: a Sony BRAVIA sends them all the time.
         if (key == NONE) return false;
         if (down && repeat == 0) {
-            boolean again = key == this.key && time - last < MS;
-            if (!again) this.key = NONE;
-            if (again) dropping = key;
-            else if (key == dropping) dropping = NONE;
+            if (key == this.key && time - last < MS) dropping.add(key);
+            else {
+                this.key = NONE;
+                dropping.remove(key);
+            }
         }
-        if (key != dropping) return !down && key == this.key;
-        last = time;
-        if (!down) dropping = NONE;
+        if (!dropping.contains(key)) return !down && key == this.key;
+        if (key == this.key) last = time;
+        if (!down) dropping.remove(key);
         return true;
     }
 }

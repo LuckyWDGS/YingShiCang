@@ -46,6 +46,7 @@ public class VodLineFlowTest {
     private long now = 1_000;
     private int retried;
     private int quietRetries;
+    private int spinners;
     private boolean changeable = true;
     private VodPlaybackController controller;
     private final SavedHistory policy = new SavedHistory();
@@ -1149,6 +1150,24 @@ public class VodLineFlowTest {
         assertTrue(errors.isEmpty());
     }
 
+    /** OK in full screen starts the same address once more while the player's failure waits for the source's detail. */
+    @Test
+    public void aPlayersFailureThatWaitsIsForgottenWhenTheSameAddressPlaysAfterAll() {
+        saved("线路一", "第3集");
+        openCached(line("线路一", 10), line("线路二", 10));
+        addressArrives();
+        int shown = spinners;
+        controller.playbackError("HTTP 404");
+        assertEquals("the wait is to be seen", shown + 1, spinners);
+        assertTrue(controller.isAddressAwaited());
+        controller.playbackReady();
+        assertFalse(controller.isAddressAwaited());
+        int asked = requests.size();
+        open(fresh("线路一", 10), fresh("线路二", 10));
+        assertEquals("the film that plays is not stopped for it", asked, requests.size());
+        assertTrue(errors.isEmpty());
+    }
+
     @Test
     public void aPressAsksNothingWhenNothingFailed() {
         saved("线路一", "第5集");
@@ -1359,7 +1378,7 @@ public class VodLineFlowTest {
         @Override public long getPlayerPosition() { return 0; }
         @Override public long getPlayerDuration() { return 0; }
         @Override public void usePushId(String id) {}
-        @Override public void onPlaybackRequested() {}
+        @Override public void onPlaybackRequested() { spinners++; }
         @Override public void prepareSource(Vod item) { key = item.getSiteKey(); }
         @Override public void stopPlaybackForRefresh() {}
         @Override public void resetPlaybackForError(String msg) { errors.add(msg); }
