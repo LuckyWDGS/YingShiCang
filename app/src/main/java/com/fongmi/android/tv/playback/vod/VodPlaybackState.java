@@ -32,6 +32,7 @@ public class VodPlaybackState {
     private String detailKey;
     private String detailId;
     private String detailConfig;
+    private Integer detailConfigId;
     private long resourceRevision;
     private String searchKeyword;
     private int qualityPosition;
@@ -40,6 +41,8 @@ public class VodPlaybackState {
     private boolean useParse;
     private boolean fallbackSearchStarted;
     private boolean searchFinished;
+    private String searchConfig;
+    private long searchRevision;
 
     public VodPlaybackState() {
         this.failedSources = new HashSet<>();
@@ -131,6 +134,17 @@ public class VodPlaybackState {
     /** Every source has answered the search for other sources: no later batch is coming. */
     boolean isSearchFinished() { return searchFinished; }
     void setSearchFinished(boolean value) { searchFinished = value; }
+
+    /** The search asks the sources of this configuration, as it is now. */
+    void setSearchConfig(String config) {
+        searchConfig = config;
+        searchRevision = com.fongmi.android.tv.api.config.VodConfig.getDiscoveryRevision();
+    }
+
+    String getSearchConfig() { return searchConfig; }
+
+    /** A configuration was loaded since the search began: under way then, it was cut short, and no later batch comes. */
+    boolean isSearchOutdated() { return searchRevision != com.fongmi.android.tv.api.config.VodConfig.getDiscoveryRevision(); }
 
     Vod removeFirstSource() {
         return sources.remove(0);
@@ -229,10 +243,12 @@ public class VodPlaybackState {
         return detailKey.equals(key) && detailId.equals(id);
     }
 
-    void setDetailRequest(String key, String id, String config) {
+    void setDetailRequest(String key, String id, String config, int configId) {
         detailKey = key == null ? "" : key;
         detailId = id == null ? "" : id;
         detailConfig = config;
+        // Asked for anew with its lines on screen, it stays of the configuration it was opened from, and its film with it.
+        if (detailConfigId == null || flags.isEmpty()) detailConfigId = configId;
         useCurrentRevision();
     }
 
@@ -245,6 +261,15 @@ public class VodPlaybackState {
 
     /** The address of the configuration the detail was asked for under. */
     String getDetailConfig() { return detailConfig; }
+
+    /**
+     * Its number; null until the page's title, or the source just opened, has been asked for. reset() leaves it: Android 10
+     * and later clear the view model before the page's own onDestroy, where the film is still the page's to stop and save.
+     */
+    @Nullable
+    Integer getDetailConfigId() { return detailConfigId; }
+
+    void clearDetailConfigId() { detailConfigId = null; }
 
     VodPlayRequest getPendingRequest() {
         return pendingRequest;

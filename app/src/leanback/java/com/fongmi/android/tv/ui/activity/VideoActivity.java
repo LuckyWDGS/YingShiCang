@@ -264,7 +264,16 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public String getHistoryKey() {
-        return getKey().concat(AppDatabase.SYMBOL).concat(getId()).concat(AppDatabase.SYMBOL) + VodConfig.getCid();
+        return getKey().concat(AppDatabase.SYMBOL).concat(getId()).concat(AppDatabase.SYMBOL) + getConfigId();
+    }
+
+    /** Of the configuration the title was opened from, also with another one put in its place meanwhile. */
+    private int getConfigId() {
+        return mVod == null ? VodConfig.getCid() : mVod.getConfigId();
+    }
+
+    private Keep findKeep() {
+        return Keep.find(getConfigId(), getHistoryKey());
     }
 
     private Site getSite() {
@@ -1189,7 +1198,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private void onKeep() {
-        Keep keep = Keep.find(getHistoryKey());
+        Keep keep = findKeep();
         Notify.show(keep != null ? R.string.keep_del : R.string.keep_add);
         if (keep != null) keep.delete();
         else createKeep();
@@ -1856,7 +1865,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private void checkKeepImg() {
-        boolean kept = Keep.find(getHistoryKey()) != null;
+        boolean kept = findKeep() != null;
         mBinding.keep.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, 0);
         mBinding.keep.setText(kept ? R.string.detail_remove_keep : R.string.detail_add_keep);
     }
@@ -1864,7 +1873,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private void createKeep() {
         Keep keep = new Keep();
         keep.setKey(getHistoryKey());
-        keep.setCid(VodConfig.getCid());
+        keep.setCid(getConfigId());
         keep.setVodPic(mHistory.getVodPic());
         keep.setVodName(mHistory.getVodName());
         keep.setSiteName(getSite().getName());
@@ -1873,7 +1882,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private void updateKeep() {
-        Keep keep = Keep.find(getHistoryKey());
+        Keep keep = findKeep();
         if (keep != null) {
             keep.setVodName(mHistory.getVodName());
             keep.setVodPic(mHistory.getVodPic());
@@ -1999,7 +2008,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         if (isRedirect()) return;
         if (event.getType() == RefreshEvent.Type.DETAIL) {
             cancelPendingSeek();
-            mVod.requestDetail();
+            mVod.refreshDetail();
         } else if (event.getType() == RefreshEvent.Type.PLAYER) {
             cancelPendingSeek();
             mVod.refresh();

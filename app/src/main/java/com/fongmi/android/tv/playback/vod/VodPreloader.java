@@ -4,6 +4,7 @@ import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
 
+import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Result;
@@ -63,6 +64,9 @@ final class VodPreloader {
     @Nullable
     private Episode findNextEpisode() {
         if (!state.hasEpisode() || !host.canPreloadNext()) return null;
+        // The configuration was loaded anew or replaced: the answer would not be used (VodPlaybackController.onPreloadResult),
+        // and another one's source would be asked for an episode it does not know.
+        if (state.getResourceRevision() != VodConfig.getDiscoveryRevision()) return null;
         History history = state.getHistory();
         int offset = history != null && history.isRevPlay() ? -1 : 1;
         Episode episode = state.getRelativeEpisode(offset);

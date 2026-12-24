@@ -65,6 +65,11 @@ public class VideoViewModel extends SiteViewModel implements VodDataSource {
         return VodConfig.getUrl();
     }
 
+    @Override
+    public int configId() {
+        return VodConfig.getCid();
+    }
+
     // Only a newer request makes an answer void. One from before the configuration was loaded anew or replaced is handed on
     // like any other: the page asks again or says so (VodPlaybackController.isConfigChanged). Dropped here, it waited for good.
     @Override

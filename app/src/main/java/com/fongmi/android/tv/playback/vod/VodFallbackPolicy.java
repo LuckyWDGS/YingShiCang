@@ -1,14 +1,17 @@
 package com.fongmi.android.tv.playback.vod;
 
+import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
+import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.resource.ResourceHealth;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 class VodFallbackPolicy {
 
@@ -52,6 +55,7 @@ class VodFallbackPolicy {
         state.setAutoFallback(autoFallback);
         state.setSelectFirstSource(autoFallback);
         state.setSearchFinished(false);
+        state.setSearchConfig(dataSource.configUrl());
         host.onSearchStarted(keyword);
         dataSource.searchContent(getSearchableSites(), keyword, true);
     }
@@ -68,10 +72,32 @@ class VodFallbackPolicy {
         host.onSearchResult();
     }
 
-    /** Every source has answered. Still waiting for one to try: there is none. */
+    /**
+     * Every source has answered. Still waiting for one to try: there is none. Or a configuration loaded meanwhile cut the
+     * search short: the sources there now are asked, by title any will do. It used to end without a word, and
+     * 正在查找其他片源 stayed for good (2026-12-23, found in review).
+     */
     void searchFinished() {
+        boolean waiting = state.isSelectFirstSource() && !state.hasSources();
+        if (state.isSearchOutdated()) {
+            if (!waiting) return; // Made up for when another source is needed (fallbackToNextSource).
+            DiagnosticLog.write(App.get(), "vod_config_changed", "for=search replaced=" + isSearchReplaced());
+            search(state.getSearchKeyword(), true);
+            return;
+        }
         state.setSearchFinished(true);
-        if (state.isSelectFirstSource() && !state.hasSources()) exhausted();
+        if (waiting) exhausted();
+    }
+
+    private boolean isSearchReplaced() {
+        return !Objects.equals(state.getSearchConfig(), dataSource.configUrl());
+    }
+
+    /** What another configuration's sources found is of no use, and a search from before the load has no later batch to wait for. */
+    private void forgetOutdatedSearch() {
+        if (!state.isSearchOutdated()) return;
+        if (isSearchReplaced()) state.getSources().clear();
+        state.setFallbackSearchStarted(false);
     }
 
     private void exhausted() {
@@ -106,6 +132,7 @@ class VodFallbackPolicy {
 
     private void fallbackToNextSource(boolean force) {
         if (!force) state.addFailedId(host.getVodKey(), host.getVodId());
+        forgetOutdatedSearch();
         state.getSources().removeIf(this::mismatch);
         if (state.hasSources()) nextSource();
         else if (!state.hasFallbackSearchStarted() || force) search(host.getVodName(), true);

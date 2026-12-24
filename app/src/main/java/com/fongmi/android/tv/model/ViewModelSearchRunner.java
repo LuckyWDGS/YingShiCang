@@ -44,6 +44,8 @@ final class ViewModelSearchRunner {
     private boolean paused;
     private BiFunction<Site, Integer, Callable<Result>> factory;
     private Consumer<Result> results;
+    // Told when a configuration loaded meanwhile ends the search before all its sources have answered.
+    private Runnable cutShort = () -> {};
     // Sources that cannot answer (their class is not in the plugin package, or their script is gone) are left
     // out; an aggregate configuration had 846 of about 1200 sources fail at once in every search (Xiaomi TV, 2026-11-23).
     private Predicate<Site> unusable = site -> false;
@@ -113,8 +115,11 @@ final class ViewModelSearchRunner {
     }
     /** Every source once per query, query by query; a source runs one query at a time. */
     synchronized void start(List<Site> sites, int queries, BiFunction<Site, Integer, Callable<Result>> factory, Consumer<Result> results, Consumer<String> progress) {
+        start(sites, queries, factory, results, progress, () -> {});
+    }
+    synchronized void start(List<Site> sites, int queries, BiFunction<Site, Integer, Callable<Result>> factory, Consumer<Result> results, Consumer<String> progress, Runnable cutShort) {
         stop(); int current = epoch.get();
-        this.factory = factory; this.results = results;
+        this.factory = factory; this.results = results; this.cutShort = cutShort;
         pending = new ArrayDeque<>();
         revision = VodConfig.getDiscoveryRevision();
         sourceIds.clear();
@@ -242,7 +247,7 @@ final class ViewModelSearchRunner {
         job.resource.close();
         if (error != null && job.submitted != null) job.submitted.cancel(true);
         if(epoch.get()!=current)return;
-        if(revision != VodConfig.getDiscoveryRevision()) { stop(); return; }
+        if(revision != VodConfig.getDiscoveryRevision()) { stop(); cutShort.run(); return; }
         // A timeout callback and the underlying task completion can race.  The
         // timeout closes/cancels the task, but an uninterruptible crawler may
         // still return and invoke the original future callback afterwards.

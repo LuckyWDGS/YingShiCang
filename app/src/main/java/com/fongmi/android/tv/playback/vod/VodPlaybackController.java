@@ -98,7 +98,7 @@ public class VodPlaybackController {
     // The episode that was wanted, while that return is under way.
     private String settling;
 
-    private record Origin(String key, String id, String name, String pic, Carry carry) {
+    private record Origin(String key, String id, String name, String pic, Carry carry, String config) {
     }
     // A failing line is retried in place (address fetched again, position kept) before the next line;
     // a short stall used to switch lines at once (user 2026-10-31).
@@ -140,6 +140,7 @@ public class VodPlaybackController {
         leftTimes = 0;
         setHomeLine(null);
         state.reset();
+        state.clearDetailConfigId();
     }
 
     private void setHomeLine(String line) {
@@ -169,9 +170,26 @@ public class VodPlaybackController {
         dataSource.awaitConfig(() -> {
             String key = host.getVodKey();
             String id = host.getVodId();
-            state.setDetailRequest(key, id, dataSource.configUrl());
+            state.setDetailRequest(key, id, dataSource.configUrl(), dataSource.configId());
             dataSource.detailContent(key, id);
         });
+    }
+
+    /**
+     * The detail of the title on screen is wanted anew, by a plugin or a phone (RefreshEvent.DETAIL). Asked from the start
+     * it calls off the address under way, and nobody asked for that again when the new detail had the same episode: the
+     * spinner stayed for good (2026-12-23, found in review). While an address is awaited the detail comes as the source's
+     * own does after the kept copy: the address goes on, and one that fails is asked again with the new detail.
+     * Another configuration's sources are not asked: the lines on screen and the film are not of theirs.
+     */
+    public void refreshDetail() {
+        if (state.hasFlags() && isConfigReplaced()) return;
+        if (!isAddressAwaited()) {
+            requestDetail();
+            return;
+        }
+        cachedDetail = true;
+        dataSource.freshDetail(host.getVodKey(), host.getVodId());
     }
 
     // The lines on screen came from the copy kept the last time the title was opened; the source's own
@@ -236,10 +254,23 @@ public class VodPlaybackController {
         return isConfigChanged() && !SiteApi.PUSH.equals(host.getVodKey()) && !Objects.equals(state.getDetailConfig(), dataSource.configUrl());
     }
 
+    /**
+     * The number of the configuration this title is of, the last part of its key (its history, its favourite, the player's
+     * film): of the one its detail was asked for under. With the number of the one in use, the film was no page's as soon
+     * as a phone had put another configuration in place: it went on, but its end, its failures and its time no longer got
+     * here, and no next episode followed (2026-12-23, found in review).
+     */
+    public int getConfigId() {
+        Integer id = state.getDetailConfigId();
+        return id == null ? dataSource.configId() : id;
+    }
+
     private void detailOutdated() {
         boolean replaced = isConfigReplaced();
         DiagnosticLog.write(App.get(), "vod_config_changed", "for=detail replaced=" + replaced);
         if (!replaced) {
+            // As in refreshDetail: asked from the start it would call off the address awaited.
+            if (isAddressAwaited()) cachedDetail = true;
             if (cachedDetail) askAgain();
             else requestDetail();
             return;
@@ -341,7 +372,7 @@ public class VodPlaybackController {
         host.setVodId(id);
         String newKey = host.getHistoryKey();
         history.replace(newKey);
-        Keep.replace(oldKey, newKey);
+        Keep.replace(getConfigId(), oldKey, newKey);
     }
 
     public void onPlaybackResult(PlaybackResult<VodPlayRequest> playback) {
@@ -490,6 +521,11 @@ public class VodPlaybackController {
         origin = null;
         settling = null;
         if (back == null) return;
+        // The way back is closed with its configuration; its closest episode would only be announced, not played.
+        if (!Objects.equals(back.config(), dataSource.configUrl())) {
+            sayConfigReplaced();
+            return;
+        }
         boolean here = back.key().equals(host.getVodKey()) && back.id().equals(host.getVodId()) && state.hasFlags() && state.getHistory() != null;
         DiagnosticLog.write(App.get(), "vod_episode_fallback", "number=" + Util.getNumber(back.carry().remarks()) + " back=" + !here);
         if (here) {
@@ -771,6 +807,7 @@ public class VodPlaybackController {
         // were asked for under the new key when 下集, a card or a line was pressed in between (2026-12-23, found in
         // review): with none in hand such a press does nothing, and the carry opens the episode being watched.
         state.setFlags(Collections.emptyList());
+        state.clearDetailConfigId();
         host.prepareSource(item);
         requestDetail();
     }
@@ -1088,7 +1125,7 @@ public class VodPlaybackController {
         // A source tried in place of a failed one meets the same drives: what they need is kept.
         if (!state.isAutoFallback()) state.clearLoginNeeded();
         state.setFlags(flags);
-        History history = historyPolicy.findOrCreate(host.getHistoryKey(), host.getVodMark(), item);
+        History history = historyPolicy.findOrCreate(host.getHistoryKey(), getConfigId(), host.getVodMark(), item);
         carried = applyCarry(history);
         state.setHistory(history);
         lastHistory = history;
@@ -1135,7 +1172,7 @@ public class VodPlaybackController {
         DiagnosticLog.write(App.get(), "vod_episode_missing", "number=" + number + " lines=" + state.getFlags().size() + " carried=" + carried);
         host.resetPlaybackForError("本片源没有第" + number + "集，正在查找其他片源");
         carry = new Carry(history.getKey(), history.getVodFlag(), history.getVodRemarks(), history.getPosition(), history.getDuration());
-        if (origin == null) origin = new Origin(host.getVodKey(), host.getVodId(), host.getVodName(), host.getVodPic(), carry);
+        if (origin == null) origin = new Origin(host.getVodKey(), host.getVodId(), host.getVodName(), host.getVodPic(), carry, state.getDetailConfig());
         fallbackPolicy.episodeMissing();
     }
 

@@ -95,12 +95,20 @@ public class History implements Diffable<History> {
     }
 
     public static History find(String key) {
-        return AppDatabase.get().getHistoryDao().find(VodConfig.getCid(), key);
+        return find(VodConfig.getCid(), key);
+    }
+
+    public static History find(int cid, String key) {
+        return AppDatabase.get().getHistoryDao().find(cid, key);
     }
 
     public static List<History> findByName(String name) {
+        return findByName(VodConfig.getCid(), name);
+    }
+
+    private static List<History> findByName(int cid, String name) {
         try {
-            return AppDatabase.get().getHistoryDao().findByName(VodConfig.getCid(), name);
+            return AppDatabase.get().getHistoryDao().findByName(cid, name);
         } catch (Exception e) {
             return Collections.emptyList();
         }
@@ -377,8 +385,10 @@ public class History implements Diffable<History> {
         return merge(false);
     }
 
+    // Among the rows of its own configuration: with those of the one in use, a film left after a phone had put another
+    // configuration in place deleted that one's history of the title (2026-12-23, found in review).
     private History merge(boolean force) {
-        return mergeFrom(findByName(getVodName()), force);
+        return mergeFrom(findByName(getCid(), getVodName()), force);
     }
 
     private History mergeFrom(List<History> items, boolean force) {
@@ -414,7 +424,7 @@ public class History implements Diffable<History> {
         if (flags.isEmpty()) return;
         setVodFlag(flags.get(0).getFlag());
         if (!flags.get(0).getEpisodes().isEmpty()) setVodRemarks(flags.get(0).getEpisodes().get(0).getName());
-        for (History item : findByName(getVodName())) {
+        for (History item : findByName(getCid(), getVodName())) {
             if (getPosition() >= 0) break;
             for (Flag flag : flags) {
                 Episode episode = flag.find(item.getVodRemarks(), true);

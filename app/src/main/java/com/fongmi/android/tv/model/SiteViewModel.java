@@ -37,7 +37,7 @@ public class SiteViewModel extends ViewModel {
 
     public LiveData<String> getSearchStatus() { return searchStatus; }
 
-    // The generation of the aggregate search that has heard from every source.
+    // The generation of the aggregate search that has heard from every source, or was cut short (searchCutShort).
     private final MutableLiveData<Integer> searchDone = new MutableLiveData<>();
 
     public LiveData<Integer> getSearchDone() { return searchDone; }
@@ -52,6 +52,20 @@ public class SiteViewModel extends ViewModel {
             if (generation != searchGeneration) return;
             searchStatus.setValue(status);
             if (done) searchDone.setValue(generation);
+        });
+    }
+
+    /**
+     * A configuration was loaded during the search, which ended with it. Told as its end once that one is there: the page
+     * tells the two apart and searches again if it still waits (VodFallbackPolicy.searchFinished). It has a wait of its
+     * own, since a second awaitConfig would take the place of the first, a detail's or an address's.
+     */
+    private void searchCutShort(int generation) {
+        App.post(() -> {
+            if (generation != searchGeneration) return;
+            VodConfig.get().whenReady(CONFIG_WAIT_MS).thenRun(() -> App.post(() -> {
+                if (generation == searchGeneration) searchDone.setValue(generation);
+            }));
         });
     }
 
@@ -127,9 +141,9 @@ public class SiteViewModel extends ViewModel {
 
     public void searchContent(List<Site> sites, String keyword, boolean quick) {
         int generation = ++searchGeneration;
-        searches.start(sites, site -> SearchTask.create(site, keyword, quick),
+        searches.start(sites, 1, (site, query) -> SearchTask.create(site, keyword, quick),
                 value -> com.fongmi.android.tv.App.post(() -> { if (generation == searchGeneration) search.setValue(value); }),
-                status -> searchStatus(generation, status));
+                status -> searchStatus(generation, status), () -> searchCutShort(generation));
     }
 
     /** Several keywords over the same sources, as one aggregate search. */
