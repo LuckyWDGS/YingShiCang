@@ -4,7 +4,6 @@ import android.text.TextUtils;
 
 import androidx.media3.common.C;
 
-import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.History;
@@ -33,19 +32,19 @@ public class VodHistoryPolicy {
         return copy;
     }
 
-    public History findOrCreate(String key, String mark, Vod item) {
-        History history = History.find(key);
-        history = history == null ? create(key, item) : history;
+    public History findOrCreate(String key, int cid, String mark, Vod item) {
+        History history = History.find(cid, key);
+        history = history == null ? create(key, cid, item) : history;
         if (!TextUtils.isEmpty(mark)) history.setVodRemarks(mark);
         if (Setting.isIncognito()) history.delete();
         history.setVodName(item.getName());
         return history;
     }
 
-    private History create(String key, Vod item) {
+    private History create(String key, int cid, Vod item) {
         History history = new History();
         history.setKey(key);
-        history.setCid(VodConfig.getCid());
+        history.setCid(cid);
         history.setVodName(item.getName());
         history.findEpisode(item.getFlags());
         return history;

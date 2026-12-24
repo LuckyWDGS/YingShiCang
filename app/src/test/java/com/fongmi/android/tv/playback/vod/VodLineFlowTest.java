@@ -50,6 +50,9 @@ public class VodLineFlowTest {
     private int spinners;
     private boolean changeable = true;
     private int details;
+    private VodPlayRequest calledOff;
+    // A film started on this page and not stopped since, failed or not (player().hasPlaySpec()).
+    private boolean session;
     private int finished;
     // The configuration's address, whether it is there, and what waits for it: one at a time, as SiteViewModel.awaitConfig has it.
     private String config = "配置一";
@@ -59,6 +62,7 @@ public class VodLineFlowTest {
     private final List<VodPlayRequest> preloads = new ArrayList<>();
     private VodPlaybackController controller;
     private final SavedHistory policy = new SavedHistory();
+    private final Screen screen = new Screen();
 
     @Before
     public void setUp() {
@@ -67,20 +71,22 @@ public class VodLineFlowTest {
         saved.setPosition(C.TIME_UNSET);
         VodDataSource source = new VodDataSource() {
             @Override public String configUrl() { return config; }
+            @Override public int configId() { return numberOf(config); }
             @Override public void awaitConfig(Runnable ready) {
                 configWait = configReady ? null : ready;
                 if (configReady) ready.run();
             }
-            @Override public void detailContent(String key, String id) { details++; }
+            // As VideoViewModel has it: the address under way is called off, and no answer to it comes.
+            @Override public void detailContent(String key, String id) { details++; calledOff = requests.isEmpty() ? null : last(); }
             @Override public void freshDetail(String key, String id) { freshDetails++; }
-            @Override public void playerContent(VodPlayRequest request) { requests.add(request); }
+            @Override public void playerContent(VodPlayRequest request) { requests.add(request); calledOff = null; }
             @Override public void preloadContent(VodPlayRequest request) { preloads.add(request); }
             @Override public void searchContent(List<Site> sites, String keyword, boolean quick) { searches.add(keyword); }
         };
-        controller = new VodPlaybackController(new Screen(), source, state, policy, () -> now) {
+        controller = new VodPlaybackController(screen, source, state, policy, () -> now) {
             @Override MediaMetadata metadata(Episode episode) { return MediaMetadata.EMPTY; }
         };
-        state.setDetailRequest(KEY, ID, config);
+        state.setDetailRequest(KEY, ID, config, numberOf(config));
     }
 
     @After
@@ -126,6 +132,11 @@ public class VodLineFlowTest {
         };
         vod.getFlags().addAll(List.of(lines));
         controller.onDetailResult(new VodDetailResult(key, ID, Result.vod(vod)));
+    }
+
+    /** The source has nothing under this address, or the configuration has no such source. */
+    private void openNothing() {
+        controller.onDetailResult(new VodDetailResult(key, ID, Result.empty()));
     }
 
     /** The copy kept from the last time the title was opened. */
@@ -188,18 +199,18 @@ public class VodLineFlowTest {
     /** The address call fails after a while (a timeout): the line is taken for down. */
     private void addressFails() {
         now += VodPlaybackController.QUICK_FAILURE_MS + 1;
-        controller.onPlaybackResult(new PlaybackResult<>(last(), null, new java.io.IOException("connection reset")));
+        answer(new PlaybackResult<>(last(), null, new java.io.IOException("connection reset")));
     }
 
     /** The address call comes back at once without an address: a hiccup of the source's own service. */
     private void addressHiccups() {
         now += 200;
-        controller.onPlaybackResult(new PlaybackResult<>(last(), null, new java.io.IOException("Player response unavailable")));
+        answer(new PlaybackResult<>(last(), null, new java.io.IOException("Player response unavailable")));
     }
 
     /** As ResourceResponseSchema hands a source's refusal on: its words ride along as the cause. */
     private void sourceSays(String words) {
-        controller.onPlaybackResult(new PlaybackResult<>(last(), null, new java.io.IOException("Source response unavailable", new java.io.IOException(words))));
+        answer(new PlaybackResult<>(last(), null, new java.io.IOException("Source response unavailable", new java.io.IOException(words))));
     }
 
     private String shown() {
@@ -209,7 +220,11 @@ public class VodLineFlowTest {
     private void addressArrives() {
         Result result = new Result();
         result.setUrl("http://127.0.0.1/" + requests.size());
-        controller.onPlaybackResult(new PlaybackResult<>(last(), result));
+        answer(new PlaybackResult<>(last(), result));
+    }
+
+    private void answer(PlaybackResult<VodPlayRequest> result) {
+        if (result.request() != calledOff) controller.onPlaybackResult(result);
     }
 
     @Test
@@ -1522,6 +1537,15 @@ public class VodLineFlowTest {
         assertFalse(controller.isAddressAwaited());
     }
 
+    private static int numberOf(String config) {
+        return config.equals("配置一") ? 0 : config.hashCode();
+    }
+
+    /** What the player reports reaches the page only while the film is its own (PlaybackActivity.isOwner). */
+    private void filmReports(Runnable report) {
+        if (screen.isOwner()) report.run();
+    }
+
     /** A configuration starts loading: the one in use once more, or another in its place. Its sources are not there yet. */
     private void configLoads(String address) {
         config = address;
@@ -1802,9 +1826,425 @@ public class VodLineFlowTest {
         assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), notices);
     }
 
+    /** A plugin or a phone has the detail refreshed (/action?do=refresh&type=detail) while the page waits for an address. */
+    @Test
+    public void aDetailRefreshedFromOutsideLetsTheAddressAwaitedCome() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        controller.refreshDetail();
+        open(line("线路一", 26), line("线路二", 24));
+        addressArrives();
+        assertEquals("线路一/5", state.getPlayingRequest().getId());
+        assertFalse(controller.isAddressAwaited());
+        assertEquals("the refreshed lines are there", 2, state.getFlags().size());
+        assertEquals(26, state.getFlags().get(0).getEpisodes().size());
+    }
+
+    @Test
+    public void anAddressThatFailsAfterTheRefreshIsAskedForAgainWithTheNewDetail() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        controller.refreshDetail();
+        addressFails();
+        assertTrue(errors.isEmpty());
+        open(fresh("线路一", 24));
+        assertEquals("新/线路一/5", last().getId());
+        addressArrives();
+        assertEquals("新/线路一/5", state.getPlayingRequest().getId());
+    }
+
+    /** The failure waited for the source's detail already: the refreshed one is as good. */
+    @Test
+    public void aFailureThatWaitsForTheDetailIsDealtWithAfterARefreshFromOutside() {
+        saved("线路一", "第3集");
+        openCached(line("线路一", 10));
+        addressFails();
+        assertTrue(controller.isAddressAwaited());
+        controller.refreshDetail();
+        assertTrue("the spinner still stands for something", controller.isAddressAwaited());
+        open(line("线路一", 10));
+        assertEquals(2, requests.size());
+        addressArrives();
+        assertEquals("线路一/3", state.getPlayingRequest().getId());
+    }
+
+    @Test
+    public void aPlayersFailureThatWaitsForTheDetailIsDealtWithAfterARefreshFromOutside() {
+        saved("线路一", "第3集");
+        openCached(line("线路一", 10));
+        addressArrives();
+        session = true;
+        controller.playbackError("HTTP 404");
+        assertEquals(2, spinners);
+        controller.refreshDetail();
+        assertTrue("the spinner still stands for something", controller.isAddressAwaited());
+        open(line("线路一", 10));
+        assertEquals(2, requests.size());
+        addressArrives();
+        assertEquals("线路一/3", state.getPlayingRequest().getId());
+    }
+
+    /** The film plays while its detail is refreshed; the next episode is pressed; the configuration is loaded anew. */
+    @Test
+    public void anAddressAwaitedSurvivesARefreshThatIsAskedForAgain() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressArrives();
+        session = true;
+        controller.playbackReady();
+        controller.refreshDetail();
+        controller.nextEpisode(true);
+        configLoads(config);
+        open(line("线路一", 24));
+        configIsThere();
+        open(line("线路一", 24));
+        addressArrives();
+        assertEquals("线路一/6", state.getPlayingRequest().getId());
+        assertFalse(controller.isAddressAwaited());
+    }
+
+    /** Nothing awaited: the refresh starts over as it always did, the kept copy first. */
+    @Test
+    public void aRefreshWithNothingAwaitedIsAskedForAsBefore() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressArrives();
+        session = true;
+        controller.playbackReady();
+        int asked = details;
+        controller.refreshDetail();
+        assertEquals(asked + 1, details);
+        assertEquals(0, freshDetails);
+        open(line("线路一", 26));
+        assertEquals("线路一/5", state.getPlayingRequest().getId());
+        assertEquals("what plays goes on", 1, requests.size());
+    }
+
+    private void openedForAnEpisodeItLacks() {
+        saved("线路一", "第20集");
+        saved.setPosition(600_000);
+        saved.setDuration(2_400_000);
+        open(line("线路一", 12));
+        assertEquals("本片源没有第20集，正在查找其他片源", shown());
+        assertEquals(List.of("QA"), searches);
+    }
+
+    /** A phone has the configuration loaded anew during the search for other sources, which ends with it. */
+    @Test
+    public void aSearchCutShortByTheConfigurationLoadedAnewIsStartedAgain() {
+        openedForAnEpisodeItLacks();
+        configLoadedAnew();
+        controller.onSearchFinished();
+        assertEquals(List.of("QA", "QA"), searches);
+        assertTrue("nothing is said of sources never asked", notices.isEmpty());
+        assertTrue(requests.isEmpty());
+        otherSource("qb");
+        open(line("线路A", 24));
+        assertEquals("线路A/20", last().getId());
+    }
+
+    /** By title, the sources of another configuration do as well. */
+    @Test
+    public void aSearchCutShortByAnotherConfigurationGoesOnInItsSources() {
+        openedForAnEpisodeItLacks();
+        configReplaced();
+        controller.onSearchFinished();
+        assertEquals(List.of("QA", "QA"), searches);
+        otherSource("qb");
+        assertEquals("qb", key);
+        assertEquals(numberOf("配置二"), controller.getConfigId());
+        open(line("线路A", 24));
+        assertEquals("线路A/20", last().getId());
+        assertEquals(1, errors.size());
+        assertTrue(notices.isEmpty());
+    }
+
+    @Test
+    public void aSearchStartedAgainThatFindsNothingEndsAsAnyOther() {
+        openedForAnEpisodeItLacks();
+        configLoadedAnew();
+        controller.onSearchFinished();
+        controller.onSearchFinished();
+        assertEquals(List.of("QA", "QA"), searches);
+        assertEquals("线路一/12", last().getId());
+        assertEquals(List.of("其他片源也没有第20集，改为播放第12集"), notices);
+        controller.onSearchFinished();
+        assertEquals("no going round", 2, searches.size());
+        assertEquals(1, requests.size());
+    }
+
+    /** The way back to the first source is closed with its configuration: that is said, not that its closest episode plays. */
+    @Test
+    public void nothingFoundInAnotherConfigurationSaysTheConfigurationWasReplaced() {
+        openedForAnEpisodeItLacks();
+        configReplaced();
+        controller.onSearchFinished();
+        controller.onSearchFinished();
+        assertEquals(VodPlaybackController.CONFIG_REPLACED, shown());
+        assertTrue(notices.isEmpty());
+        assertTrue(requests.isEmpty());
+        assertFalse(controller.isAddressAwaited());
+    }
+
+    @Test
+    public void theWayBackIsClosedAlsoAfterAnotherSourceWasTried() {
+        openedForAnEpisodeItLacks();
+        configLoads("配置二");
+        // Found just before the load; its detail waits for the configuration, which has no such source.
+        otherSource("qb");
+        configIsThere();
+        openNothing();
+        assertEquals("the search under way was of the configuration before", List.of("QA", "QA"), searches);
+        int asked = details;
+        controller.onSearchFinished();
+        assertEquals(VodPlaybackController.CONFIG_REPLACED, shown());
+        assertEquals("qb", key);
+        assertEquals(asked, details);
+    }
+
+    /** qb's lines lack it too and the page waits for more sources: that wait ends with the search as well. */
+    @Test
+    public void aPageWaitingForMoreSourcesHearsOfTheCutToo() {
+        openedForAnEpisodeItLacks();
+        otherSource("qb");
+        open(line("线路A", 10));
+        assertTrue(requests.isEmpty());
+        configLoadedAnew();
+        controller.onSearchFinished();
+        assertEquals(List.of("QA", "QA"), searches);
+        otherSource("qc");
+        open(line("线路C", 24));
+        assertEquals("线路C/20", last().getId());
+    }
+
+    /** With a source found and opened nothing waits, so nothing is searched; that one failing later is not left waiting either. */
+    @Test
+    public void aSearchCutShortUnneededIsMadeUpForOnceItIsNeeded() {
+        openedForAnEpisodeItLacks();
+        otherSource("qb");
+        open(line("线路A", 24));
+        addressArrives();
+        configLoadedAnew();
+        controller.onSearchFinished();
+        assertEquals("nobody waits for it", 1, searches.size());
+        controller.nextEpisode(true);
+        assertEquals("线路A/21", last().getId());
+        addressFails();
+        assertEquals("no later batch is coming", 2, searches.size());
+        otherSource("qc");
+        open(line("线路C", 24));
+        assertEquals("线路C/21", last().getId());
+    }
+
+    /** The search was over, but it never asked the sources of the configuration in use now. */
+    @Test
+    public void aSourceGoneWithItsConfigurationIsLookedForInTheOneInUse() {
+        openedForAnEpisodeItLacks();
+        otherSource("qb");
+        controller.onSearchFinished();
+        open(line("线路A", 24));
+        addressArrives();
+        configReplaced();
+        pickSource("qc");
+        openNothing();
+        assertEquals(List.of("QA", "QA"), searches);
+        otherSource("qd");
+        open(line("线路D", 24));
+        assertEquals("线路D/20", last().getId());
+    }
+
+    /** Sources found before are of the configuration they were found in. */
+    @Test
+    public void sourcesOfAConfigurationReplacedAreNotOpened() {
+        openedForAnEpisodeItLacks();
+        otherSource("qb");
+        otherSource("qc");
+        controller.onSearchFinished();
+        open(line("线路A", 24));
+        addressArrives();
+        configReplaced();
+        controller.manualSwitchSource();
+        assertEquals("qb", key);
+        assertEquals(2, searches.size());
+        otherSource("qd");
+        assertEquals("qd", key);
+    }
+
+    @Test
+    public void sourcesOfAConfigurationLoadedAnewAreStillGood() {
+        openedForAnEpisodeItLacks();
+        otherSource("qb");
+        otherSource("qc");
+        controller.onSearchFinished();
+        open(line("线路A", 24));
+        addressArrives();
+        configLoadedAnew();
+        controller.manualSwitchSource();
+        assertEquals("qc", key);
+        assertEquals(1, searches.size());
+    }
+
+    /** A phone puts another configuration in place while a film plays: the film is still this page's, and its end is heard. */
+    @Test
+    public void theEndOfAFilmIsHeardAfterTheConfigurationWasReplaced() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressArrives();
+        filmReports(controller::playbackReady);
+        configReplaced();
+        filmReports(controller::playbackEnded);
+        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), errors);
+        assertFalse(controller.isAddressAwaited());
+        assertEquals("another configuration's source is not asked", 1, requests.size());
+    }
+
+    @Test
+    public void theFailureOfAFilmIsHeardAfterTheConfigurationWasReplaced() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressArrives();
+        filmReports(controller::playbackReady);
+        configReplaced();
+        filmReports(() -> controller.playbackError("stalled"));
+        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), errors);
+    }
+
+    @Test
+    public void theProgressIsKeptWithTheHistoryOfItsOwnConfiguration() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressArrives();
+        filmReports(controller::playbackReady);
+        configReplaced();
+        filmReports(() -> controller.onTimeChanged(5_000, 600_000, 2_400_000));
+        assertEquals(600_000, state.getHistory().getPosition());
+        assertEquals(KEY + "@@@" + ID + "@@@0", state.getHistory().getKey());
+        assertEquals("the page and its history go by one key", state.getHistory().getKey(), screen.getHistoryKey());
+    }
+
+    /** What was fetched ahead before the change plays; what comes after it is not asked of another configuration. */
+    @Test
+    public void theNextEpisodeFetchedAheadStillPlaysAfterTheReplacement() {
+        saved("线路一", "第5集");
+        preloading = true;
+        open(line("线路一", 24));
+        addressArrives();
+        assertEquals("线路一/6", preloads.get(0).getId());
+        controller.onPreloadResult(new PlaybackResult<>(preloads.get(0), naming("线路一")));
+        filmReports(controller::playbackReady);
+        configReplaced();
+        filmReports(controller::playbackEnded);
+        assertEquals("线路一/6", state.getPlayingRequest().getId());
+        assertTrue(errors.isEmpty());
+        assertEquals("nothing more is fetched ahead", 1, preloads.size());
+        filmReports(controller::playbackReady);
+        filmReports(controller::playbackEnded);
+        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), errors);
+        assertEquals(1, requests.size());
+    }
+
+    /** A plugin still running has the detail refreshed: the film stays this page's, no other configuration's source is asked. */
+    @Test
+    public void aRefreshFromOutsideDoesNotTakeTheFilmToAnotherConfiguration() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressArrives();
+        session = true;
+        filmReports(controller::playbackReady);
+        configReplaced();
+        int asked = details;
+        controller.refreshDetail();
+        assertEquals(asked, details);
+        assertTrue("the film is still this page's", screen.isOwner());
+        filmReports(controller::playbackEnded);
+        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), errors);
+    }
+
+    /**
+     * Android 10 and later clear the view model, and the state with it, before the page's own onDestroy: the film is still
+     * its to stop and to save.
+     */
+    @Test
+    public void thePageBeingClosedStillOwnsItsFilm() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressArrives();
+        filmReports(controller::playbackReady);
+        configReplaced();
+        state.reset();
+        assertTrue(screen.isOwner());
+    }
+
+    /** A pushed address plays under any configuration. Refreshed under another one, the film is still this page's. */
+    @Test
+    public void aPushedFilmRefreshedUnderAnotherConfigurationStaysThisPages() {
+        key = SiteApi.PUSH;
+        saved.setKey(key + "@@@" + ID + "@@@0");
+        saved("线路一", "第1集");
+        open(line("线路一", 3));
+        addressArrives();
+        session = true;
+        filmReports(controller::playbackReady);
+        configReplaced();
+        controller.refreshDetail();
+        open(line("线路一", 3));
+        assertTrue(screen.isOwner());
+        filmReports(controller::playbackEnded);
+        assertEquals("线路一/2", last().getId());
+        // Refreshed as the configuration was being replaced.
+        addressArrives();
+        filmReports(controller::playbackReady);
+        controller.refreshDetail();
+        configReplaced();
+        open(line("线路一", 3));
+        open(line("线路一", 3));
+        filmReports(controller::playbackEnded);
+        assertEquals("线路一/3", last().getId());
+    }
+
+    /** With nothing on screen yet there is no film to keep: the title is of the configuration that answers. */
+    @Test
+    public void aTitleAskedForAgainBeforeItHadLinesIsOfTheConfigurationInUse() {
+        configReplaced();
+        controller.refreshDetail();
+        assertEquals(numberOf("配置二"), controller.getConfigId());
+    }
+
+    /** From its detail on, a source opened under the new configuration is of that one. */
+    @Test
+    public void aSourceOpenedAfterTheReplacementIsOfTheConfigurationInUse() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressArrives();
+        configLoads("配置二");
+        assertEquals(0, controller.getConfigId());
+        pickSource("other");
+        assertEquals("before its detail is asked for", numberOf("配置二"), controller.getConfigId());
+        configIsThere();
+        assertEquals(numberOf("配置二"), controller.getConfigId());
+        open(line("线路A", 24));
+        addressArrives();
+        filmReports(controller::playbackReady);
+        filmReports(controller::playbackEnded);
+        assertEquals("线路A/6", last().getId());
+        assertTrue(errors.isEmpty());
+    }
+
+    /** Another title opened on the same page starts over. */
+    @Test
+    public void aPageWithoutADetailGoesByTheConfigurationInUse() {
+        configReplaced();
+        controller.reset();
+        assertEquals(numberOf("配置二"), controller.getConfigId());
+        controller.checkId();
+        assertEquals(numberOf("配置二"), controller.getConfigId());
+        configLoads("配置三");
+        assertEquals("asked under the one before", numberOf("配置二"), controller.getConfigId());
+    }
+
     private final class SavedHistory extends VodHistoryPolicy {
         // The first source's history is the saved one; another source has its own (stale, or none yet).
-        @Override public History findOrCreate(String key, String mark, Vod item) {
+        @Override public History findOrCreate(String key, int cid, String mark, Vod item) {
             if (key.equals(saved.getKey()) && !mergedAway) return saved;
             return stored.computeIfAbsent(key, k -> {
                 History history = new History();
@@ -1833,12 +2273,15 @@ public class VodLineFlowTest {
         @Override public String getVodName() { return "QA"; }
         @Override public String getVodPic() { return ""; }
         @Override public String getVodMark() { return ""; }
-        @Override public String getHistoryKey() { return key.equals(KEY) ? saved.getKey() : key + "@@@" + ID + "@@@0"; }
+        // As both screens make it, and what the player's film is known by from its start.
+        private String filmKey;
+        boolean isOwner() { return getHistoryKey().equals(filmKey); }
+        @Override public String getHistoryKey() { return key + "@@@" + ID + "@@@" + controller.getConfigId(); }
         @Override public boolean isSiteChangeable() { return changeable; }
         @Override public boolean isFromCollect() { return false; }
         @Override public boolean isHostFinishing() { return false; }
         @Override public boolean isPlayerEmpty() { return false; }
-        @Override public boolean hasPlaybackSession() { return false; }
+        @Override public boolean hasPlaybackSession() { return session; }
         @Override public boolean isFullscreenForPlayback() { return false; }
         @Override public boolean isLivePlayback() { return false; }
         @Override public boolean canTrackPlaybackProgress() { return false; }
@@ -1852,7 +2295,7 @@ public class VodLineFlowTest {
         @Override public void stopPlaybackForRefresh() {}
         @Override public void resetPlaybackForError(String msg) { errors.add(msg); }
         @Override public void replay(long position) {}
-        @Override public void startPlayback(Result result, boolean useParse, long startPositionMs, MediaMetadata metadata) {}
+        @Override public void startPlayback(Result result, boolean useParse, long startPositionMs, MediaMetadata metadata) { filmKey = getHistoryKey(); }
         @Override public boolean preloadPlayback(Result result, long startPositionMs, MediaMetadata metadata) { return preloading; }
         @Override public void clearPreload() {}
         @Override public void loadDanmaku(Result result, History history, Episode episode) {}

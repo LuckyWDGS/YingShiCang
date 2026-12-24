@@ -6,7 +6,6 @@ import androidx.room.Entity;
 import androidx.room.PrimaryKey;
 
 import com.fongmi.android.tv.App;
-import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.impl.Diffable;
 import com.google.gson.annotations.SerializedName;
@@ -43,10 +42,6 @@ public class Keep implements Diffable<Keep> {
         return items == null ? Collections.emptyList() : items;
     }
 
-    public static Keep find(String key) {
-        return find(VodConfig.getCid(), key);
-    }
-
     public static Keep find(int cid, String key) {
         return AppDatabase.get().getKeepDao().find(cid, key);
     }
@@ -81,9 +76,9 @@ public class Keep implements Diffable<Keep> {
                 .ifPresent(config -> target.save(Config.find(config).getId())));
     }
 
-    public static void replace(String oldKey, String newKey) {
+    public static void replace(int cid, String oldKey, String newKey) {
         if (oldKey.equals(newKey)) return;
-        Keep keep = find(oldKey);
+        Keep keep = find(cid, oldKey);
         if (keep == null) return;
         keep.delete();
         keep.setKey(newKey);

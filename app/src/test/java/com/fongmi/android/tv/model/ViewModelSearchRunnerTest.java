@@ -549,6 +549,52 @@ public class ViewModelSearchRunnerTest {
         } finally { release.countDown(); runner.stop(); workers.shutdownNow(); timer.shutdownNow(); }
     }
 
+    /** A configuration loaded meanwhile ends the search: whoever waits for it has to hear of it, and not as "finished". */
+    @Test public void aSearchCutShortByAConfigurationSaysSo() throws Exception {
+        var http = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
+        var timer = Executors.newSingleThreadScheduledExecutor();
+        var runner = new ViewModelSearchRunner(http, timer, 5000, 1);
+        CountDownLatch started = new CountDownLatch(1), release = new CountDownLatch(1), told = new CountDownLatch(1);
+        AtomicInteger cuts = new AtomicInteger();
+        var statuses = new CopyOnWriteArrayList<String>();
+        try {
+            runner.start(java.util.List.of(new Site(), new Site()), 1, (site, query) -> () -> { started.countDown(); release.await(); return null; },
+                    result -> {}, statuses::add, () -> { cuts.incrementAndGet(); told.countDown(); });
+            assertTrue(started.await(1, TimeUnit.SECONDS));
+            new com.fongmi.android.tv.api.config.VodConfig().config(null);
+            release.countDown();
+            assertTrue("The end of the search was kept quiet", told.await(1, TimeUnit.SECONDS));
+            assertFalse(runner.finished());
+            assertEquals("Only the opening line, no end", 1, statuses.size());
+            assertEquals(0, runner.running());
+            assertEquals(1, cuts.get());
+        } finally { release.countDown(); runner.stop(); http.shutdownNow(); timer.shutdownNow(); }
+    }
+
+    /** Stopped, or replaced by another search, it has nobody left to tell. */
+    @Test public void aSearchStoppedBeforeTheConfigurationSaysNothing() throws Exception {
+        var http = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(2));
+        var timer = Executors.newSingleThreadScheduledExecutor();
+        var runner = new ViewModelSearchRunner(http, timer, 5000, 1);
+        CountDownLatch started = new CountDownLatch(1), release = new CountDownLatch(1), done = new CountDownLatch(1);
+        AtomicInteger cuts = new AtomicInteger();
+        try {
+            runner.start(java.util.List.of(new Site()), 1, (site, query) -> () -> {
+                started.countDown();
+                while (release.getCount() > 0) try { release.await(); } catch (InterruptedException ignored) { }
+                return null;
+            }, result -> {}, status -> {}, cuts::incrementAndGet);
+            assertTrue(started.await(1, TimeUnit.SECONDS));
+            new com.fongmi.android.tv.api.config.VodConfig().config(null);
+            runner.start(java.util.List.of(new Site()), 1, (site, query) -> () -> null, result -> {},
+                    status -> { if (status.startsWith("搜索完成")) done.countDown(); }, cuts::incrementAndGet);
+            release.countDown();
+            assertTrue(done.await(1, TimeUnit.SECONDS));
+            assertTrue(runner.finished());
+            assertEquals(0, cuts.get());
+        } finally { release.countDown(); runner.stop(); http.shutdownNow(); timer.shutdownNow(); }
+    }
+
     @Test public void aSearchStartedWhilePausedWaitsForTheScreen() throws Exception {
         var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
         var timer = Executors.newSingleThreadScheduledExecutor();

@@ -16,6 +16,11 @@ public interface VodDataSource {
         return "";
     }
 
+    /** Its number in the app's database: the last part of the key of a history, of a favourite and of the player's film. */
+    default int configId() {
+        return 0;
+    }
+
     void detailContent(String key, String id);
 
     /** The source's own detail, never the kept copy: for a title already on screen whose lines stopped working. */
