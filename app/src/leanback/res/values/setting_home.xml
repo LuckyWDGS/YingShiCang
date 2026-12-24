@@ -139,6 +139,7 @@
     <string name="setting_home_upload_hint">遇到问题时上传诊断日志和设备信息（型号、系统、解码能力），不含账号、播放地址或片名。服务器确认保存后才清除这批日志。</string>
     <string name="setting_home_device_id">本机设备 ID</string>
     <string name="setting_home_log_usage">日志占用</string>
+    <string name="setting_home_report">报告编号\n%s</string>
     <string name="setting_home_media_url">媒体地址</string>
     <string name="setting_home_media_url_input">可选：输入 HTTP/HTTPS 媒体地址</string>
     <string name="setting_home_media_url_hint">可选。填一个 HTTP/HTTPS 媒体地址，再用下面的「测试输入的媒体地址」测它的速度。</string>
@@ -147,7 +148,6 @@
     <string name="setting_home_probe_hint">快速测试最多约 9MB / 30 秒。只显示短时吞吐，不代表解码成功或长期稳定；请退出播放器后测试。</string>
     <string name="setting_home_probe_cancel">取消当前测速／上传</string>
     <string name="setting_home_probe_cancel_hint">停止正在进行的测速或上传；未确认的日志保留。</string>
-    <string name="setting_home_probe_cancelled">操作已取消；未确认的日志保留</string>
     <string name="setting_home_sample_none">暂无播放样本</string>
     <string name="setting_home_sample_startup">就绪耗时</string>
     <string name="setting_home_sample_played">播放</string>

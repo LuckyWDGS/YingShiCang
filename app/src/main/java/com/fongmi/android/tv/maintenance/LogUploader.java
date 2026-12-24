@@ -35,11 +35,26 @@ public final class LogUploader {
             this.status = status;
             this.reason = reason;
         }
+        /** Plain words first (user 2026-12-23), then the status and the receiver's word, which a report is traced by. */
         private static String message(int status, String reason) {
-            String detail = "HTTP " + status + (reason.isEmpty() ? "" : " " + reason);
-            if (status >= 500) return "日志服务器暂时不可用（" + detail + "），日志已保留，请稍后再试";
-            return "日志服务器未接受这批日志（" + detail + "），日志已保留";
+            String detail = "（HTTP " + status + (reason.isEmpty() ? "" : " " + reason) + "）";
+            if (status == 429) return "今天的上传次数用完了" + detail + "，请过一天再传。";
+            if (status >= 500) return "服务器暂时不可用" + detail + "，请稍后再点一次。";
+            return "服务器没有收下这批日志" + detail + "。";
         }
+    }
+
+    /** Another upload is running, the automatic one as a rule: nothing failed, so it has a type of its own. */
+    public static final class Busy extends IOException {
+        Busy() { super("已有日志上传正在进行"); }
+    }
+
+    /**
+     * What an upload came to: the number the receiver filed the batch under (empty: there was nothing to send), and
+     * whether the batch could be deleted here afterwards. One that could not is sent once more by the next upload.
+     */
+    public record Sent(String reportId, boolean cleared) {
+        public boolean nothing() { return reportId.isEmpty(); }
     }
 
     /** Where a batch can go, tried in order: the name is logged and told to the next receiver when one fails. */
@@ -59,15 +74,15 @@ public final class LogUploader {
         return list;
     }
 
-    public String upload(RingLog store, String endpoint) throws IOException {
+    public Sent upload(RingLog store, String endpoint) throws IOException {
         return upload(store, endpoint, "");
     }
 
-    public String upload(RingLog store, String endpoint, String deviceInfo) throws IOException {
+    public Sent upload(RingLog store, String endpoint, String deviceInfo) throws IOException {
         return upload(store, endpoint, deviceInfo, "");
     }
 
-    public String upload(RingLog store, String endpoint, String deviceInfo, String deviceId) throws IOException {
+    public Sent upload(RingLog store, String endpoint, String deviceInfo, String deviceId) throws IOException {
         return upload(store, java.util.List.of(new Receiver("main", endpoint)), deviceInfo, deviceId, "manual");
     }
 
@@ -76,7 +91,7 @@ public final class LogUploader {
      * @param deviceId   anonymous {@link DeviceId} the server files this device's logs under, or empty.
      * @param by         what asked for the upload: manual, or auto:reason,… (told to the receiver in upload.by)
      */
-    public String upload(RingLog store, java.util.List<Receiver> receivers, String deviceInfo, String deviceId, String by) throws IOException {
+    public Sent upload(RingLog store, java.util.List<Receiver> receivers, String deviceInfo, String deviceId, String by) throws IOException {
         if (receivers.isEmpty()) throw new IOException("此版本未内置日志服务地址，无法上传。");
         // An address that cannot be used is passed over; with none left the first one's problem is told.
         java.util.List<Receiver> usable = new java.util.ArrayList<>();
@@ -87,12 +102,12 @@ public final class LogUploader {
         }
         if (usable.isEmpty()) throw invalid;
         receivers = usable;
-        if (!BUSY.compareAndSet(false, true)) throw new IOException("已有日志上传正在进行");
+        if (!BUSY.compareAndSet(false, true)) throw new Busy();
         File packed = null;
         try {
             if (canceled) throw new InterruptedIOException("已取消");
             RingLog.Batch batch = store.snapshot();
-            if (batch.bytes() == 0) return "没有待上传日志";
+            if (batch.bytes() == 0) return new Sent("", true);
             packed = File.createTempFile("ysc-log-upload", ".gz");
             Packed body = pack(store, batch, packed);
             String from = "", why = "";
@@ -100,17 +115,20 @@ public final class LogUploader {
                 Receiver receiver = receivers.get(i);
                 Route route = new Route(receiver.name(), from, why, by == null || by.isEmpty() ? "manual" : by);
                 long started = System.nanoTime();
+                String reportId;
                 try {
-                    String receipt = send(store, batch, body, receiver, withRoute(deviceInfo, route), deviceId);
-                    log("ok", receiver.name(), body, started);
-                    return receipt;
+                    reportId = send(batch, body, receiver, withRoute(deviceInfo, route), deviceId);
                 } catch (IOException error) {
                     log(outcome(error), receiver.name(), body, started);
                     // A refusal is the receiver's answer (bad batch, daily limit): the next one is not asked.
                     if (i + 1 >= receivers.size() || canceled || !unreachable(error)) throw error;
                     from = receiver.name();
                     why = kind(error);
+                    continue;
                 }
+                boolean cleared = clear(store, batch);
+                log(cleared ? "ok" : "ok_uncleared", receiver.name(), body, started);
+                return new Sent(reportId, cleared);
             }
         } finally {
             if (packed != null && !packed.delete()) packed.deleteOnExit();
@@ -119,15 +137,28 @@ public final class LogUploader {
         }
     }
 
-    private String send(RingLog store, RingLog.Batch batch, Packed body, Receiver receiver, String deviceInfo, String deviceId) throws IOException {
+    /**
+     * Deletes here what the receiver has confirmed; false when that did not work. The upload stands either way: until
+     * 3.7.8 a file that could not be deleted counted as a receiver that failed, and Aliyun was sent the same batch again.
+     */
+    private static boolean clear(RingLog store, RingLog.Batch batch) {
+        try {
+            store.acknowledge(batch, batch.id());
+            return true;
+        } catch (Throwable left) {
+            return false;
+        }
+    }
+
+    /** @return the number the receiver filed the batch under, once its receipt is found to be for this batch. */
+    private String send(RingLog.Batch batch, Packed body, Receiver receiver, String deviceInfo, String deviceId) throws IOException {
         HttpUrl url = MaintenanceHttp.validate(receiver.url());
         Request.Builder request = new Request.Builder().url(url).post(RequestBody.create(body.file, GZIP))
                 .header("X-Batch-Id", batch.id()).header("X-Content-SHA256", body.digest)
                 .header("X-App-Version", BuildConfig.VERSION_NAME)
                 .header("X-Log-Encoding", "gzip").header("X-Log-Bytes", String.valueOf(body.raw));
         if (deviceInfo != null && deviceInfo.matches("[A-Za-z0-9_-]{1,8000}")) request.header("X-Device-Info", deviceInfo);
-        boolean identified = deviceId != null && deviceId.matches(DeviceId.PATTERN);
-        if (identified) request.header("X-Device-Id", deviceId);
+        if (deviceId != null && deviceId.matches(DeviceId.PATTERN)) request.header("X-Device-Id", deviceId);
         call = MaintenanceHttp.CLIENT.newCall(request.build());
         if (canceled) { call.cancel(); throw new InterruptedIOException("已取消"); }
         Receipt receipt;
@@ -139,8 +170,7 @@ public final class LogUploader {
                 || receipt.bytes != body.sent || !body.digest.equals(receipt.sha256)
                 || receipt.reportId == null || !receipt.reportId.matches("[a-zA-Z0-9-]{1,80}"))
             throw new Unconfirmed("上传尚未确认保存，日志已保留", null);
-        store.acknowledge(batch, receipt.batchId);
-        return "上传成功，已清理该批日志。\n请把设备 ID 和报告编号发给开发者：" + (identified ? deviceId + " / " : "") + receipt.reportId;
+        return receipt.reportId;
     }
 
     /** A 200 whose body is no receipt for this batch: a network that answers for the receiver looks like this. */
@@ -165,6 +195,27 @@ public final class LogUploader {
         if (error instanceof Rejected rejected) return "http_" + rejected.status;
         if (error instanceof Unconfirmed) return "receipt";
         return com.fongmi.android.tv.api.config.ConfigFailure.kind(error);
+    }
+
+    /**
+     * Why it failed, as one plain sentence for the user (2026-12-23); the speed tests use it too. An exception's own text
+     * is never shown: a library's is English, names the host, or is not there at all.
+     */
+    static String explain(Throwable error) {
+        if (error instanceof Rejected) return error.getMessage();
+        // A fault of the app, of which the log says nothing: its class is all there is to report it by.
+        if (!(error instanceof IOException failure)) return "应用内部出错（" + error.getClass().getSimpleName() + "）。";
+        return switch (kind(failure)) {
+            case "dns" -> "查不到服务器的地址，请检查网络后再点一次。";
+            case "connect" -> "连不上服务器，请检查网络后再点一次。";
+            case "socket" -> "连接中途断了，请再点一次。";
+            case "eof" -> "服务器没答完就断开了，请再点一次。";
+            // A clock that is wrong makes every certificate look out of date.
+            case "tls" -> "安全连接没建立起来，请看看设备的日期和时间对不对，再点一次。";
+            case "timeout" -> "服务器一直没有回应，请稍后再点一次。";
+            case "receipt" -> "服务器没有确认收到，请稍后再点一次。";
+            default -> "出了点意外，请再点一次。";
+        };
     }
 
     /** What the receiver is told about this upload (the device facts' "upload"): to, from and why, and what asked. */

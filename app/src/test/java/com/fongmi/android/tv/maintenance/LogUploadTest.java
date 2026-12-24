@@ -52,9 +52,10 @@ public class LogUploadTest {
         assertTrue(lead, lead.matches("[^\t]+\tupload_summary\tfailed error=NoSuchMethodError\n"));
     }
     @Test public void refusalNamesTheStatusAndTheReceiversWordAndKeepsTheLog() throws Exception {
-        assertRejected(502, "Internal Server Error", "日志服务器暂时不可用（HTTP 502），日志已保留，请稍后再试");
-        assertRejected(400, "{\"error\": \"Checksum mismatch\"}", "日志服务器未接受这批日志（HTTP 400 Checksum mismatch），日志已保留");
-        assertRejected(400, "{\"error\": \"<script>x</script>\"}", "日志服务器未接受这批日志（HTTP 400），日志已保留");
+        assertRejected(502, "Internal Server Error", "服务器暂时不可用（HTTP 502），请稍后再点一次。");
+        assertRejected(400, "{\"error\": \"Checksum mismatch\"}", "服务器没有收下这批日志（HTTP 400 Checksum mismatch）。");
+        assertRejected(400, "{\"error\": \"<script>x</script>\"}", "服务器没有收下这批日志（HTTP 400）。");
+        assertRejected(429, "{\"error\": \"Daily limit reached\"}", "今天的上传次数用完了（HTTP 429 Daily limit reached），请过一天再传。");
     }
     private void assertRejected(int status, String answer, String message) throws Exception {
         RingLog ring=new RingLog(Files.createTempDirectory("upload-test").toFile(),4096);ring.append("kept");
@@ -81,9 +82,9 @@ public class LogUploadTest {
         int closed; try (ServerSocket gone = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) { closed = gone.getLocalPort(); }
         try (OneShot aliyun = new OneShot(200)) {
             RingLog ring = ring();
-            String receipt = new LogUploader().upload(ring, List.of(new LogUploader.Receiver("r2", "http://127.0.0.1:" + closed + "/logs"),
+            LogUploader.Sent sent = new LogUploader().upload(ring, List.of(new LogUploader.Receiver("r2", "http://127.0.0.1:" + closed + "/logs"),
                     new LogUploader.Receiver("aliyun", aliyun.url())), "", "", "auto:crash");
-            assertTrue(receipt.contains("test-report"));
+            assertEquals(new LogUploader.Sent("test-report", true), sent);
             assertEquals("{\"to\":\"aliyun\",\"from\":\"r2\",\"why\":\"connect\",\"by\":\"auto:crash\"}",
                     facts(aliyun.headers.get(10, TimeUnit.SECONDS).get("X-Device-Info")).get("upload").toString());
         }
@@ -108,6 +109,70 @@ public class LogUploadTest {
             assertEquals("kept\n", out.toString("UTF-8"));
         }
     }
+    /**
+     * The receiver has the batch and a file of it cannot be cleared here (until 3.7.8 that counted as R2 failing: Aliyun was
+     * sent the same batch, and the user was told that the upload had failed).
+     */
+    @Test public void whatIsConfirmedButNotClearedIsUploadedAndNotHandedOn() throws Exception {
+        File directory = Files.createTempDirectory("upload-test").toFile();
+        RingLog ring = new RingLog(directory, 4096); ring.append("kept");
+        // A file that is not the one that was sent any more is not deleted, on any system.
+        OneShot r2 = new OneShot(200, () -> { for (File file : directory.listFiles()) try (FileOutputStream out = new FileOutputStream(file, true)) { out.write('x'); } });
+        try (r2; OneShot aliyun = new OneShot(200)) {
+            LogUploader.Sent sent = new LogUploader().upload(ring,
+                    List.of(new LogUploader.Receiver("r2", r2.url()), new LogUploader.Receiver("aliyun", aliyun.url())), "", "", "manual");
+            assertEquals(new LogUploader.Sent("test-report", false), sent);
+            assertFalse(aliyun.headers.isDone());
+            ByteArrayOutputStream out = new ByteArrayOutputStream(); ring.stream(ring.snapshot(), out);
+            assertEquals("kept\nx", out.toString("UTF-8"));
+        }
+    }
+    /** The automatic upload holds the lock: that is no failure of this one, and it can be tried again once the other is through. */
+    @Test public void anUploadBesideAnotherIsBusyAndNothingElse() throws Exception {
+        CountDownLatch asked = new CountDownLatch(1), answer = new CountDownLatch(1);
+        try (OneShot server = new OneShot(200, () -> { asked.countDown(); answer.await(10, TimeUnit.SECONDS); })) {
+            CompletableFuture<LogUploader.Sent> first = CompletableFuture.supplyAsync(() -> {
+                try { return new LogUploader().upload(ring(), server.url()); } catch (IOException error) { throw new UncheckedIOException(error); }
+            });
+            try {
+                assertTrue(asked.await(10, TimeUnit.SECONDS));
+                RingLog waiting = ring();
+                assertThrows(LogUploader.Busy.class, () -> new LogUploader().upload(waiting, server.url()));
+            } finally { answer.countDown(); }
+            assertEquals("test-report", first.get(10, TimeUnit.SECONDS).reportId());
+        }
+        try (OneShot free = new OneShot(200)) { assertFalse(new LogUploader().upload(ring(), free.url()).nothing()); }
+    }
+    @Test public void anEmptyLogSendsNothing() throws Exception {
+        try (OneShot server = new OneShot(200)) {
+            assertTrue(new LogUploader().upload(new RingLog(Files.createTempDirectory("upload-test").toFile(), 4096), server.url()).nothing());
+            assertFalse(server.headers.isDone());
+        }
+    }
+    /** Every kind has a sentence of its own, in Chinese alone: a library's text is English and names the host. */
+    @Test public void aFailureIsToldInOnePlainSentenceForItsKind() {
+        String host = "logs.example.com";
+        Map<String, IOException> kinds = new LinkedHashMap<>();
+        kinds.put("dns", new UnknownHostException("Unable to resolve host \"" + host + "\": No address associated with hostname"));
+        kinds.put("connect", new ConnectException("Failed to connect to " + host + "/192.0.2.1:443"));
+        kinds.put("socket", new SocketException("Connection reset"));
+        kinds.put("eof", new IOException("unexpected end of stream on https://" + host + "/...", new EOFException("\\n not found: limit=0")));
+        kinds.put("tls", new javax.net.ssl.SSLHandshakeException("Chain validation failed"));
+        kinds.put("timeout", new SocketTimeoutException("failed to connect to " + host + " after 15000ms"));
+        kinds.put("receipt", new LogUploader.Unconfirmed("x", null));
+        kinds.put("other", new IOException("Cannot rotate log"));
+        Set<String> sentences = new HashSet<>();
+        kinds.forEach((kind, error) -> {
+            assertEquals(kind, LogUploader.kind(error));
+            String sentence = LogUploader.explain(error);
+            assertTrue(sentence, sentence.matches("[^A-Za-z0-9]+。"));
+            assertTrue(sentence, sentences.add(sentence));
+        });
+        assertEquals(LogUploader.explain(kinds.get("timeout")), LogUploader.explain(new InterruptedIOException("timeout")));
+        assertEquals(LogUploader.explain(kinds.get("other")), LogUploader.explain(new FileNotFoundException()));
+        // The app's own fault keeps its class: the log has no line for it.
+        assertEquals("应用内部出错（NoSuchMethodError）。", LogUploader.explain(new NoSuchMethodError("No virtual method toString(Charset)")));
+    }
     @Test public void timeoutsAndUnreadableReceiptsMoveOnCancellationDoesNot() {
         assertTrue(LogUploader.unreachable(new java.net.SocketTimeoutException("connect timed out")));
         assertTrue(LogUploader.unreachable(new InterruptedIOException("timeout")));
@@ -122,10 +187,13 @@ public class LogUploadTest {
         RingLog ring = new RingLog(Files.createTempDirectory("upload-test").toFile(), 4096); ring.append("kept"); return ring;
     }
     /** Answers one request: a receipt for it (200) or a refusal with that status; keeps the request's headers. */
-    private static final class OneShot implements AutoCloseable {
+    static final class OneShot implements AutoCloseable {
+        interface Step { void run() throws Exception; }
         final ServerSocket server;
         final CompletableFuture<Map<String,String>> headers = new CompletableFuture<>();
-        OneShot(int status) throws IOException {
+        OneShot(int status) throws IOException { this(status, () -> {}); }
+        /** @param before what happens once the request is here and before it is answered. */
+        OneShot(int status, Step before) throws IOException {
             server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
             Thread worker = new Thread(() -> {
                 try (Socket socket = server.accept()) {
@@ -134,6 +202,7 @@ public class LogUploadTest {
                     while (!(header = line(in)).isEmpty()) { int colon = header.indexOf(':'); seen.put(header.substring(0, colon), header.substring(colon + 1).trim()); }
                     int length = Integer.parseInt(seen.get("Content-Length"));
                     for (int i = 0; i < length; i++) if (in.read() < 0) throw new EOFException();
+                    before.run();
                     String json = status == 200 ? "{\"persisted\":true,\"batchId\":\"" + seen.get("X-Batch-Id") + "\",\"reportId\":\"test-report\",\"sha256\":\""
                             + seen.get("X-Content-SHA256") + "\",\"bytes\":" + length + "}" : "{\"error\": \"Daily limit reached\"}";
                     byte[] body = json.getBytes(StandardCharsets.UTF_8);
@@ -179,7 +248,7 @@ public class LogUploadTest {
                 }catch(Throwable e){served.completeExceptionally(e);}
             });worker.setDaemon(true);worker.start();
             String url="http://127.0.0.1:"+server.getLocalPort()+"/logs";
-            if(valid)assertTrue(new LogUploader().upload(ring,url,deviceInfo,deviceId).contains("test-report"));
+            if(valid)assertEquals(new LogUploader.Sent("test-report",true),new LogUploader().upload(ring,url,deviceInfo,deviceId));
             else assertThrows(IOException.class,()->new LogUploader().upload(ring,url,deviceInfo,deviceId));
             served.get(10,TimeUnit.SECONDS);
             ByteArrayOutputStream out=new ByteArrayOutputStream();ring.stream(ring.snapshot(),out);

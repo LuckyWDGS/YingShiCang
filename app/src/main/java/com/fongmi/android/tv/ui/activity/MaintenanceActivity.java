@@ -18,11 +18,8 @@ public class MaintenanceActivity extends AppCompatActivity {
     private LinearLayout content;
     private TextView result, usage, uploadStatus;
     private EditText mediaUrl;
-    /** The upload and the speed sample themselves; the TV's settings page runs the same. */
-    private final DiagnosticsRunner runner = new DiagnosticsRunner(new DiagnosticsRunner.Listener() {
-        @Override public void result(String message) { show(message); }
-        @Override public void upload(String message) { showUpload(message); }
-    });
+    /** The upload and the speed samples themselves; the TV's settings page runs the same. */
+    private final DiagnosticsRunner runner = new DiagnosticsRunner(this::showState);
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -61,7 +58,7 @@ public class MaintenanceActivity extends AppCompatActivity {
         label("应用更新", 22);
         label("只从 GitHub Releases 检查最新正式版，自动选择适合设备的安装包。",14);
         button("检查更新", v -> Updater.create().force().start(this));
-        button("取消当前测速／上传", v -> { cancel(); show("操作已取消；未确认的日志保留"); });
+        button("取消当前测速／上传", v -> show(runner.cancel()));
         result = label("就绪",16);
         button("返回", v -> finish());
     }
@@ -85,13 +82,15 @@ public class MaintenanceActivity extends AppCompatActivity {
     private void show(String message) {
         if (!isFinishing() && !isDestroyed()) { result.setText(message); refreshUsage(); }
     }
-    private void showUpload(String message) {
-        show(message);
-        if (!isFinishing() && !isDestroyed()) uploadStatus.setText(message);
+    /** What changed goes to the line at the end, the upload also beside its button, with what a report is found by. */
+    private void showState(DiagnosticsRunner.Job job) {
+        DiagnosticsRunner.State state = runner.state(job);
+        String text = state.report().isEmpty() ? state.text() : state.text() + "\n本机设备 ID：" + DeviceId.get(this) + "\n报告编号：" + state.report();
+        show(text);
+        if (job == DiagnosticsRunner.Job.UPLOAD && !isFinishing() && !isDestroyed()) uploadStatus.setText(text);
     }
     private void refreshUsage() { usage.setText(String.format(Locale.ROOT,"日志占用 %.3f MB / 10 MB · 满后自动淘汰最旧记录",DiagnosticLog.size(this)/1_000_000.0)); }
-    private void cancel() { runner.cancel(); }
     private void startProbe(boolean previous) { runner.probe(previous, mediaUrl.getText().toString()); }
     private void startUpload() { runner.upload(this); }
-    @Override protected void onDestroy() { cancel(); super.onDestroy(); }
+    @Override protected void onDestroy() { runner.cancel(); super.onDestroy(); }
 }
