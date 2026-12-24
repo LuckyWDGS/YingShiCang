@@ -830,6 +830,126 @@ public class VodLineFlowTest {
         assertEquals("线路一", state.getFlag().getFlag());
     }
 
+    /** 第20集 is wanted at half its time, which the source has by now; the copy of its detail is from before. */
+    private void wanted() {
+        saved("线路一", "第20集");
+        saved.setPosition(600_000);
+        saved.setDuration(2_400_000);
+    }
+
+    private void openFailing() {
+        controller.onDetailResult(new VodDetailResult(key, ID, Result.error("暂时无法连接此资源，请稍后再试")));
+    }
+
+    @Test
+    public void aSourceTheAppGoesOverToIsAskedItselfWhenItsKeptCopyLacksTheEpisode() {
+        wanted();
+        open(line("线路一", 12));
+        otherSource("qb");
+        openCached(line("线路A", 18));
+        assertEquals("not passed over on the word of the copy", 1, errors.size());
+        assertEquals(1, freshDetails);
+        assertTrue(requests.isEmpty());
+        open(line("线路A", 24));
+        assertEquals("qb", key);
+        assertEquals("线路A/20", last().getId());
+        assertEquals(1, errors.size());
+    }
+
+    @Test
+    public void aSourcePickedByHandOpensOnTheEpisodeItsKeptCopyLacks() {
+        wanted();
+        open(line("线路一", 24));
+        addressArrives();
+        controller.playbackReady();
+        pickSource("qb");
+        openCached(line("线路A", 18));
+        assertEquals("第18集 of the copy is not played meanwhile", 1, requests.size());
+        assertEquals(1, freshDetails);
+        open(line("线路A", 24));
+        assertEquals("线路A/20", last().getId());
+    }
+
+    /** Its progress came from another device, say. */
+    @Test
+    public void aTitleOpenedForAnEpisodeItsKeptCopyLacksWaitsForTheSource() {
+        wanted();
+        openCached(line("线路一", 12), line("线路二", 18));
+        assertEquals(1, freshDetails);
+        assertTrue(requests.isEmpty());
+        assertTrue("nothing is looked for elsewhere", errors.isEmpty() && searches.isEmpty());
+        open(line("线路一", 24), line("线路二", 24));
+        assertEquals("线路一/20", last().getId());
+        assertEquals(600_000, saved.getPosition());
+        assertEquals("once", 1, freshDetails);
+    }
+
+    @Test
+    public void aKeptCopyWithTheEpisodeOnOneOfItsLinesIsPlayedFromAtOnce() {
+        wanted();
+        openCached(line("线路一", 12), line("线路二", 24));
+        assertEquals("线路二/20", last().getId());
+        assertEquals(0, freshDetails);
+    }
+
+    /** 第20集 was watched on qb since, whose row is the title's only one: it opened on 第1集 of the copy. */
+    @Test
+    public void aTitleWatchedFurtherOnAnotherSourceIsNotOpenedOnTheKeptCopy() {
+        History elsewhere = new History();
+        elsewhere.setKey("qb@@@" + ID + "@@@0");
+        elsewhere.setVodRemarks("第20集");
+        stored.put(elsewhere.getKey(), elsewhere);
+        mergedAway = true;
+        openCached(line("线路一", 18));
+        assertTrue(requests.isEmpty());
+        assertEquals(1, freshDetails);
+    }
+
+    @Test
+    public void theSourceItselfLackingTheEpisodeIsTakenAtItsWord() {
+        wanted();
+        openCached(line("线路一", 12));
+        open(line("线路一", 12));
+        assertEquals("本片源没有第20集，正在查找其他片源", shown());
+        assertEquals(List.of("QA"), searches);
+        assertEquals(1, freshDetails);
+    }
+
+    /** The page closed with the source's error, where the copy still leads to another source. */
+    @Test
+    public void withNothingFromTheSourceTheKeptCopyIsWhatThereIs() {
+        wanted();
+        openCached(line("线路一", 12));
+        openFailing();
+        assertEquals(0, finished);
+        assertEquals("本片源没有第20集，正在查找其他片源", shown());
+        otherSource("qb");
+        open(line("线路A", 24));
+        assertEquals("线路A/20", last().getId());
+    }
+
+    @Test
+    public void theCopyPutAsideIsForgottenWithItsSource() {
+        wanted();
+        open(line("线路一", 12));
+        otherSource("qb");
+        openCached(line("线路A", 18));
+        pickSource("qc");
+        openFailing();
+        assertEquals("qb's copy is no word of qc", 1, finished);
+        assertTrue(requests.isEmpty());
+    }
+
+    /** The first source has said itself that it lacks the episode: back there the copy, of just now, plays at once. */
+    @Test
+    public void onTheWayBackTheKeptCopyIsGoodEnough() {
+        onTheWayBack();
+        openCached(line("线路一", 12));
+        assertEquals("线路一/12", last().getId());
+        assertEquals(List.of("其他片源也没有第20集，改为播放第12集"), notices);
+        assertEquals(0, freshDetails);
+    }
+
     /** Nobody has 第20集: the first source is asked for its detail again, to play the closest one. */
     private void onTheWayBack() {
         saved("线路一", "第20集");
@@ -2365,6 +2485,12 @@ public class VodLineFlowTest {
                 }
                 return history;
             });
+        }
+        // As the database has it: this source's own row, else the title's newest.
+        @Override public String wanted(String key, int cid, String mark, String name) {
+            if (key.equals(saved.getKey()) && !mergedAway) return saved.getVodRemarks();
+            if (stored.containsKey(key)) return stored.get(key).getVodRemarks();
+            return stored.values().stream().findFirst().map(History::getVodRemarks).orElse("");
         }
         @Override public void save(History history) {}
         @Override public void save(History history, boolean exit) {}
