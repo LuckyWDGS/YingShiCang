@@ -10,7 +10,7 @@ import java.util.function.Supplier;
 
 /**
  * Main-thread aggregate-search startup recovery, without changing source preferences: which sources are asked, once they
- * are there, and again when a configuration loaded meanwhile cut the search short.
+ * are there, and again when a configuration loaded meanwhile cut the search short or took the place of the one searched.
  */
 public final class SearchSourceGate {
     private final Supplier<List<Site>> configuredSites;
@@ -52,14 +52,18 @@ public final class SearchSourceGate {
     }
 
     /**
-     * The search begun last has ended. One that a configuration loaded meanwhile cut short is begun again in the sources
-     * there now; the page stayed at 搜索(12/80) for good (2026-12-24, found in review). cutShort is told first: true when
-     * another configuration is in place, whose sources have none of the cards found so far; false when it is the same one
-     * loaded anew, or back after a switch that failed.
+     * The search begun last has ended, or was over when a configuration was loaded. One that a configuration loaded
+     * meanwhile cut short is begun again in the sources there now; the page stayed at 搜索(12/80) for good (2026-12-24,
+     * found in review). cutShort is told first: true when another configuration is in place, whose sources have none of the
+     * cards found so far; false when it is the same one loaded anew, or back after a switch that failed. With every source
+     * heard from (complete) that one has nothing to add, and only another one starts the search again: the cards of the one
+     * before stayed on screen, and pressed each said 暂时无法连接此资源 (LDPlayer 2026-12-24).
      */
-    public void searchEnded(Consumer<Boolean> cutShort) {
+    public void searchEnded(boolean complete, Consumer<Boolean> cutShort) {
         if (begun == null || begunAt == revision.getAsLong()) return;
-        cutShort.accept(!Objects.equals(begunIn, address.get()));
+        boolean replaced = !Objects.equals(begunIn, address.get());
+        if (complete && !replaced) return;
+        cutShort.accept(replaced);
         search(begun);
     }
 

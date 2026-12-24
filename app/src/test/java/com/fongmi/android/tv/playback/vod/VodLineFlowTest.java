@@ -808,6 +808,63 @@ public class VodLineFlowTest {
         assertEquals("线路A/5", last().getId());
     }
 
+    /** 第20集 is looked for in other sources and the line in hand is pressed: nothing played, and what was found was only listed. */
+    @Test
+    public void theLineInHandPickedDuringTheSearchPlaysItsClosestEpisode() {
+        saved("线路一", "第20集");
+        saved.setPosition(600_000);
+        saved.setDuration(2_400_000);
+        open(line("线路一", 12), line("线路二", 12));
+        assertTrue(requests.isEmpty());
+        controller.pickFlag(state.getFlag());
+        assertEquals("as any other line picked", 1, requests.size());
+        assertEquals("线路一/12", last().getId());
+        assertEquals("the time saved is that of 第20集", C.TIME_UNSET, saved.getPosition());
+        // The line the user picked stays, and pressed once more it is not begun anew.
+        otherSource("qb");
+        assertEquals(KEY, key);
+        controller.pickFlag(state.getFlag());
+        assertEquals(1, requests.size());
+        addressFails();
+        assertEquals("此线路暂时无法连接" + VodPlaybackController.PICKED_LINE_HINT, shown());
+        assertEquals("线路一", state.getFlag().getFlag());
+    }
+
+    /** Nobody has 第20集: the first source is asked for its detail again, to play the closest one. */
+    private void onTheWayBack() {
+        saved("线路一", "第20集");
+        saved.setPosition(600_000);
+        saved.setDuration(2_400_000);
+        open(line("线路一", 12));
+        otherSource("qb");
+        open(line("线路A", 10));
+        controller.onSearchFinished();
+        assertEquals(KEY, key);
+        assertTrue(requests.isEmpty());
+    }
+
+    @Test
+    public void aSourcePickedOnTheWayBackIsNotSaidToLackTheEpisode() {
+        onTheWayBack();
+        pickSource("qc");
+        open(line("线路C", 24));
+        assertEquals("线路C/20", last().getId());
+        assertEquals("it said 其他片源也没有第20集，改为播放第20集", List.of(), notices);
+    }
+
+    /** 换源 on the way back: the source found has it as well. */
+    @Test
+    public void aSourceLookedForAnewOnTheWayBackIsNotSaidToLackTheEpisode() {
+        onTheWayBack();
+        controller.manualSwitchSource();
+        assertEquals(2, searches.size());
+        otherSource("qc");
+        assertEquals("qc", key);
+        open(line("线路C", 24));
+        assertEquals("线路C/20", last().getId());
+        assertEquals(List.of(), notices);
+    }
+
     @Test
     public void linesThatAllFailStillEndWhereTheyDid() {
         saved("线路一", "第5集");

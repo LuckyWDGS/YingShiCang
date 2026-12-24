@@ -574,8 +574,15 @@ public class VodPlaybackController {
         setHomeLine(null);
         origin = null;
         state.setSelectFirstSource(false);
-        // The line already in hand, picked again after its failure was shown: asked once more.
         if (picked.isSelected()) {
+            // None of its episodes is in hand while 第20集 is looked for in other sources (episodeMissing): as on any other
+            // line picked, the closest one plays. The press played nothing, and 正在查找其他片源 stayed for good, what was
+            // found being only listed from then on (2026-12-24, found in review).
+            if (picked.getEpisodes().stream().noneMatch(Episode::isSelected)) {
+                selectFlag(item, true);
+                return;
+            }
+            // Picked again after its failure was shown: asked once more.
             boolean again = isFailureInHand();
             shownFailure = null;
             if (again) refresh();
@@ -790,6 +797,9 @@ public class VodPlaybackController {
     }
 
     private void switchSource(Vod item, boolean autoFallback) {
+        // The way back to the first source ends here (sourcesExhausted sets it anew): another one, taken before the first had
+        // answered, was said to lack the very episode it opened on (2026-12-24, found in review).
+        settling = null;
         pickedLine = null;
         shownFailure = null;
         detailAt = -1;
