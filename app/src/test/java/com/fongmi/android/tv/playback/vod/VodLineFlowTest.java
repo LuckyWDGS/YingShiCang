@@ -759,6 +759,55 @@ public class VodLineFlowTest {
         assertTrue(notices.isEmpty());
     }
 
+    /** 第20集 is looked for in other sources; the user takes 第4集 here, and it plays while qb is found and only listed. */
+    private void anotherEpisodeIsPickedDuringTheSearch() {
+        saved("线路一", "第20集");
+        saved.setPosition(600_000);
+        saved.setDuration(2_400_000);
+        Flag first = line("线路一", 12);
+        open(first);
+        controller.selectEpisode(first.getEpisodes().get(3));
+        assertEquals("线路一/4", last().getId());
+        addressArrives();
+        controller.playbackReady();
+        otherSource("qb");
+        assertEquals("what was picked plays", KEY, key);
+    }
+
+    @Test
+    public void theNextSourceOpensOnTheEpisodePickedDuringTheSearch() {
+        anotherEpisodeIsPickedDuringTheSearch();
+        playerFails("connection reset");
+        assertEquals("qb", key);
+        open(line("线路A", 24));
+        assertEquals("线路A/4", last().getId());
+    }
+
+    @Test
+    public void aSourcePickedByHandOpensOnTheEpisodePickedDuringTheSearch() {
+        anotherEpisodeIsPickedDuringTheSearch();
+        saved.setPosition(90_000);
+        saved.setDuration(1_200_000);
+        pickSource("qc");
+        open(line("线路C", 24));
+        assertEquals("线路C/4", last().getId());
+        assertEquals("where that one was", 90_000, stored.get("qc@@@1@@@0").getPosition());
+    }
+
+    /** Playback has moved on to 第5集 by itself. */
+    @Test
+    public void theNextSourceOpensOnTheEpisodePlaybackHasMovedOnTo() {
+        anotherEpisodeIsPickedDuringTheSearch();
+        controller.playbackEnded();
+        assertEquals("线路一/5", last().getId());
+        addressArrives();
+        controller.playbackReady();
+        playerFails("connection reset");
+        assertEquals("qb", key);
+        open(line("线路A", 24));
+        assertEquals("线路A/5", last().getId());
+    }
+
     @Test
     public void linesThatAllFailStillEndWhereTheyDid() {
         saved("线路一", "第5集");

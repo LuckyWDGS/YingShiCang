@@ -642,6 +642,9 @@ public class VodPlaybackController {
     public void selectEpisode(Episode item) {
         if (!state.hasFlags()) return;
         origin = null;
+        // Picked while another one is looked for in other sources (episodeMissing): this one is watched from here on, and
+        // the next source opens on it. It still opened on the other one (2026-12-24, found in review).
+        carry = null;
         state.clearFailedLines();
         if (returnHome(item)) return;
         playSelected(item);

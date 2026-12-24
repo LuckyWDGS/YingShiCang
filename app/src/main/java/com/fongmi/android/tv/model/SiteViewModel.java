@@ -57,8 +57,9 @@ public class SiteViewModel extends ViewModel {
 
     /**
      * A configuration was loaded during the search, which ended with it. Told as its end once that one is there: the page
-     * tells the two apart and searches again if it still waits (VodFallbackPolicy.searchFinished). It has a wait of its
-     * own, since a second awaitConfig would take the place of the first, a detail's or an address's.
+     * tells the two apart and searches again (SearchSourceGate.searchEnded; a detail only if it still waits,
+     * VodFallbackPolicy.searchFinished). It has a wait of its own, since a second awaitConfig would take the place of the
+     * first, a detail's or an address's.
      */
     private void searchCutShort(int generation) {
         App.post(() -> {
@@ -151,7 +152,7 @@ public class SiteViewModel extends ViewModel {
         int generation = ++searchGeneration;
         searches.start(sites, keywords.size(), (site, query) -> SearchTask.create(site, keywords.get(query), quick),
                 value -> com.fongmi.android.tv.App.post(() -> { if (generation == searchGeneration) search.setValue(value); }),
-                status -> searchStatus(generation, status));
+                status -> searchStatus(generation, status), () -> searchCutShort(generation));
     }
 
     private void execute(TaskType type, MutableLiveData<Result> liveData, Callable<Result> callable) {

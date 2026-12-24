@@ -94,7 +94,7 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
     private SearchResultRanker.Target target;
     private SearchResultRanker.Query queryRanker;
     private List<Site> eligible;
-    private final SearchSourceGate searchSources = new SearchSourceGate(() -> VodConfig.get().getSites());
+    private final SearchSourceGate searchSources = new SearchSourceGate(() -> VodConfig.get().getSites(), VodConfig::getDiscoveryRevision, VodConfig::getUrl);
 
     public static void start(Activity activity, String keyword) {
         start(activity, keyword, activity instanceof HomeActivity);
@@ -153,6 +153,9 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
             searchComplete = status.startsWith("搜索完成") || status.equals("没有启用的搜索源");
             if (displayQueued) flushDisplay();
             updateEmpty();
+        });
+        model.getSearchDone().observe(this, generation -> {
+            if (model.isCurrentSearch(generation)) searchEnded();
         });
         search();
     }
@@ -266,11 +269,14 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
     }
 
     @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); search(); }
-    private void search() {
+    private void forgetResults() {
         paging.reset();
         Task.purgeSearchTasks();
         model.resetSearch(); items.clear(); identities.clear(); ranks.clear(); sources.clear(); listed.clear(); selected = "";
         searchComplete = false;
+    }
+    private void search() {
+        forgetResults();
         String title = Objects.toString(getIntent().getStringExtra(EXTRA_TARGET_TITLE), "");
         target = title.isEmpty() ? null : SearchResultRanker.target(title, expectedYear());
         queryRanker = SearchResultRanker.query(keyword());
@@ -282,6 +288,17 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         searchSources.search(this::startSearch);
         if (searchSources.isWaitingForConfig()) awaitConfig();
     }
+    /**
+     * Every source has answered, or a configuration loaded meanwhile cut the search short: then it is begun again. The
+     * cards stay where they are when it is the same configuration.
+     */
+    private void searchEnded() {
+        searchSources.searchEnded(replaced -> {
+            com.fongmi.android.tv.diagnostics.DiagnosticLog.write(this, "vod_config_changed", "for=results replaced=" + replaced);
+            if (replaced) forgetResults();
+        });
+        if (searchSources.isWaitingForConfig()) awaitConfig();
+    }
     private void startSearch(List<Site> sites) {
         eligible = sites;
         // Letters may stand for a 短剧漫剧 title too (user 2026-11-01), so that source joins their search.
@@ -290,7 +307,7 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         searchComplete = false;
         binding.progress.setText("搜索(0/" + eligible.size() + ")");
         binding.results.setContentDescription(keyword() + "，影片列表");
-        display(true); rebuildSources();
+        display(items.isEmpty()); rebuildSources();
         if (searchSources.isWaitingForConfig()) return;
         if (terms.isEmpty()) { model.searchContent(eligible, keyword(), false); return; }
         // The candidate titles first, in the order they were shown, then the letters as typed.
