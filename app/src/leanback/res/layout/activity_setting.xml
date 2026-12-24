@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Settings, as in the mock-up the user picked on 2026-12-07 (direction B): the tabs, the rows of the open tab,
-     and a panel that explains the row the remote is on and lists its choices. -->
+     and a panel that explains the row last focused or tapped and lists its choices. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="@color/tv_theme_background" android:orientation="horizontal" android:padding="28dp">
@@ -26,10 +26,14 @@
         <ImageView android:id="@+id/detailIcon" android:layout_width="48dp" android:layout_height="48dp" android:importantForAccessibility="no"/>
         <TextView android:id="@+id/detailTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:textSize="28sp" android:textColor="#F2F2F2" android:fontFamily="sans-serif-medium" android:includeFontPadding="false" android:maxLines="2" android:ellipsize="end"/>
         <TextView android:id="@+id/detailText" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:textSize="16sp" android:textColor="#AAAAAA" android:lineSpacingExtra="5dp"/>
-        <!-- The answer to a press, right under the text: below a row's facts it was pushed off the panel (#69). -->
-        <TextView android:id="@+id/detailStatus" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:textSize="15sp" android:textColor="#F2F2F2" android:lineSpacingExtra="4dp" android:maxLines="9" android:ellipsize="end"/>
+        <!-- The answer to a press, right under the text: below a row's facts it was pushed off the panel (#69). 8dp wider than
+             the text, so that 想停下来，点「取消当前测速／上传」。 (18 characters, 270dp) stays on one line. -->
+        <TextView android:id="@+id/detailStatus" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:layout_marginEnd="-8dp" android:textSize="15sp" android:textColor="#F2F2F2" android:lineSpacingExtra="4dp" android:maxLines="9" android:ellipsize="end"/>
         <TextView android:id="@+id/detailCaption" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="18dp" android:layout_marginStart="2dp" android:textSize="13sp" android:textColor="#AAAAAA" android:includeFontPadding="false"/>
         <LinearLayout android:id="@+id/detailFacts" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:layout_marginStart="-8dp" android:layout_marginEnd="-8dp" android:orientation="vertical"/>
+        <!-- The number of a confirmed upload, across the whole panel: a log is looked up by all of its 36 characters, and a
+             fact's value ends in … after two lines of 170dp (user 2026-12-23). -->
+        <TextView android:id="@+id/detailReport" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:textSize="13sp" android:textColor="#AAAAAA" android:lineSpacingExtra="4dp" android:visibility="gone"/>
         <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1"/>
         <TextView android:id="@+id/detailKeys" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="13sp" android:textColor="#AAAAAA" android:includeFontPadding="false"/>
     </LinearLayout>

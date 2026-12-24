@@ -35,6 +35,14 @@ public class LogSummaryTest {
         assertTrue(lines.get(5).contains("uploads=r2_fail:1,aliyun_ok:1 auto=crash:1,anr:1"));
     }
 
+    /** The receiver has the batch, only the copy here was not deleted (outcome=ok_uncleared, 2026-12-23). */
+    @Test
+    public void anUploadThatCouldNotBeClearedHereIsNoFailure() {
+        LogSummary summary = new LogSummary();
+        summary.add("2026-12-23T01:00:00Z\tlog_upload\toutcome=ok_uncleared receiver=r2 bytes=10 sent=5 ms=40");
+        assertTrue(summary.lines("NOW").get(5).contains("uploads=r2_ok:1 "));
+    }
+
     @Test
     public void topKeepsTheMostAndSaysHowManyWereLeft() {
         Map<String, Integer> counts = new LinkedHashMap<>();

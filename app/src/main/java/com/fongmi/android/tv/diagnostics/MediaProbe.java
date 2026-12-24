@@ -48,7 +48,7 @@ public final class MediaProbe {
             long begin = System.nanoTime();
             try (Response response = call.execute()) {
                 long first = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin);
-                if (!response.isSuccessful() || response.body() == null) throw new IOException("HTTP " + response.code());
+                if (!response.isSuccessful() || response.body() == null) throw new IOException("服务器没有给出媒体（HTTP " + response.code() + "）");
                 InputStream in = response.body().byteStream();
                 ByteArrayOutputStream firstBytes = new ByteArrayOutputStream();
                 byte[] firstBuffer = new byte[1024];

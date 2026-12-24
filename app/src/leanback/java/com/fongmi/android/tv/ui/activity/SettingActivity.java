@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.ui.activity;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.drawable.Drawable;
@@ -7,6 +8,7 @@ import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
@@ -88,7 +90,7 @@ import java.util.function.Supplier;
 
 /**
  * Settings, laid out as the mock-up the user picked on 2026-12-07 (direction B): the five tabs on the left, the open
- * tab's rows in the middle, and on the right a panel that explains the row the remote is on and lists its choices.
+ * tab's rows in the middle, and on the right a panel that explains the row last focused or tapped and lists its choices.
  * A row shows only its name and what it stands at. The second-level pages (预载设置, 解码与高级, 日志上传与诊断) are
  * drawn in the same place. No preference key or value changed with the layout.
  */
@@ -106,7 +108,10 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     private int page = -1;
     /** The row a second-level page was opened from; Back returns focus to it. */
     private Row opener;
-    /** The row the panel on the right is about; none while the remote is on a tab. */
+    /**
+     * The row the panel on the right is about: the one last focused or tapped, none while the remote is on a tab. A tap
+     * moves no focus, so the rows that answer only in the panel seemed to do nothing on a phone (user 2026-12-23).
+     */
     private Row described;
     /** While a page is being swapped, focus passes over the first tab; that must not open it. */
     private boolean switching;
@@ -118,21 +123,13 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     private boolean resumed;
     private final Runnable updateObserver = this::setUpdateText;
     private EditText mediaUrl;
-    private String probeResult = "";
-    private String uploadResult = "";
-    /** The upload and the speed sample themselves; the phone's diagnostics page runs the same. */
-    private final DiagnosticsRunner runner = new DiagnosticsRunner(new DiagnosticsRunner.Listener() {
-        @Override
-        public void result(String message) {
-            probeResult = message;
-            if (!isFinishing() && !isDestroyed()) describe();
-        }
-
-        @Override
-        public void upload(String message) {
-            uploadResult = message;
-            result(message);
-        }
+    /** What 取消当前测速／上传 answered; it holds until something runs or ends again. */
+    private String cancelAnswer = "";
+    /** The upload and the speed samples themselves; the phone's diagnostics page runs the same. */
+    private final DiagnosticsRunner runner = new DiagnosticsRunner(job -> {
+        cancelAnswer = "";
+        // The word in the row and the panel's text together: drawn apart, the row went on saying 上传中….
+        if (!isFinishing() && !isDestroyed()) refresh();
     });
 
     private static class Page {
@@ -162,8 +159,8 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
 
     private static class Row {
         final int type, name, hint;
-        int keys;
-        Supplier<String> value, text, status;
+        IntSupplier keys;
+        Supplier<String> value, text, status, report;
         Supplier<String[]> options;
         IntSupplier selected;
         Supplier<List<Fact>> facts;
@@ -206,6 +203,11 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         }
 
         Row keys(int keys) {
+            return keys(() -> keys);
+        }
+
+        /** Which key does what, where that changes with the row's answer; 0 leaves the line out. */
+        Row keys(IntSupplier keys) {
             this.keys = keys;
             return this;
         }
@@ -231,7 +233,6 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     @Override
     protected void initView(Bundle savedInstanceState) {
         cache = getString(R.string.setting_home_loading);
-        probeResult = getString(R.string.setting_home_ready);
         buildPages();
         initNav(savedInstanceState);
         fitShortScreen();
@@ -404,19 +405,44 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         // page has no 最高画质优先 (under 播放), no second 检查更新 and no 返回 button.
         Page diagnostics = pages[DIAGNOSTICS] = new Page(R.string.setting_version, 0, ABOUT, R.drawable.ic_setting_diagnostics);
         diagnostics.rows.add(group(R.string.setting_home_group_upload));
-        diagnostics.rows.add(action(R.string.setting_home_upload, R.string.setting_home_upload_hint, () -> runner.upload(this)).keys(R.string.setting_home_key_upload).status(() -> uploadResult).facts(() -> List.of(
-                new Fact(getString(R.string.setting_home_device_id), DeviceId.get(this), false),
-                new Fact(getString(R.string.setting_home_log_usage), DiagnosticsRunner.usage(this), false))));
+        diagnostics.rows.add(uploadRow());
         diagnostics.rows.add(group(R.string.setting_home_group_probe));
         diagnostics.rows.add(new Row(INPUT, R.string.setting_home_media_url, R.string.setting_home_media_url_hint));
-        diagnostics.rows.add(action(R.string.setting_home_probe_previous, R.string.setting_home_probe_hint, () -> runner.probe(true, null)).keys(R.string.setting_home_key_test).status(() -> probeResult).facts(this::sampleFacts));
-        diagnostics.rows.add(action(R.string.setting_home_probe_typed, R.string.setting_home_probe_hint, () -> runner.probe(false, mediaUrl.getText().toString())).keys(R.string.setting_home_key_test).status(() -> probeResult));
-        diagnostics.rows.add(action(R.string.setting_home_probe_cancel, R.string.setting_home_probe_cancel_hint, () -> {
-            runner.cancel();
-            probeResult = getString(R.string.setting_home_probe_cancelled);
-        }).status(() -> probeResult));
+        diagnostics.rows.add(probeRow(R.string.setting_home_probe_previous, DiagnosticsRunner.Job.LAST_LINE, () -> runner.probe(true, null)).facts(this::sampleFacts));
+        diagnostics.rows.add(probeRow(R.string.setting_home_probe_typed, DiagnosticsRunner.Job.TYPED, () -> runner.probe(false, mediaUrl.getText().toString())));
+        diagnostics.rows.add(action(R.string.setting_home_probe_cancel, R.string.setting_home_probe_cancel_hint, () -> cancelAnswer = runner.cancel()).status(() -> cancelAnswer));
 
         for (Page item : pages) inflate(item);
+    }
+
+    /**
+     * 上传日志 (user 2026-12-23): how it went stands in its row; in the panel it takes the explanation's place, with the
+     * device ID under it, which a user is asked for, and the number of a confirmed upload. A phone on its side is 442dp
+     * high: with the explanation, the log's size and the key line there as well, the number did not fit.
+     */
+    private Row uploadRow() {
+        Supplier<DiagnosticsRunner.State> state = () -> runner.state(DiagnosticsRunner.Job.UPLOAD);
+        BooleanSupplier idle = () -> state.get().step() == DiagnosticsRunner.Step.IDLE;
+        Row row = action(R.string.setting_home_upload, R.string.setting_home_upload_hint, () -> runner.upload(this));
+        row.value = () -> state.get().word();
+        row.text = () -> idle.getAsBoolean() ? getString(R.string.setting_home_upload_hint) : "";
+        row.report = () -> state.get().report();
+        // While it uploads there is no key to name either: a press changes nothing.
+        row.keys(() -> switch (state.get().step()) {
+            case RUNNING, DONE -> 0;
+            default -> R.string.setting_home_key_upload;
+        });
+        return row.status(() -> state.get().text()).facts(() -> {
+            Fact device = new Fact(getString(R.string.setting_home_device_id), DeviceId.get(this), false);
+            return idle.getAsBoolean() ? List.of(device, new Fact(getString(R.string.setting_home_log_usage), DiagnosticsRunner.usage(this), false)) : List.of(device);
+        });
+    }
+
+    /** One of the two speed tests: the figure, or how it ended, stands in its row and the whole answer in the panel. */
+    private Row probeRow(int name, DiagnosticsRunner.Job job, Runnable click) {
+        Row row = action(name, R.string.setting_home_probe_hint, click).keys(R.string.setting_home_key_test);
+        row.value = () -> runner.state(job).word();
+        return row.status(() -> or(runner.state(job).text(), R.string.setting_home_ready));
     }
 
     private String driveValue() {
@@ -479,6 +505,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         return facts;
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     private void inflate(Page item) {
         LinearLayout group = new LinearLayout(this);
         group.setOrientation(LinearLayout.VERTICAL);
@@ -499,6 +526,14 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
                 mediaUrl = ItemSettingInputBinding.inflate(inflater, item.group, false).getRoot();
                 mediaUrl.setHint(R.string.setting_home_media_url_input);
                 row.view = mediaUrl;
+                // It keeps the focus while other rows are tapped, so the next tap on it is no focus event. (Not a click
+                // listener: with one, Android no longer opens the keyboard for the remote's OK.)
+                mediaUrl.setOnTouchListener((view, event) -> {
+                    if (event.getAction() != MotionEvent.ACTION_UP) return false;
+                    described = row;
+                    describe();
+                    return false;
+                });
             } else {
                 row.binding = ItemSettingRowBinding.inflate(inflater, item.group, false);
                 row.view = row.binding.getRoot();
@@ -506,11 +541,16 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
                 row.binding.arrow.setVisibility(row.type == LINK ? View.VISIBLE : View.GONE);
                 row.binding.toggle.setVisibility(row.type == TOGGLE ? View.VISIBLE : View.GONE);
                 row.view.setClickable(row.click != null);
+                // The panel turns to the row pressed, since a finger moves no focus. The row is not marked for it: least of
+                // all with setSelected, which its switch is drawn from (user 2026-12-23).
                 if (row.click != null) row.view.setOnClickListener(view -> {
+                    described = row;
                     row.click.run();
                     refresh();
                 });
                 if (row.hold != null) row.view.setOnLongClickListener(view -> {
+                    described = row;
+                    describe();
                     row.hold.run();
                     return true;
                 });
@@ -555,7 +595,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
 
     // ---- the panel on the right --------------------------------------------------------------------------------
 
-    /** Says what the row in focus is for and lists its choices; with the remote on a tab, what the tab holds. */
+    /** Says what the row focused or tapped is for and lists its choices; with the remote on a tab, what the tab holds. */
     private void describe() {
         if (page < 0) return;
         Page item = pages[page];
@@ -579,8 +619,8 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
             for (int i = 0; i < options.length; i++) facts.add(new Fact(options[i], null, i == selected));
         } else if (row.facts != null) {
             facts.addAll(row.facts.get());
-        } else if (row.value != null && !TextUtils.isEmpty(row.value.get())) {
-            // The row may have cut a long name short; here it is whole.
+        } else if (row.status == null && row.value != null && !TextUtils.isEmpty(row.value.get())) {
+            // The row may have cut a long name short; here it is whole. (A row that answers has said it in full above.)
             facts.add(new Fact(row.value.get(), null, false));
             current = true;
         }
@@ -598,12 +638,16 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         String status = row == null || row.status == null ? "" : row.status.get();
         mBinding.detailStatus.setText(status);
         mBinding.detailStatus.setVisibility(TextUtils.isEmpty(status) ? View.GONE : View.VISIBLE);
+        String report = row == null || row.report == null ? "" : row.report.get();
+        mBinding.detailReport.setText(getString(R.string.setting_home_report, report));
+        mBinding.detailReport.setVisibility(report.isEmpty() ? View.GONE : View.VISIBLE);
         int keys = row == null ? (page == item.tab ? R.string.setting_home_key_tab : 0) : keys(row);
         mBinding.detailKeys.setText(keys == 0 ? "" : getString(keys));
+        mBinding.detailKeys.setVisibility(keys == 0 ? View.GONE : View.VISIBLE);
     }
 
     private int keys(Row row) {
-        if (row.keys != 0) return row.keys;
+        if (row.keys != null) return row.keys.getAsInt();
         switch (row.type) {
             case TOGGLE:
             case CHOICE:
@@ -681,7 +725,13 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         if (index != pages[index].tab) opener = from;
         switching = true;
         show(index);
-        focus(index == pages[index].tab && opener != null && pages[index].rows.contains(opener) ? opener : first(pages[index]));
+        Row row = index == pages[index].tab && opener != null && pages[index].rows.contains(opener) ? opener : first(pages[index]);
+        focus(row);
+        // Opened by touch, a row refuses the focus: the panel explains it all the same (user 2026-12-23).
+        if (described != row) {
+            described = row;
+            describe();
+        }
         switching = false;
     }
 

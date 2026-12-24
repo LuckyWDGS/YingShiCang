@@ -17,6 +17,8 @@
 -keep class com.fongmi.android.tv.maintenance.UpdateManifest { *; }
 # Log upload receipts are read the same way; without this R8 merges the class and drops its fields.
 -keep class com.fongmi.android.tv.maintenance.LogUploader$Receipt { *; }
+# auto_upload names a failure by its class (error=): Busy, which was a plain IOException, reads so in a release build.
+-keepnames class com.fongmi.android.tv.maintenance.LogUploader$Busy
 # Catalog subscriptions (#57) are kept in the preferences as JSON by Gson reflection: their field names are the
 # stored keys, so they must not change between releases (an update would lose every subscription).
 -keep class com.fongmi.android.tv.source.CatalogBook$* { *; }
