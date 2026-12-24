@@ -76,12 +76,12 @@ final class VodPreloader {
 
     private void apply(VodPlayRequest request, Result result) {
         Episode episode = state.findEpisode(host.getVodKey(), request);
-        if (isPreloadable(request, result, episode)) start(result, episode);
+        if (isPreloadable(result, episode)) start(result, episode);
         else clear();
     }
 
-    private boolean isPreloadable(VodPlayRequest request, Result result, Episode episode) {
-        return episode != null && host.canPreloadNext() && request.accepts(result) && !result.hasMsg() && !result.needParse() && !result.isUseParse() && result.getDrm() == null && !result.getRealUrl().isEmpty();
+    private boolean isPreloadable(Result result, Episode episode) {
+        return episode != null && host.canPreloadNext() && result != null && !result.hasMsg() && !result.needParse() && !result.isUseParse() && result.getDrm() == null && !result.getRealUrl().isEmpty();
     }
 
     private void start(Result result, Episode episode) {

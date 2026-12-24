@@ -31,6 +31,7 @@ public class VodPlaybackState {
     private History history;
     private String detailKey;
     private String detailId;
+    private String detailConfig;
     private long resourceRevision;
     private String searchKeyword;
     private int qualityPosition;
@@ -228,13 +229,22 @@ public class VodPlaybackState {
         return detailKey.equals(key) && detailId.equals(id);
     }
 
-    void setDetailRequest(String key, String id) {
+    void setDetailRequest(String key, String id, String config) {
         detailKey = key == null ? "" : key;
         detailId = id == null ? "" : id;
+        detailConfig = config;
+        useCurrentRevision();
+    }
+
+    /** What is asked for from now on belongs to the configuration as it is now. */
+    void useCurrentRevision() {
         resourceRevision = com.fongmi.android.tv.api.config.VodConfig.getDiscoveryRevision();
     }
 
     long getResourceRevision() { return resourceRevision; }
+
+    /** The address of the configuration the detail was asked for under. */
+    String getDetailConfig() { return detailConfig; }
 
     VodPlayRequest getPendingRequest() {
         return pendingRequest;

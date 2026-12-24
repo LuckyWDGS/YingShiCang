@@ -2,7 +2,6 @@ package com.fongmi.android.tv.playback.vod;
 
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
-import com.fongmi.android.tv.bean.Result;
 
 import java.util.Objects;
 
@@ -41,9 +40,5 @@ public final class VodPlayRequest {
 
     public boolean matches(VodPlayRequest request) {
         return request != null && Objects.equals(key, request.key) && Objects.equals(flag, request.flag) && Objects.equals(id, request.id);
-    }
-
-    public boolean accepts(Result result) {
-        return result != null && (result.getFlag().isEmpty() || Objects.equals(flag, result.getFlag()));
     }
 }

@@ -81,7 +81,8 @@ final class ViewModelTaskRunner<T extends Enum<T>> {
                 },
                 error -> {
                     resource.close();
-                    if (error instanceof CancellationException) return;
+                    // What is cancelled here has lost its number first. A source that ends its own call as cancelled has not:
+                    // dropped by the exception's class, it left the page waiting for good.
                     if (taskId.get() == currentId) onError.accept(error);
                 }
         ), MoreExecutors.directExecutor());
