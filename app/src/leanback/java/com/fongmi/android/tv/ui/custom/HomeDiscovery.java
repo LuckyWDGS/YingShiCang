@@ -66,7 +66,10 @@ public final class HomeDiscovery {
             View target = strip.hasFocus() ? strip.findFocus() : selected();
             if (target == null) return;
             strip.scrollTo(FilterRows.scroll(target.getLeft(), target.getRight(), strip.getWidth()), 0);
-            // Ends a glide the closing of the panel cut short: it went on to its end at the next drawing, away from here.
+            // A glide that the closing of the panel cut short went on to its end with the next drawing, away from here. The
+            // first call puts one that stays here in its place, the second ends that at once: while it ran, a tap on an
+            // option was taken for a drag.
+            strip.smoothScrollBy(0, 0);
             strip.smoothScrollBy(0, 0);
         }
     }
