@@ -164,7 +164,7 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         mBinding.title.setListener(this);
         mBinding.recycler.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override public void onScrolled(@NonNull RecyclerView recycler, int dx, int dy) {
-                if (dy > 0 && discovery != null) recycler.post(() -> discovery.loadNearEnd());
+                if (dy > 0 && discovery != null) recycler.post(() -> discovery.cardsScrolled());
             }
         });
     }
@@ -710,8 +710,11 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         com.fongmi.android.tv.diagnostics.ExternalControl.key(this, event);
+        if (discovery != null && discovery.repeated(event)) return true;
         if (KeyUtil.isActionDown(event)) cancelHistoryFocus(true);
-        if (KeyUtil.isMenuKey(event)) showDialog();
+        // MENU opens the filters of a tab that has some (user 2026-12-23), the source list on 主页 and in 历史. A long
+        // press that the system takes for itself ends in a cancelled release.
+        if (KeyUtil.isMenuKey(event) && !event.isCanceled() && (discovery == null || !discovery.menu())) showDialog();
         if (discovery != null && discovery.upFromCards(event)) return true;
         // Down from the title lands on the open tab (主页 where the title shows), not the first card (user 2026-10-25).
         if (KeyUtil.isActionDown(event) && KeyUtil.isDownKey(event) && getCurrentFocus() == mBinding.title && discovery != null) {

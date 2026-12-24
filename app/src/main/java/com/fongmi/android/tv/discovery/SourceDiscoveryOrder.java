@@ -1,11 +1,14 @@
 package com.fongmi.android.tv.discovery;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -87,8 +90,6 @@ public final class SourceDiscoveryOrder {
             return true;
         }
 
-        public void clear() { byTitle.clear(); }
-
         /** The group of an earlier version of item, or NONE. */
         int find(T item) {
             int year = year(fields.year(item));
@@ -99,6 +100,36 @@ public final class SourceDiscoveryOrder {
 
         void add(T item, int group) {
             byTitle.computeIfAbsent(baseTitle(fields.title(item)), key -> new ArrayList<>()).add(new int[]{year(fields.year(item)), group});
+        }
+    }
+
+    /**
+     * The list the page shows, kept where it is shown. Until the user is in the cards each batch replaces it; from
+     * then on it only grows at its end. The last word is said here, right before a batch is drawn: one put in order
+     * just before the user went into the cards used to arrive just after and moved them under the focus (2026-12-23,
+     * read in the code).
+     */
+    public static final class Shown<T> {
+        private final Fields<T> fields;
+        private final Set<T> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        private List<T> items = List.of();
+        private Groups<T> groups;
+
+        public Shown(Fields<T> fields) { this.fields = fields; }
+
+        /** The cards to draw for a batch; settled: the user is in the cards, for good. */
+        public List<T> accept(List<T> batch, boolean settled) {
+            if (!settled) return items = batch;
+            if (groups == null) {
+                groups = new Groups<>(fields);
+                for (T item : items) if (seen.add(item)) groups.admit(item);
+            }
+            List<T> added = new ArrayList<>();
+            for (T item : batch) if (seen.add(item) && groups.admit(item)) added.add(item);
+            if (added.isEmpty()) return items;
+            List<T> next = new ArrayList<>(items);
+            next.addAll(added);
+            return items = Collections.unmodifiableList(next);
         }
     }
 

@@ -22,6 +22,12 @@ public class ExternalControlTest {
     }
 
     @Test
+    public void menuIsLoggedFromARealRemoteToo() {
+        assertEquals("via=key key=MENU dev=device screen=HomeActivity", ExternalControl.keyDetail("KEYCODE_MENU", false, false, "HomeActivity"));
+        assertEquals("via=key key=MENU dev=virtual screen=HomeActivity", ExternalControl.keyDetail("KEYCODE_MENU", false, true, "HomeActivity"));
+    }
+
+    @Test
     public void aRemoteKeyAnotherAppInjectedIsLogged() {
         // An assistant "pressing OK" for the user: the key comes from no device.
         assertEquals("via=key key=DPAD_CENTER dev=virtual screen=VideoActivity",
