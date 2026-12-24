@@ -46,6 +46,7 @@ public class VodLineFlowTest {
     private long now = 1_000;
     private int retried;
     private int quietRetries;
+    private boolean changeable = true;
     private VodPlaybackController controller;
     private final SavedHistory policy = new SavedHistory();
 
@@ -789,14 +790,14 @@ public class VodLineFlowTest {
         assertEquals(1, retried);
         assertEquals(1, quietRetries);
         addressArrives();
-        // It fails again: now the notice shows.
+        // It fails again: the log says so without "quiet". No retry has a notice (user 2026-12-23).
         controller.playbackError("HTTP 500");
         assertEquals(2, retried);
         assertEquals(1, quietRetries);
     }
 
     @Test
-    public void aStallAfterPlayingStillSaysSo() {
+    public void aStallAfterPlayingIsNotAQuietRetry() {
         saved("线路一", "第5集");
         open(line("线路一", 24), line("线路二", 24));
         addressArrives();
@@ -982,6 +983,293 @@ public class VodLineFlowTest {
         assertEquals("线路一", written.forSave(playing).getVodFlag());
     }
 
+    /** The player gives up on the episode in hand: both retries in place, then the failure shows. */
+    private void playerFails(String msg) {
+        for (int i = 0; i < 2; i++) {
+            controller.playbackError(msg);
+            addressArrives();
+        }
+        controller.playbackError(msg);
+    }
+
+    @Test
+    public void theEpisodePressedAfterItsAddressFailedIsAskedOnceMore() {
+        saved("线路一", "第5集");
+        saved.setPosition(600_000);
+        saved.setDuration(1_200_000);
+        open(line("线路一", 24));
+        addressFails();
+        int asked = requests.size();
+        assertTrue(controller.retryShownFailure());
+        assertEquals(asked + 1, requests.size());
+        assertEquals("线路一/5", last().getId());
+        assertEquals("where it was", 600_000, saved.getPosition());
+        assertFalse("not while that answer is awaited", controller.retryShownFailure());
+        assertEquals(asked + 1, requests.size());
+    }
+
+    @Test
+    public void theEpisodePressedAfterThePlayerGaveUpIsAskedOnceMoreAndNoOtherSourceIsTaken() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressArrives();
+        controller.playbackReady();
+        playerFails("stalled");
+        assertEquals(List.of("QA"), searches);
+        int asked = requests.size();
+        assertTrue(controller.retryShownFailure());
+        assertEquals(asked + 1, requests.size());
+        assertEquals("线路一/5", last().getId());
+        addressArrives();
+        int told = errors.size();
+        controller.playbackError("stalled");
+        assertEquals("both retries are spent: shown at once", 2, retried);
+        assertEquals(told + 1, errors.size());
+        assertEquals(asked + 1, requests.size());
+        assertEquals("no second search", List.of("QA"), searches);
+        assertEquals(KEY, key);
+        assertTrue("and it can be pressed again", controller.retryShownFailure());
+    }
+
+    @Test
+    public void thatPressPicksTheLineAndSourcesFoundMeanwhileAreOnlyListed() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressFails();
+        assertTrue("the first source found is waited for", state.isSelectFirstSource());
+        assertTrue(controller.retryShownFailure());
+        assertFalse(state.isSelectFirstSource());
+        otherSource("qb");
+        controller.onSearchFinished();
+        assertEquals(KEY, key);
+        assertEquals(1, state.getSources().size());
+        // Failing once more it stays, with a source to go to in hand.
+        addressFails();
+        assertEquals(KEY, key);
+        assertEquals(1, state.getSources().size());
+        assertEquals(List.of("QA"), searches);
+    }
+
+    @Test
+    public void onceAnotherSourceIsTakenThePressDoesNothing() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressFails();
+        otherSource("qb");
+        assertEquals("qb", key);
+        int asked = requests.size();
+        assertFalse("its detail is awaited", controller.retryShownFailure());
+        assertEquals(asked, requests.size());
+        // Nor was a line picked: one of the same name in the new source hands over as before.
+        open(line("线路一", 24), line("线路二", 24));
+        assertEquals("线路一", last().getFlag());
+        addressFails();
+        assertEquals("线路二", last().getFlag());
+    }
+
+    @Test
+    public void aRetryOfTheAppsOwnIsNotStartedASecondTimeByAPress() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressHiccups();
+        int asked = requests.size();
+        assertFalse("asked once more in place already", controller.retryShownFailure());
+        addressArrives();
+        controller.playbackReady();
+        controller.playbackError("stalled");
+        assertEquals(1, retried);
+        assertFalse(controller.retryShownFailure());
+        assertEquals(asked + 1, requests.size());
+    }
+
+    @Test
+    public void anEpisodeAskedAgainByOtherMeansIsNotAskedTwiceByAPress() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressFails();
+        // The failure shows, and the player's controls (刷新) ask the same episode again: a request just like the
+        // one that failed, but not that one.
+        controller.refresh();
+        int asked = requests.size();
+        assertEquals("线路一/5", last().getId());
+        assertFalse(controller.retryShownFailure());
+        assertEquals(asked, requests.size());
+    }
+
+    @Test
+    public void aFailureThatWaitsForTheSourcesDetailIsNotAskedByAPress() {
+        saved("线路一", "第3集");
+        openCached(line("线路一", 10));
+        addressFails();
+        assertFalse(controller.retryShownFailure());
+        assertEquals(1, requests.size());
+        open(fresh("线路一", 10));
+        assertEquals("新/线路一/3", last().getId());
+        // It fails too and is shown. Hours later the same address is started once more (OK in full screen) and
+        // fails: the old detail is asked again first, and what was shown before no longer counts.
+        addressArrives();
+        playerFails("HTTP 404");
+        now += 2 * 60 * 60_000L;
+        int asked = requests.size();
+        controller.playbackError("HTTP 404");
+        assertEquals(1, freshDetails);
+        assertFalse(controller.retryShownFailure());
+        assertEquals(asked, requests.size());
+    }
+
+    @Test
+    public void aPressAsksNothingWhenNothingFailed() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        assertFalse(controller.retryShownFailure());
+        addressArrives();
+        assertFalse(controller.retryShownFailure());
+        controller.playbackReady();
+        assertFalse(controller.retryShownFailure());
+        // The failure was shown, then the same address started once more after all (OK in full screen) and plays.
+        playerFails("stalled");
+        controller.playbackReady();
+        int asked = requests.size();
+        assertFalse(controller.retryShownFailure());
+        assertEquals(asked, requests.size());
+    }
+
+    @Test
+    public void aSourceThatCannotBeChangedCanBeAskedAgainToo() {
+        changeable = false;
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressFails();
+        assertTrue(searches.isEmpty());
+        assertEquals("此线路暂时无法连接" + VodPlaybackController.ONLY_LINE_HINT, shown());
+        assertTrue(controller.retryShownFailure());
+        assertEquals(2, requests.size());
+    }
+
+    @Test
+    public void withSeveralLinesThePressAsksTheLineInHandAndStaysOnIt() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        addressFails();
+        assertEquals("线路二/5", last().getId());
+        assertFalse("the next line is asked already", controller.retryShownFailure());
+        addressFails();
+        assertEquals("not picked: the text as it was", "此线路暂时无法连接", shown());
+        int asked = requests.size();
+        assertTrue(controller.retryShownFailure());
+        assertEquals(asked + 1, requests.size());
+        assertEquals("线路二/5", last().getId());
+        addressFails();
+        assertEquals("线路二", state.getFlag().getFlag());
+        assertEquals("此线路暂时无法连接" + VodPlaybackController.PICKED_LINE_HINT, shown());
+        // As picking the line again does.
+        assertTrue(controller.retryShownFailure());
+        assertEquals(asked + 2, requests.size());
+    }
+
+    @Test
+    public void anotherEpisodeOrLineForgetsTheFailure() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        addressFails();
+        addressFails();
+        controller.selectEpisode(state.getFlag().getEpisodes().get(7));
+        assertFalse(controller.retryShownFailure());
+        addressFails();
+        addressFails();
+        assertEquals("线路一/8", last().getId());
+        controller.pickFlag(state.getFlags().get(1));
+        assertEquals("线路二/8", last().getId());
+        int asked = requests.size();
+        assertFalse(controller.retryShownFailure());
+        assertEquals(asked, requests.size());
+    }
+
+    @Test
+    public void withOneLineBothFailuresSayWhereToPressPickedOrNot() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressFails();
+        assertEquals("此线路暂时无法连接\n可在选集里再点这一集重试", shown());
+        controller.onPlaybackResult(new PlaybackResult<>(last(), new Result()));
+        assertEquals("此线路暂时没有可播放内容\n可在选集里再点这一集重试", shown());
+        controller.retryShownFailure();
+        addressArrives();
+        playerFails("连接超时");
+        assertEquals("连接超时\n可在选集里再点这一集重试", shown());
+        // Picked by that press: there is no other line to pick, so the text for that never shows.
+        for (String text : errors) assertFalse(text, text.contains(VodPlaybackController.PICKED_LINE_HINT.trim()));
+    }
+
+    @Test
+    public void aPickedLineThatIsLeftAloneSaysTheSame() {
+        // Two lines in the kept copy, 线路二 picked; the source's own answer lists only that one.
+        saved("线路一", "第3集");
+        openCached(line("线路一", 10), line("线路二", 10));
+        controller.pickFlag(state.getFlags().get(1));
+        open(fresh("线路二", 10));
+        assertEquals(1, state.getFlags().size());
+        addressFails();
+        assertEquals("此线路暂时无法连接" + VodPlaybackController.ONLY_LINE_HINT, shown());
+        assertTrue("it stays, as a picked line does", searches.isEmpty());
+    }
+
+    @Test
+    public void theLoginNoticeOfAnOnlyLineHasNeitherSentenceAndCanBePressed() {
+        DriveLogins.setScanned(family -> false);
+        String notice = "夸克网盘还没有登录\n源提示：还没有配置夸克 Cookie，请先去配置中心登录夸克";
+        saved("夸克1", "第5集");
+        open(line("夸克1", 24));
+        sourceSays("还没有配置夸克 Cookie，请先去配置中心登录夸克");
+        assertEquals(notice, shown());
+        // Scanned in since: the press asks again.
+        assertTrue(controller.retryShownFailure());
+        assertEquals(2, requests.size());
+        sourceSays("还没有配置夸克 Cookie，请先去配置中心登录夸克");
+        assertEquals("picked by the press", notice, shown());
+    }
+
+    @Test
+    public void theLoginNoticeOfAPickedLineOfSeveralIsAsBefore() {
+        DriveLogins.setScanned(family -> false);
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("夸克1", 24));
+        controller.pickFlag(state.getFlags().get(1));
+        sourceSays("还没有配置夸克 Cookie，请先去配置中心登录夸克");
+        assertEquals("夸克网盘还没有登录\n源提示：还没有配置夸克 Cookie，请先去配置中心登录夸克" + VodPlaybackController.PICKED_LINE_HINT, shown());
+    }
+
+    @Test
+    public void lookingElsewhereForAnEpisodeIsNoFailureToPressFor() {
+        saved("线路一", "第20集");
+        saved.setPosition(600_000);
+        saved.setDuration(2_400_000);
+        open(line("线路一", 12));
+        assertEquals("本片源没有第20集，正在查找其他片源", shown());
+        assertFalse(controller.retryShownFailure());
+        assertTrue(requests.isEmpty());
+    }
+
+    @Test
+    public void theSpinnerBelongsOnScreenWhileAnAddressIsAwaited() {
+        assertFalse(controller.isAddressAwaited());
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        assertTrue(controller.isAddressAwaited());
+        addressArrives();
+        assertFalse("the player has it", controller.isAddressAwaited());
+        controller.playbackError("stalled");
+        assertTrue("asked again after a stall", controller.isAddressAwaited());
+        addressFails();
+        assertFalse("given up: the failure shows", controller.isAddressAwaited());
+        controller.retryShownFailure();
+        assertTrue(controller.isAddressAwaited());
+        now += 2 * 60 * 60_000L;
+        addressFails();
+        assertEquals("an old detail is asked first", 1, freshDetails);
+        assertTrue("nothing has been given up yet", controller.isAddressAwaited());
+    }
+
     private final class SavedHistory extends VodHistoryPolicy {
         // The first source's history is the saved one; another source has its own (stale, or none yet).
         @Override public History findOrCreate(String key, String mark, Vod item) {
@@ -1014,7 +1302,7 @@ public class VodLineFlowTest {
         @Override public String getVodPic() { return ""; }
         @Override public String getVodMark() { return ""; }
         @Override public String getHistoryKey() { return key.equals(KEY) ? saved.getKey() : key + "@@@" + ID + "@@@0"; }
-        @Override public boolean isSiteChangeable() { return true; }
+        @Override public boolean isSiteChangeable() { return changeable; }
         @Override public boolean isFromCollect() { return false; }
         @Override public boolean isHostFinishing() { return false; }
         @Override public boolean isPlayerEmpty() { return false; }

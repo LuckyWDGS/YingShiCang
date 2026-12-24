@@ -50,7 +50,7 @@ public interface VodPlaybackHost {
 
     /**
      * quiet: the episode had not started yet (its first address failed at once), so nothing was
-     * interrupted and the screen is still loading; no notice for that first retry.
+     * interrupted. Only the log tells it apart: no retry has a notice, the spinner stays (user 2026-12-23).
      */
     default void onPlaybackRetry(boolean quiet) {
         onPlaybackRetry();

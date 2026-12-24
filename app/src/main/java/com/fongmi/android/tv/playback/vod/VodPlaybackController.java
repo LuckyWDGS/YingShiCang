@@ -42,9 +42,12 @@ public class VodPlaybackController {
     // does not move on to another line or source from it (user 2026-11-28: picking a line and watching the
     // app go through the others was the worst part). Kept until another line, another source or another title.
     private String pickedLine;
-    // The request whose failure was shown on the picked line; picking that line again asks it again.
-    private VodPlayRequest keptFailure;
+    // The request whose failure the screen shows, on whichever line: picking that line again, or pressing the
+    // episode (retryShownFailure), asks it again. Forgotten once anything else is asked or something plays.
+    private VodPlayRequest shownFailure;
     static final String PICKED_LINE_HINT = "\n已停在你选的线路，可重试或改选其他线路";
+    // A title with one line, picked or not: there is no other to pick, and the TV has no row to press (user 2026-12-23).
+    static final String ONLY_LINE_HINT = "\n可在选集里再点这一集重试";
     // When the source last answered this title's detail, on the controller's clock; -1 while only the kept copy is known.
     private long detailAt = -1;
     // The source's detail was asked again for the failure in hand: not twice until something plays.
@@ -125,7 +128,7 @@ public class VodPlaybackController {
         carried = false;
         pickedSource = false;
         pickedLine = null;
-        keptFailure = null;
+        shownFailure = null;
         detailAt = -1;
         staleAsked = false;
         addressRetried = null;
@@ -285,10 +288,12 @@ public class VodPlaybackController {
             }
             recordPlaybackHealth(playback.request(), health);
             preloader.clear();
+            shownFailure = playback.request();
             boolean login = loginNeeded(playback);
             boolean kept = keepPickedLine("address");
-            if (login) host.resetPlaybackForLogin(DriveLogins.loginNotice(state.getLoginNeeded(), com.fongmi.android.tv.cloudlogin.DriveLoginEntry.offered(), kept ? PICKED_LINE_HINT.trim() : ""));
-            else host.resetPlaybackForError(withLoginHint(health == ResourceHealth.Status.INVALID ? "此线路暂时没有可播放内容" : "此线路暂时无法连接") + (kept ? PICKED_LINE_HINT : ""));
+            // A login refused says itself where to scan; asking again before that would only be refused again.
+            if (login) host.resetPlaybackForLogin(DriveLogins.loginNotice(state.getLoginNeeded(), com.fongmi.android.tv.cloudlogin.DriveLoginEntry.offered(), kept && !onlyLine() ? PICKED_LINE_HINT.trim() : ""));
+            else host.resetPlaybackForError(withLoginHint(health == ResourceHealth.Status.INVALID ? "此线路暂时没有可播放内容" : "此线路暂时无法连接") + retryHint(kept));
             if (kept) return;
             quickHandOver = quick;
             fallbackPolicy.playbackError();
@@ -342,6 +347,15 @@ public class VodPlaybackController {
         return msg + "\n其余线路需要先登录" + String.join("、", drives);
     }
 
+    /** How to try again, below a failure that is final. Only there: 本片源没有第N集 looks elsewhere by itself. */
+    private String retryHint(boolean kept) {
+        return onlyLine() ? ONLY_LINE_HINT : kept ? PICKED_LINE_HINT : "";
+    }
+
+    private boolean onlyLine() {
+        return state.getFlags().size() == 1;
+    }
+
     private void applyPlaybackResult(Result result, VodPlayRequest request) {
         Episode episode = findEpisode(request);
         if (episode == null) return;
@@ -372,6 +386,7 @@ public class VodPlaybackController {
     }
 
     private void startPlayback(Result result, long startPositionMs, Episode episode) {
+        shownFailure = null;
         MediaMetadata metadata = publishPlaybackMetadata(episode);
         host.startPlayback(result, state.isUseParse(), startPositionMs, metadata);
     }
@@ -441,19 +456,42 @@ public class VodPlaybackController {
         state.setSelectFirstSource(false);
         // The line already in hand, picked again after its failure was shown: asked once more.
         if (picked.isSelected()) {
-            boolean again = keptFailure != null && keptFailure == state.getActiveRequest();
-            keptFailure = null;
+            boolean again = isFailureInHand();
+            shownFailure = null;
             if (again) refresh();
             return;
         }
-        keptFailure = null;
         selectFlag(item, false);
+    }
+
+    /**
+     * The episode in hand pressed again, on its card or on the preview, while its failure is what shows: its line
+     * counts as picked by hand and is asked once more, with one line or several (user 2026-12-23: with one there
+     * is no line to press). Judged before anything is picked: during a retry of the app's own, or once another
+     * source was taken, the request that failed is no longer the one in hand, and nothing happens. The search for
+     * other sources goes on and only lists what it finds.
+     */
+    public boolean retryShownFailure() {
+        if (!state.hasFlags() || !isFailureInHand()) return false;
+        pickFlag(state.getFlag());
+        return true;
+    }
+
+    // The very request, not one like it: a retry of the same episode is another request.
+    private boolean isFailureInHand() {
+        return shownFailure != null && shownFailure == state.getActiveRequest();
+    }
+
+    /** The address in hand was asked for and has neither come nor been given up: the spinner belongs on screen. */
+    public boolean isAddressAwaited() {
+        return state.getPendingRequest() != null && state.getPendingRequest() != shownFailure;
     }
 
     private void selectFlag(Flag item, boolean force) {
         if (!state.hasFlags()) return;
         Flag selected = resolveFlag(item);
         if (!force && selected.isSelected()) return;
+        shownFailure = null;
         preloader.clear();
         for (Flag flag : state.getFlags()) flag.setSelected(selected);
         host.renderFlagSelection(selected);
@@ -597,7 +635,6 @@ public class VodPlaybackController {
     private boolean keepPickedLine(String kind) {
         if (pickedLine == null || !state.hasFlags() || !pickedLine.equals(state.getFlag().getFlag())) return false;
         DiagnosticLog.write(App.get(), "vod_line_kept", "kind=" + kind + " line=" + DriveLogins.family(pickedLine) + " lines=" + state.getFlags().size());
-        keptFailure = state.getActiveRequest();
         return true;
     }
 
@@ -629,6 +666,7 @@ public class VodPlaybackController {
 
     private void switchSource(Vod item, boolean autoFallback) {
         pickedLine = null;
+        shownFailure = null;
         detailAt = -1;
         staleAsked = false;
         carry = carry();
@@ -692,6 +730,8 @@ public class VodPlaybackController {
      * round of the same answer is not waited for.
      */
     public void playbackError(String msg, boolean sourceRefused) {
+        // The same address started once more (OK in full screen) and failed again: nothing shown until it is dealt with.
+        shownFailure = null;
         if (cachedDetail) {
             deferredError = msg;
             deferredRefused = sourceRefused;
@@ -707,7 +747,8 @@ public class VodPlaybackController {
         }
         if (retries.take(playing, clock.getAsLong(), sourceRefused ? REFUSED_RETRIES : VodRetryBudget.RETRIES)) {
             // Xiaomi TV 2026-11-14: at every episode change the plugin's first address answered 500 for
-            // 3s (its local component was restarting) and the retry played; the screen said 播放中断.
+            // 3s (its local component was restarting) and the retry played. The log tells such a retry apart;
+            // the screen shows the spinner for every one and says nothing (user 2026-12-23).
             host.onPlaybackRetry(retries.used() == 1 && !playing.matches(startedRequest));
             refresh();
             return;
@@ -718,11 +759,11 @@ public class VodPlaybackController {
             return;
         }
         preloader.clear();
-        if (keepPickedLine("player")) {
-            host.resetPlaybackForError(withLoginHint(msg) + PICKED_LINE_HINT);
-            return;
-        }
-        host.resetPlaybackForError(withLoginHint(msg));
+        // Of the request that played, never of one asked since.
+        shownFailure = playing;
+        boolean kept = keepPickedLine("player");
+        host.resetPlaybackForError(withLoginHint(msg) + retryHint(kept));
+        if (kept) return;
         // Player/decoder events do not carry a resource request token. Never use
         // an old stream's error to blacklist a newly selected resource.
         fallbackPolicy.playbackError();
@@ -739,6 +780,7 @@ public class VodPlaybackController {
     public void playbackReady() {
         if (state.getPlayingRequest() == null) return;
         startedRequest = state.getPlayingRequest();
+        shownFailure = null;
         origin = null;
         staleAsked = false;
         addressRetried = null;
@@ -1030,6 +1072,7 @@ public class VodPlaybackController {
     }
 
     private void requestPlayer(Flag flag, Episode episode) {
+        shownFailure = null;
         addressAskedAt = clock.getAsLong();
         historyPolicy.updateEpisode(state.getHistory(), flag, episode);
         VodPlayRequest request = VodPlayRequest.create(host.getVodKey(), flag, episode);

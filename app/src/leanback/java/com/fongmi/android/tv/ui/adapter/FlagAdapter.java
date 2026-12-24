@@ -53,6 +53,11 @@ public class FlagAdapter extends RecyclerView.Adapter<FlagAdapter.ViewHolder> {
         return 0;
     }
 
+    /** What the chip of a title's only line would say of its drive; empty when there is nothing to say. */
+    public String getOnlyDrive() {
+        return DriveLogins.onlyDrive(mItems);
+    }
+
     public void setNextFocusDown(int nextFocusDown) {
         this.nextFocusDown = nextFocusDown;
         notifyDataSetChanged();

@@ -12,6 +12,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.databinding.AdapterEpisodeBinding;
 import com.fongmi.android.tv.ui.custom.EpisodeGridView;
+import com.fongmi.android.tv.ui.episode.DetailRows;
 import com.fongmi.android.tv.ui.episode.EpisodeRanges;
 import com.fongmi.android.tv.utils.ResUtil;
 
@@ -110,6 +111,16 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
     private int playingIndex() {
         for (int i = 0; i < mAll.size(); i++) if (mAll.get(i).isSelected()) return i;
         return RecyclerView.NO_POSITION;
+    }
+
+    /** The episode on the card at this place; null when there is no such card. */
+    public Episode get(int place) {
+        return place >= 0 && place < mItems.size() ? mItems.get(place) : null;
+    }
+
+    /** Where the remote goes that was on this episode's card, at this place, before the cards were put in anew. */
+    public int placeOf(Episode item, int place) {
+        return DetailRows.place(mItems, item, place);
     }
 
     /** The playing card's place in the range on screen; its first card when the episode plays in another range. */

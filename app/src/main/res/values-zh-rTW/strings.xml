@@ -378,7 +378,6 @@
     <string name="config_paused_change">更換配置</string>
     <string name="config_paused_later">暫不載入</string>
     <string name="player_gpu_next_fallback">gpu-next 渲染失敗，已改用一般渲染</string>
-    <string name="play_retry">播放中斷，正在重試目前線路</string>
     <string name="error_play_network">網路連線失敗</string>
     <string name="error_play_http">伺服器回傳錯誤（HTTP %1$d）</string>
     <string name="error_play_source">片源介面出錯（HTTP %1$d），不是網路問題，可稍後再試或換片源</string>

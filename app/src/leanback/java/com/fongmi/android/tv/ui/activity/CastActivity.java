@@ -283,6 +283,12 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
         hideInfo();
     }
 
+    /** As on the detail page: the spinner a seek's bubble stood in for comes back while the film still loads. */
+    private void hideSeek() {
+        hideCenter();
+        if (!isVisible(mBinding.widget.error) && isBuffering()) showProgress();
+    }
+
     private void setTraffic() {
         Traffic.setSpeed(mBinding.progress.traffic);
         App.post(mR2, 1000);
@@ -460,18 +466,19 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
     public void onSeekEnd(long time) {
         if (time == 0 || !hasCastPlayback() || isScrubbing()) {
             mKeyDown.reset();
-            hideCenter();
+            hideSeek();
             return;
         }
         mKeyDown.reset();
         seekTo(time);
+        if (isBuffering()) hideSeek();
     }
 
     @Override
     protected void onScrubbingChanged(boolean scrubbing) {
         if (scrubbing) {
             cancelPendingSeek();
-            hideCenter();
+            hideSeek();
             App.removeCallbacks(mR1);
         } else if (isVisible(mBinding.control.getRoot())) {
             setR1Callback();
@@ -532,7 +539,7 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
         // onStop can be delayed while another surface takes focus. Revoke the
         // queued directional seek at the first lifecycle boundary instead.
         cancelPendingSeek();
-        hideCenter();
+        hideSeek();
         mLeftAt = place();
         super.onPause();
     }
@@ -565,7 +572,7 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
         if (isVisible(mBinding.control.getRoot())) {
             hideControl();
         } else if (isVisible(mBinding.widget.center)) {
-            hideCenter();
+            hideSeek();
         } else {
             super.onBackInvoked();
         }

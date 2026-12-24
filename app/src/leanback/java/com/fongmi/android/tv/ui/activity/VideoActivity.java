@@ -74,6 +74,7 @@ import com.fongmi.android.tv.ui.adapter.FlagAdapter;
 import com.fongmi.android.tv.ui.adapter.QuickAdapter;
 import com.fongmi.android.tv.ui.custom.CustomKeyDownVod;
 import com.fongmi.android.tv.ui.custom.CustomMovement;
+import com.fongmi.android.tv.ui.episode.DetailRows;
 import com.fongmi.android.tv.ui.episode.EpisodeRanges;
 import com.fongmi.android.tv.ui.dialog.ChapterDialog;
 import com.fongmi.android.tv.ui.dialog.ContentDialog;
@@ -152,6 +153,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     // only a report that follows the remote is the user picking a line.
     private long mFlagKeyAt;
     private static final long FLAG_PICK_MS = 1500;
+    // The space the layout leaves above the cards.
+    private int mCardsTop;
     // Playback position at the first press of a run of seek keys; -1 when no seek is being built.
     private long mSeekBase = -1;
     private Runnable mR1;
@@ -430,6 +433,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.flag.setRowHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
         mBinding.flag.setAdapter(mFlagAdapter = new FlagAdapter(this));
         mBinding.episode.setAdapter(mEpisodeAdapter = new EpisodeAdapter(this));
+        mCardsTop = ((ViewGroup.MarginLayoutParams) mBinding.episodeSection.getLayoutParams()).topMargin;
         mBinding.range.setHorizontalSpacing(ResUtil.dp2px(6));
         mBinding.range.setRowHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
         // No change animation: it would hand a range's state to another view and drop the remote's focus.
@@ -609,6 +613,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void stopPlaybackForRefresh() {
         cancelPendingSeek();
+        dropRewind();
         player().stop();
         player().clear();
         mClock.setCallback(null);
@@ -617,12 +622,12 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void onPlaybackRetry(boolean quiet) {
         DiagnosticLog.write(App.get(), "playback_retry", quiet ? "same_line quiet" : "same_line");
-        if (!quiet) Notify.show(R.string.play_retry);
     }
 
     @Override
     public void resetPlaybackForError(String msg) {
         cancelPendingSeek();
+        dropRewind();
         PlaybackReset.afterError(player(), () -> mClock.setCallback(null));
         showError(msg);
     }
@@ -632,6 +637,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         cancelPendingSeek();
         PlaybackReset.afterError(player(), () -> mClock.setCallback(null));
         showLogin(notice);
+        renderSite();
     }
 
     @Override
@@ -643,6 +649,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void startPlayback(Result result, boolean useParse, long startPositionMs, MediaMetadata metadata) {
         cancelPendingSeek();
+        renderSite();
         startPlayer(getHistoryKey(), result, useParse, getSite().getTimeout(), startPositionMs, metadata);
         player().observeCurrentPlayback(mVod.playbackObservation());
     }
@@ -711,12 +718,45 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public void renderFlags(List<Flag> items) {
-        int visibility = items.isEmpty() ? View.GONE : View.VISIBLE;
+        boolean shown = DetailRows.showsLines(items.size());
+        // Asked before the row goes, which takes the remote off it at once. The cards are drawn after the lines.
+        if (!shown && mBinding.flag.hasFocus()) mEpisodeFocusPending = true;
+        int visibility = shown ? View.VISIBLE : View.GONE;
         mBinding.flagSection.setVisibility(visibility);
         mBinding.flag.setVisibility(visibility);
         mFlagKeyAt = 0;
         mFlagAdapter.addAll(items);
+        renderSite();
+        spaceCards();
         setR2Callback();
+    }
+
+    /**
+     * 站源, filled in nowhere else (renderDetail empties it for another title). A title's only line has no row to
+     * show its drive, so the drive and its tick stand after the source's name (user 2026-12-23): drawn with the
+     * lines, and again when a login is refused or an address arrives, which both change the tick. The cell is
+     * narrow; the name gives way, not the drive.
+     */
+    private void renderSite() {
+        setText(mBinding.site, R.string.detail_site, getSite().getName());
+        String drive = mFlagAdapter.getOnlyDrive();
+        mBinding.siteDrive.setText(" · " + drive);
+        mBinding.siteDrive.setVisibility(drive.isEmpty() ? View.GONE : View.VISIBLE);
+        mBinding.siteCell.setVisibility(mBinding.site.getVisibility());
+    }
+
+    /**
+     * The space above the cards parts them from the row over them. With one line and no ranges there is no such
+     * row, only the preview, which keeps a distance of its own: 6dp less there make the fifth row of cards whole
+     * on a TV (it had 265dp of 271; user 2026-12-23).
+     */
+    private void spaceCards() {
+        boolean row = isVisible(mBinding.flag) || isVisible(mBinding.range);
+        ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) mBinding.episodeSection.getLayoutParams();
+        int top = row ? mCardsTop : mCardsTop - ResUtil.dp2px(6);
+        if (params.topMargin == top) return;
+        params.topMargin = top;
+        mBinding.episodeSection.setLayoutParams(params);
     }
 
     @Override
@@ -896,7 +936,6 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         setText(mBinding.year, R.string.detail_year, item.getYear());
         setText(mBinding.area, R.string.detail_area, item.getArea());
         setText(mBinding.type, R.string.detail_type, item.getTypeName());
-        setText(mBinding.site, R.string.detail_site, getSite().getName());
         setText(mBinding.director, R.string.detail_director, item.getDirector());
         setText(mBinding.actor, R.string.detail_actor, item.getActor());
     }
@@ -941,13 +980,18 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.episodeSection.setVisibility(visibility);
         mBinding.episode.setVisibility(visibility);
         int columns = EpisodeAdapter.columnsFor(items, episodeGridWidth());
-        // The same line shown again (its fresh detail arriving) leaves the remote in the range it is browsing.
+        // The same line shown again (its fresh detail arriving) leaves the remote in the range it is browsing,
+        // and on its episode (user 2026-12-23): putting the cards in anew takes it off, and it fell to the preview.
+        // Asked before that, afterwards the card has no place.
         int browsing = mBinding.episode.hasFocus() || mBinding.range.hasFocus() ? mEpisodeAdapter.getRange() : -1;
+        int place = mBinding.episode.getFocusedPosition();
+        Episode focused = mEpisodeAdapter.get(place);
         mEpisodeAdapter.setColumnCount(columns);
         mBinding.episode.setColumnCount(columns);
         mEpisodeAdapter.addAll(items);
         if (browsing >= 0) mEpisodeAdapter.showRange(browsing);
         renderRanges();
+        if (focused != null) mBinding.episode.focusAfterLayout(mEpisodeAdapter.placeOf(focused, place));
         setR2Callback();
         focusEpisodeIfPending();
     }
@@ -971,6 +1015,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mRangeAdapter.setItems(labels, mEpisodeAdapter.getRange(), mEpisodeAdapter.getPlayingRange());
         mBinding.range.setVisibility(labels.isEmpty() ? View.GONE : View.VISIBLE);
         if (!labels.isEmpty()) mBinding.range.setSelectedPosition(mEpisodeAdapter.getRange());
+        spaceCards();
     }
 
     /** Puts a range on screen, opened on the playing episode's row when it is in it. */
@@ -1067,8 +1112,18 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     private boolean shouldEnterFullscreen(Episode item) {
         boolean enter = !isFullscreen() && item.isSelected();
-        if (enter) enterFullscreen();
+        if (enter) openPlaying();
         return enter;
+    }
+
+    /**
+     * The playing card or the preview pressed: full screen, and when it is the failure of that episode that shows,
+     * its address is asked again (user 2026-12-23). Asked with the page already gone: the retry puts the cards in
+     * anew, and full screen has noted by then where Back returns to.
+     */
+    private void openPlaying() {
+        enterFullscreen();
+        mVod.retryShownFailure();
     }
 
     private void enterFullscreen() {
@@ -1120,7 +1175,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private void onVideo() {
-        if (!isFullscreen()) enterFullscreen();
+        if (!isFullscreen()) openPlaying();
     }
 
     private void onChange() {
@@ -1711,6 +1766,16 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         updateTopInfo();
     }
 
+    /**
+     * A seek's bubble goes, and the spinner it stood in for comes back while there is still something to wait for:
+     * no event does that (the player was loading before the seek and is loading after it), and a retry has no other
+     * sign (user 2026-12-23). A failure on screen stays.
+     */
+    private void hideSeek() {
+        hideCenter();
+        if (!isVisible(mBinding.widget.error) && (mVod.isAddressAwaited() || isBuffering())) showProgress();
+    }
+
     private void setTraffic() {
         Traffic.setSpeed(mBinding.progress.traffic);
         App.post(mR3, 1000);
@@ -1728,7 +1793,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     protected void onScrubbingChanged(boolean scrubbing) {
         if (scrubbing) {
             cancelPendingSeek();
-            hideCenter();
+            hideSeek();
             App.removeCallbacks(mR1);
         }
         else if (isVisible(mBinding.control.getRoot())) setR1Callback();
@@ -1983,7 +2048,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private View getFocus1() {
-        return mFocus1 == null || mFocus1.getVisibility() != View.VISIBLE ? mBinding.video : mFocus1;
+        // Shown, not only visible itself: the row it was in may have gone meanwhile (the lines, once one is left).
+        return mFocus1 == null || !mFocus1.isShown() ? mBinding.video : mFocus1;
     }
 
     /**
@@ -2095,6 +2161,11 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
      */
     @Override
     public void onSeeking(long time) {
+        // Nothing to seek in while the address is awaited: the spinner stays and the press does not count.
+        if (!hasPlaybackSource()) {
+            mKeyDown.reset();
+            return;
+        }
         if (mSeekBase < 0) mSeekBase = player().getPosition();
         mBinding.widget.center.setVisibility(View.VISIBLE);
         mBinding.widget.duration.setText(player().getDurationTime());
@@ -2109,10 +2180,10 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mSeekBase = -1;
         if (time == 0 || controller() == null || !hasPlaybackSource() || isScrubbing()) {
             mKeyDown.reset();
-            hideCenter();
+            hideSeek();
             return;
         }
-        if (seekTo(time)) hideCenter();
+        if (seekTo(time) || isBuffering()) hideSeek();
         mKeyDown.reset();
     }
 
@@ -2170,8 +2241,21 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         // Land where the hint says, also when the last seek was skipped while one was still drawing.
         if (mRewindSeek != mRewindPosition) player().seekTo(mRewindPosition);
         mRewindPosition = -1;
-        hideCenter();
+        hideSeek();
         if (mRewindResume && controller() != null) controller().play();
+    }
+
+    /**
+     * The film under the finger is gone, asked again or given up: the hold ends before the finger lifts. A hold
+     * kept the spinner off, a retry's only sign (user 2026-12-23), and lifting the finger played the film on:
+     * after a failure that started the same address once more, in place of the text just shown. A film asked
+     * again starts by itself.
+     */
+    private void dropRewind() {
+        if (mRewindPosition < 0) return;
+        App.removeCallbacks(rewindTick);
+        mRewindPosition = -1;
+        hideCenter();
     }
 
     // A finger held on the right third plays at 2x (user 2026-11-20; it was 5x from 2026-11-03); the bubble
@@ -2287,7 +2371,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         // Home/another activity can animate for longer than the seek debounce
         // before onStop. Revoke queued input as soon as this screen loses focus.
         cancelPendingSeek();
-        hideCenter();
+        hideSeek();
         onRewindEnd();
         onForwardEnd();
         super.onPause();
@@ -2316,7 +2400,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
             // full screen (user 2026-10-24: it took two presses).
             if (isFullscreen() && controller() != null && !controller().getPlayWhenReady()) exitFullscreen();
         } else if (isVisible(mBinding.widget.center)) {
-            hideCenter();
+            hideSeek();
         } else if (isFullscreen()) {
             exitFullscreen();
         } else {

@@ -1,0 +1,46 @@
+package com.fongmi.android.tv.ui.episode;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import com.fongmi.android.tv.bean.Episode;
+
+import org.junit.Test;
+
+import java.util.List;
+
+public class DetailRowsTest {
+
+    private static Episode episode(String name, String url) {
+        return Episode.create(name, url);
+    }
+
+    @Test
+    public void onlyMoreThanOneLineHasARow() {
+        assertFalse(DetailRows.showsLines(0));
+        assertFalse(DetailRows.showsLines(1));
+        assertTrue(DetailRows.showsLines(2));
+        assertTrue(DetailRows.showsLines(6));
+    }
+
+    @Test
+    public void theRemoteStaysOnItsEpisodeWhenTheCardsArePutInAnew() {
+        Episode first = episode("第1集", "a/1"), second = episode("第2集", "a/2"), third = episode("第3集", "a/3");
+        assertEquals(1, DetailRows.place(List.of(first, second, third), second, 1));
+        // The source's fresh address: the same episode in memory (Flag.refreshEpisodes).
+        second.refreshUrl("b/2");
+        assertEquals(1, DetailRows.place(List.of(first, second, third), second, 1));
+        // 倒序 with a new episode in front: the episode moved, the remote with it.
+        assertEquals(2, DetailRows.place(List.of(episode("第4集", "b/4"), third, second, first), second, 1));
+    }
+
+    @Test
+    public void anEpisodeThatIsGoneLeavesTheRemoteInItsPlace() {
+        Episode gone = episode("第3集", "a/3");
+        List<Episode> other = List.of(episode("第1集", "b/1"), episode("第2集", "b/2"), episode("第3集", "b/3"));
+        assertEquals("another line's third episode", 2, DetailRows.place(other, gone, 2));
+        assertEquals("a shorter one: its last", 2, DetailRows.place(other, gone, 7));
+        assertEquals("no cards", -1, DetailRows.place(List.of(), gone, 2));
+    }
+}

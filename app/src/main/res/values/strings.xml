@@ -375,7 +375,6 @@
     <string name="config_paused_change">Change configuration</string>
     <string name="config_paused_later">Not now</string>
     <string name="player_gpu_next_fallback">gpu-next could not show the picture; switched to the standard renderer</string>
-    <string name="play_retry">Playback interrupted, retrying this line</string>
     <string name="error_play_network">Network connection failed</string>
     <string name="error_play_http">Server returned an error (HTTP %1$d)</string>
     <string name="error_play_source">The source itself returned an error (HTTP %1$d). This is not your network; try again later or use another source</string>

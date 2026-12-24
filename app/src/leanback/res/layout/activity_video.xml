@@ -84,17 +84,43 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <com.google.android.material.textview.MaterialTextView
-                android:id="@+id/site"
+            <!-- The source, and the drive of a title's only line behind it (renderSite). In the inner row only the
+                 name has a weight: when the two do not fit the cell it is the name that is cut. -->
+            <FrameLayout
+                android:id="@+id/siteCell"
                 android:layout_width="0dp"
                 android:layout_weight="1.45"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="12dp"
-                android:ellipsize="end"
-                android:singleLine="true"
-                android:textColor="@color/tv_theme_text_secondary"
-                android:textSize="15sp"
-                tools:text="站源：泥巴" />
+                android:layout_marginEnd="12dp">
+
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/site"
+                        android:layout_width="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:singleLine="true"
+                        android:textColor="@color/tv_theme_text_secondary"
+                        android:textSize="15sp"
+                        tools:text="站源：泥巴" />
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/siteDrive"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:singleLine="true"
+                        android:textColor="@color/tv_theme_text_secondary"
+                        android:textSize="15sp"
+                        android:visibility="gone"
+                        tools:text=" · 夸克✓"
+                        tools:visibility="visible" />
+                </androidx.appcompat.widget.LinearLayoutCompat>
+            </FrameLayout>
 
             <com.google.android.material.textview.MaterialTextView
                 android:id="@+id/year"

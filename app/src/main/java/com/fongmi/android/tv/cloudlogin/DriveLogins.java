@@ -189,6 +189,23 @@ public final class DriveLogins {
         return scanned.contains(family) && !REFUSED.contains(family);
     }
 
+    /**
+     * The drive of a title's only line, with the mark its chip would carry: 夸克✓. That line has no chip on the
+     * TV's page (user 2026-12-23). Empty for a line of none of the four drives and for several lines.
+     */
+    public static String onlyDrive(List<Flag> flags) {
+        if (flags.size() != 1) return "";
+        String flag = flags.get(0).getFlag();
+        String drive = switch (family(flag)) {
+            case QUARK -> "夸克";
+            case UC -> "UC";
+            case BAIDU -> "百度";
+            case ALI -> "阿里";
+            default -> "";
+        };
+        return !drive.isEmpty() && marked(scannedAmong(flags), flag) ? drive + "✓" : drive;
+    }
+
     static boolean authenticationFailure(Throwable error) {
         return said(error, DriveLogins::expired) != null;
     }
