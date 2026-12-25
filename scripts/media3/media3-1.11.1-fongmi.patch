@@ -48066,10 +48066,10 @@ index 0000000..cc28e39
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/MpvComponentListener.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/MpvComponentListener.java
 new file mode 100644
-index 0000000..d19c668
+index 0000000..0d6a876
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/MpvComponentListener.java
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,126 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -48129,6 +48129,11 @@ index 0000000..d19c668
 +  @Override
 +  public void resetRenderedFirstFrame() {
 +    player.resetRenderedFirstFrame();
++  }
++
++  @Override
++  public void onSurfaceAttached() {
++    player.onSurfaceAttached();
 +  }
 +
 +  @Override
@@ -48329,10 +48334,10 @@ index 0000000..2dd0a8b
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/MpvPlayer.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/MpvPlayer.java
 new file mode 100644
-index 0000000..829401f
+index 0000000..89d644f
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/MpvPlayer.java
-@@ -0,0 +1,974 @@
+@@ -0,0 +1,984 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -49080,6 +49085,16 @@ index 0000000..829401f
 +
 +  void resetRenderedFirstFrame() {
 +    videoState.resetRenderedFirstFrame();
++  }
++
++  /** mpv draws the picture it has into a surface it is given at once, and does not say so. */
++  void onSurfaceAttached() {
++    // A view gives its surface before it listens to the player, and waits for the first frame.
++    handler.post(
++        () -> {
++          videoState.reportRenderedFirstFrameAgain();
++          invalidatePlayerState();
++        });
 +  }
 +
 +  void setVolumeProperty() {
@@ -61409,10 +61424,10 @@ index 0000000..f4ca9a5
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/video/MpvNativeSurface.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/video/MpvNativeSurface.java
 new file mode 100644
-index 0000000..d472d3d
+index 0000000..0cf57b8
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/video/MpvNativeSurface.java
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,145 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -61492,7 +61507,7 @@ index 0000000..d472d3d
 +      return UNCHANGED;
 +    }
 +    this.surface = nextSurface;
-+    return new SurfaceChange(true, replacingSurface || detachingSurface);
++    return new SurfaceChange(true, nextSurface != null);
 +  }
 +
 +  boolean setSurfaceSize(Size surfaceSize) {
@@ -61541,25 +61556,26 @@ index 0000000..d472d3d
 +  static final class SurfaceChange {
 +
 +    private final boolean changed;
-+    private final boolean resetRenderedFirstFrame;
++    private final boolean attached;
 +
-+    private SurfaceChange(boolean changed, boolean resetRenderedFirstFrame) {
++    private SurfaceChange(boolean changed, boolean attached) {
 +      this.changed = changed;
-+      this.resetRenderedFirstFrame = resetRenderedFirstFrame;
++      this.attached = attached;
 +    }
 +
 +    boolean changed() {
 +      return changed;
 +    }
 +
-+    boolean resetsFirstFrame() {
-+      return resetRenderedFirstFrame;
++    /** Whether mpv has been given a surface, be it in place of another. */
++    boolean attached() {
++      return attached;
 +    }
 +  }
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/video/MpvSurfaceController.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/video/MpvSurfaceController.java
 new file mode 100644
-index 0000000..48e3f19
+index 0000000..75fe9c4
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/video/MpvSurfaceController.java
 @@ -0,0 +1,228 @@
@@ -61705,8 +61721,8 @@ index 0000000..48e3f19
 +    if (!change.changed()) {
 +      return false;
 +    }
-+    if (change.resetsFirstFrame()) {
-+      host.resetRenderedFirstFrame();
++    if (change.attached()) {
++      host.onSurfaceAttached();
 +    }
 +    return true;
 +  }
@@ -61732,7 +61748,7 @@ index 0000000..48e3f19
 +
 +    boolean isInitialized();
 +
-+    void resetRenderedFirstFrame();
++    void onSurfaceAttached();
 +
 +    void setDirectVideoDisplay(@Nullable Display display);
 +
@@ -62187,10 +62203,10 @@ index 0000000..64647d4
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/video/MpvVideoState.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/video/MpvVideoState.java
 new file mode 100644
-index 0000000..a2ed86c
+index 0000000..dba593d
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/video/MpvVideoState.java
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,170 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -62314,6 +62330,11 @@ index 0000000..a2ed86c
 +  public void resetRenderedFirstFrame() {
 +    renderedFirstFrame = false;
 +    newlyRenderedFirstFrame = false;
++  }
++
++  /** Reports the first frame once more if there has been one. */
++  public void reportRenderedFirstFrameAgain() {
++    newlyRenderedFirstFrame = renderedFirstFrame;
 +  }
 +
 +  private void updateVideoSize() {
@@ -62996,10 +63017,10 @@ index 0000000..270e5ea
 +}
 diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/MpvPlayerTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/MpvPlayerTest.java
 new file mode 100644
-index 0000000..4ca645d
+index 0000000..27a507c
 --- /dev/null
 +++ b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/MpvPlayerTest.java
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,352 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -63020,7 +63041,10 @@ index 0000000..4ca645d
 +import static com.google.common.truth.Truth.assertThat;
 +import static is.xyz.mpv.MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_EOF;
 +import static is.xyz.mpv.MPVLib.MpvError.MPV_ERROR_SUCCESS;
++import static org.mockito.Mockito.clearInvocations;
 +import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.never;
++import static org.mockito.Mockito.verify;
 +import static org.mockito.Mockito.when;
 +
 +import android.view.Surface;
@@ -63046,6 +63070,7 @@ index 0000000..4ca645d
 +@Config(shadows = FakeMpv.class, instrumentedPackages = "is.xyz.mpv")
 +public final class MpvPlayerTest {
 +
++  private final Player.Listener view = mock(Player.Listener.class);
 +  private MpvPlayer player;
 +
 +  @BeforeClass
@@ -63241,6 +63266,96 @@ index 0000000..4ca645d
 +    assertThat(System.nanoTime() - startNs).isLessThan(TimeUnit.SECONDS.toNanos(4));
 +    assertThat(FakeMpv.told).containsAtLeast("attachSurface", "set wid 0", "destroy").inOrder();
 +    assertThat(MpvPlayer.isResponding()).isFalse();
++  }
++
++  @Test
++  public void viewComesWhileAFilmPlays_isToldOfThePictureInItsWindow() {
++    playVideo("first");
++
++    show();
++
++    verify(view).onRenderedFirstFrame();
++  }
++
++  @Test
++  public void viewComesWhileAFilmIsPaused_isToldOfThePictureInItsWindow() {
++    playVideo("first");
++    player.pause();
++    ShadowLooper.idleMainLooper();
++
++    show();
++
++    verify(view).onRenderedFirstFrame();
++  }
++
++  @Test
++  public void viewComesBackAfterTheFilmHasGoneToAnotherPlace_isToldOfThePictureInItsWindow() {
++    show();
++    playVideo("first");
++    verify(view).onRenderedFirstFrame();
++    clearInvocations(view);
++
++    player.removeListener(view);
++    player.clearVideoSurface();
++    FakeMpv.carryOutAll();
++    FakeMpv.onEventThread(() -> MPVLib.event(MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART));
++    show();
++
++    verify(view).onRenderedFirstFrame();
++  }
++
++  @Test
++  public void viewComesWhileAFilmBuffers_isToldOfThePictureInItsWindow() {
++    playVideo("first");
++    FakeMpv.onEventThread(() -> MPVLib.eventProperty("paused-for-cache", true));
++    assertThat(player.getPlaybackState()).isEqualTo(Player.STATE_BUFFERING);
++
++    show();
++
++    verify(view).onRenderedFirstFrame();
++  }
++
++  @Test
++  public void viewComesBeforeTheFilmPlays_isToldOnceItDoes() {
++    start("first");
++    show();
++
++    verify(view, never()).onRenderedFirstFrame();
++
++    playVideo("second");
++
++    verify(view).onRenderedFirstFrame();
++  }
++
++  @Test
++  public void viewComesWhileThereIsOnlySound_isToldOfNoPicture() {
++    playFilm("first");
++
++    show();
++
++    verify(view, never()).onRenderedFirstFrame();
++  }
++
++  /** What a view does that takes the player: it gives its window, and listens after that. */
++  private void show() {
++    Surface window = mock(Surface.class);
++    when(window.isValid()).thenReturn(true);
++    player.setVideoSurface(window);
++    player.addListener(view);
++    ShadowLooper.idleMainLooper();
++  }
++
++  private void playVideo(String name) {
++    FakeMpv.properties.put("track-list/count", 1);
++    FakeMpv.properties.put("track-list/0/type", "video");
++    FakeMpv.properties.put("track-list/0/id", 1);
++    FakeMpv.properties.put("track-list/0/selected", true);
++    playFilm(name);
++    FakeMpv.onEventThread(
++        () -> {
++          MPVLib.eventProperty("width", 1920L);
++          MPVLib.eventProperty("height", 1080L);
++        });
 +  }
 +
 +  private void playFilm(String name) {
@@ -68279,7 +68394,7 @@ index 0000000..91ac45d
 +  }
 +}
 diff --git a/libraries/ui/src/main/java/androidx/media3/ui/PlayerView.java b/libraries/ui/src/main/java/androidx/media3/ui/PlayerView.java
-index 0b1bdd6..3aeedcb 100644
+index 0b1bdd6..5214212 100644
 --- a/libraries/ui/src/main/java/androidx/media3/ui/PlayerView.java
 +++ b/libraries/ui/src/main/java/androidx/media3/ui/PlayerView.java
 @@ -35,8 +35,10 @@ import android.content.res.TypedArray;
@@ -68390,7 +68505,7 @@ index 0b1bdd6..3aeedcb 100644
      // Buffering view.
      bufferingView = findViewById(R.id.exo_buffering);
      if (bufferingView != null) {
-@@ -601,6 +624,66 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
+@@ -601,6 +624,76 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
      updateContentDescription();
    }
  
@@ -68452,12 +68567,22 @@ index 0b1bdd6..3aeedcb 100644
 +    if (oldSurfaceView != null) {
 +      contentFrame.removeView(oldSurfaceView);
 +    }
++    setMpvOsdPlayer(player);
++  }
++
++  /**
++   * Gives mpv a surface of its own for its OSD, unless the video is on a {@link TextureView}. The
++   * surface shows through a hole in the window, and the picture of a {@link TextureView} is in the
++   * window: the hole would leave nothing of it. Without the surface mpv draws its OSD into the video.
++   */
++  private void setMpvOsdPlayer(@Nullable Player player) {
++    mpvOsdSurfaceBridge.setPlayer(surfaceView instanceof TextureView ? null : player);
 +  }
 +
    /**
     * Switches the view targeted by a given {@link Player}.
     *
-@@ -653,6 +736,9 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
+@@ -653,6 +746,9 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
      }
  
      @Nullable Player oldPlayer = this.player;
@@ -68467,11 +68592,11 @@ index 0b1bdd6..3aeedcb 100644
      if (oldPlayer != null) {
        oldPlayer.removeListener(componentListener);
        if (oldPlayer.isCommandAvailable(COMMAND_SET_VIDEO_SURFACE)) {
-@@ -664,9 +750,11 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
+@@ -664,9 +760,11 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
        }
        clearImageOutput(oldPlayer);
      }
-+    mpvOsdSurfaceBridge.setPlayer(player);
++    setMpvOsdPlayer(player);
      if (subtitleView != null) {
        subtitleView.setCues(null);
      }
@@ -68479,7 +68604,7 @@ index 0b1bdd6..3aeedcb 100644
      this.player = player;
      if (useController()) {
        controller.setPlayer(player);
-@@ -719,6 +807,23 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
+@@ -719,6 +817,23 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
      }
    }
  
@@ -68503,7 +68628,7 @@ index 0b1bdd6..3aeedcb 100644
    @Override
    public void setVisibility(int visibility) {
      super.setVisibility(visibility);
-@@ -1407,6 +1512,22 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
+@@ -1407,6 +1522,22 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
      return overlayFrameLayout;
    }
  
@@ -68526,7 +68651,7 @@ index 0b1bdd6..3aeedcb 100644
    /**
     * Gets the {@link SubtitleView}.
     *
-@@ -1419,6 +1540,58 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
+@@ -1419,6 +1550,58 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
      return subtitleView;
    }
  
@@ -68585,7 +68710,7 @@ index 0b1bdd6..3aeedcb 100644
    @Override
    public boolean performClick() {
      toggleControllerVisibility();
-@@ -1475,6 +1648,23 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
+@@ -1475,6 +1658,23 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
      }
    }
  
@@ -69520,6 +69645,197 @@ index d023993..5272f2f 100644
    <item name="exo_progress_placeholder" type="id"/>
    <item name="exo_progress" type="id"/>
    <item name="exo_buffering" type="id"/>
+diff --git a/libraries/ui/src/test/java/androidx/media3/ui/PlayerViewMpvOsdSurfaceTest.java b/libraries/ui/src/test/java/androidx/media3/ui/PlayerViewMpvOsdSurfaceTest.java
+new file mode 100644
+index 0000000..6c67388
+--- /dev/null
++++ b/libraries/ui/src/test/java/androidx/media3/ui/PlayerViewMpvOsdSurfaceTest.java
+@@ -0,0 +1,185 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package androidx.media3.ui;
++
++import static com.google.common.truth.Truth.assertThat;
++
++import android.os.Looper;
++import android.view.SurfaceView;
++import android.view.TextureView;
++import android.view.ViewGroup;
++import androidx.annotation.Nullable;
++import androidx.media3.common.Player;
++import androidx.media3.common.SimpleBasePlayer;
++import androidx.test.core.app.ApplicationProvider;
++import androidx.test.ext.junit.runners.AndroidJUnit4;
++import com.google.common.collect.ImmutableList;
++import com.google.common.util.concurrent.Futures;
++import com.google.common.util.concurrent.ListenableFuture;
++import org.junit.Before;
++import org.junit.Test;
++import org.junit.runner.RunWith;
++
++/**
++ * Unit tests for the surface {@link PlayerView} gives mpv for its OSD. A {@link SurfaceView} shows
++ * through a hole in the window, which takes away what the window itself shows there: the video, where
++ * that is on a {@link TextureView}.
++ */
++@RunWith(AndroidJUnit4.class)
++public final class PlayerViewMpvOsdSurfaceTest {
++
++  private static final int RENDER_SURFACE = 0;
++  private static final int RENDER_TEXTURE = 1;
++
++  private PlayerView playerView;
++  private FakeMpvPlayer player;
++
++  @Before
++  public void setUp() {
++    playerView = new PlayerView(ApplicationProvider.getApplicationContext());
++    player = new FakeMpvPlayer();
++  }
++
++  @Test
++  public void setPlayer_withTextureView_putsNoSurfaceOverTheVideo() {
++    playerView.setRender(RENDER_TEXTURE);
++
++    playerView.setPlayer(player);
++
++    assertThat(player.videoOutput).isInstanceOf(TextureView.class);
++    assertThat(player.osdSurfaceView).isNull();
++    assertThat(getSurfaceViews()).isEmpty();
++  }
++
++  @Test
++  public void setPlayer_withSurfaceView_putsOsdSurfaceOverTheVideo() {
++    playerView.setRender(RENDER_SURFACE);
++
++    playerView.setPlayer(player);
++
++    assertThat(player.osdSurfaceView).isNotNull();
++    assertThat(getSurfaceViews())
++        .containsExactly(player.videoOutput, player.osdSurfaceView)
++        .inOrder();
++  }
++
++  @Test
++  public void setRender_toTextureViewWhilePlaying_takesOsdSurfaceAway() {
++    playerView.setRender(RENDER_SURFACE);
++    playerView.setPlayer(player);
++
++    playerView.setRender(RENDER_TEXTURE);
++
++    assertThat(player.videoOutput).isInstanceOf(TextureView.class);
++    assertThat(player.osdSurfaceView).isNull();
++    assertThat(getSurfaceViews()).isEmpty();
++  }
++
++  @Test
++  public void setRender_toSurfaceViewWhilePlaying_putsOsdSurfaceOverTheVideo() {
++    playerView.setRender(RENDER_TEXTURE);
++    playerView.setPlayer(player);
++
++    playerView.setRender(RENDER_SURFACE);
++
++    assertThat(player.osdSurfaceView).isNotNull();
++    assertThat(getSurfaceViews())
++        .containsExactly(player.videoOutput, player.osdSurfaceView)
++        .inOrder();
++  }
++
++  @Test
++  public void renewSurface_leavesOsdSurfaceAsItWas() {
++    playerView.setRender(RENDER_SURFACE);
++    playerView.setPlayer(player);
++    @Nullable SurfaceView osdSurfaceView = player.osdSurfaceView;
++
++    playerView.renewSurface();
++
++    assertThat(player.osdSurfaceView).isSameInstanceAs(osdSurfaceView);
++    assertThat(getSurfaceViews()).containsExactly(player.videoOutput, osdSurfaceView).inOrder();
++
++    playerView.setRender(RENDER_TEXTURE);
++    playerView.renewSurface();
++
++    assertThat(player.osdSurfaceView).isNull();
++    assertThat(getSurfaceViews()).isEmpty();
++  }
++
++  @Test
++  public void setPlayer_toNull_takesOsdSurfaceAway() {
++    playerView.setRender(RENDER_SURFACE);
++    playerView.setPlayer(player);
++
++    playerView.setPlayer(null);
++
++    assertThat(player.osdSurfaceView).isNull();
++    assertThat(getSurfaceViews()).containsExactly(playerView.getVideoSurfaceView());
++  }
++
++  private ImmutableList<SurfaceView> getSurfaceViews() {
++    ViewGroup contentFrame = playerView.findViewById(R.id.exo_content_frame);
++    ImmutableList.Builder<SurfaceView> surfaceViews = ImmutableList.builder();
++    for (int i = 0; i < contentFrame.getChildCount(); i++) {
++      if (contentFrame.getChildAt(i) instanceof SurfaceView) {
++        surfaceViews.add((SurfaceView) contentFrame.getChildAt(i));
++      }
++    }
++    return surfaceViews.build();
++  }
++
++  /** What {@link PlayerView} sees of mpv's player, which this module does not depend on. */
++  public static final class FakeMpvPlayer extends SimpleBasePlayer {
++
++    @Nullable private Object videoOutput;
++    @Nullable private SurfaceView osdSurfaceView;
++
++    private FakeMpvPlayer() {
++      super(Looper.getMainLooper());
++    }
++
++    public void setOsdSurfaceView(SurfaceView surfaceView) {
++      osdSurfaceView = surfaceView;
++    }
++
++    public void clearOsdSurfaceView(@Nullable SurfaceView surfaceView) {
++      if (surfaceView == null || surfaceView == osdSurfaceView) {
++        osdSurfaceView = null;
++      }
++    }
++
++    @Override
++    protected State getState() {
++      return new State.Builder()
++          .setAvailableCommands(new Player.Commands.Builder().addAllCommands().build())
++          .build();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleSetVideoOutput(Object videoOutput) {
++      this.videoOutput = videoOutput;
++      return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleClearVideoOutput(@Nullable Object videoOutput) {
++      if (videoOutput == null || videoOutput == this.videoOutput) {
++        this.videoOutput = null;
++      }
++      return Futures.immediateVoidFuture();
++    }
++  }
++}
 diff --git a/libraries/ui_danmaku/build.gradle.kts b/libraries/ui_danmaku/build.gradle.kts
 new file mode 100644
 index 0000000..c5f06b7
