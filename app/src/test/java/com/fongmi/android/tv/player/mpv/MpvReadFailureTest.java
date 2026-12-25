@@ -22,7 +22,7 @@ public class MpvReadFailureTest {
 
     @Test
     public void onlyAnErrorOfTheReaderCounts() {
-        MpvClient client = new MpvClient();
+        MpvClient client = new MpvClient(Thread.currentThread());
         client.logMessage("curl", WARN, "Transferred a partial file, retrying (#1) from 3145728");
         client.logMessage("ffmpeg/video", ERROR, "hevc_mediacodec: MediaCodec failed to start");
         assertFalse(client.hasReadFailure());

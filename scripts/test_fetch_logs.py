@@ -74,3 +74,11 @@ class RetraceInputTest(unittest.TestCase):
         self.assertEqual(fetch_logs.expand(anr),
                          "# 2026-12-21T01:00:00.000Z ANR\nkind=Input_dispatching_timed_out state=Blocked\n\tat a.b(r8-map-id-1:3)\n"
                          "waits=com.example.Store\nholder=Native\n\tat c.d(r8-map-id-1:4)\n")
+        # After 3.8.0: what MPV's own threads were doing follows (user 2026-12-24).
+        mpv = ("2026-12-24T01:00:00.000Z\tanr_trace\tkind=Input_dispatching_timed_out state=Native at a.b(r8-map-id-1:3)"
+               " | mpv Thread-18=Native native=libc.so!syscall;libmpv.so+1a2b3c at android.media.MediaCodec.native_stop(Native method)"
+               " | mpv curl=S native=libc.so!__ppoll")
+        self.assertEqual(fetch_logs.expand(mpv),
+                         "# 2026-12-24T01:00:00.000Z ANR\nkind=Input_dispatching_timed_out state=Native\n\tat a.b(r8-map-id-1:3)\n"
+                         "mpv Thread-18=Native native=libc.so!syscall;libmpv.so+1a2b3c\n\tat android.media.MediaCodec.native_stop(Native method)\n"
+                         "mpv curl=S native=libc.so!__ppoll\n")

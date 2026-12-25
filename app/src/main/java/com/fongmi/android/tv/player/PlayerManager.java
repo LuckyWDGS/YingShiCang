@@ -39,6 +39,7 @@ import com.fongmi.android.tv.player.media.MediaItemFactory;
 import com.fongmi.android.tv.player.parse.ParseJob;
 import com.fongmi.android.tv.player.track.TrackUtil;
 import com.fongmi.android.tv.player.track.TrackSelectionState;
+import com.fongmi.android.tv.player.mpv.MpvHang;
 import com.fongmi.android.tv.player.mpv.MpvPlayerEngine;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
@@ -76,6 +77,8 @@ public class PlayerManager implements ParseCallback {
     /** Timeout used by the current prepare, including an engine fallback. */
     private long playbackTimeoutMs;
     private boolean danmakuEnabled;
+    // The film has been started and not been stopped since.
+    private boolean started;
     // The error being reported came from the source's own local server (SourceRefusal).
     private boolean sourceRefused;
     private final TrackSelectionState trackSelection = new TrackSelectionState();
@@ -97,7 +100,7 @@ public class PlayerManager implements ParseCallback {
         this.danmakuConfig = DanmakuSetting.getConfig();
         this.danmakuEnabled = DanmakuSetting.isShow();
         this.player = engine.getPlayer();
-        engine.setRenderFailureHandler(this::fallbackFromGpuNext);
+        watchEngine();
     }
 
     public void release() {
@@ -120,8 +123,13 @@ public class PlayerManager implements ParseCallback {
 
     private void setPlayer(Player player) {
         this.player = player;
-        if (engine != null) engine.setRenderFailureHandler(this::fallbackFromGpuNext);
+        if (engine != null) watchEngine();
         callback.onPlayerRebuild(player);
+    }
+
+    private void watchEngine() {
+        engine.setRenderFailureHandler(this::fallbackFromGpuNext);
+        engine.setResponseFailureHandler(this::fallbackFromMpv);
     }
 
     public Tracks getCurrentTracks() {
@@ -315,7 +323,9 @@ public class PlayerManager implements ParseCallback {
         fallbackSelection.onManualSelection(spec);
         softwareHevcFallbackSpec = null;
         PlayerSetting.putEngine(targetEngine);
-        if (isEmpty() || PlayerEngineFactory.matches(engine, spec)) return;
+        if (isEmpty()) return;
+        if (PlayerEngineFactory.isMpvMissed(spec)) MpvHang.tell();
+        if (PlayerEngineFactory.matches(engine, spec)) return;
         PlaybackSnapshot snapshot = PlaybackSnapshot.capture(player);
         startCurrent(snapshot.positionMs());
         snapshot.restore(player);
@@ -454,6 +464,7 @@ public class PlayerManager implements ParseCallback {
         // an error for a player that was deliberately stopped (or for the next
         // item that is prepared immediately afterwards).
         App.removeCallbacks(runnable);
+        started = false;
         health.finish();
         if (engine != null) engine.stop();
         stopParse();
@@ -509,6 +520,7 @@ public class PlayerManager implements ParseCallback {
 
     public void clear() {
         App.removeCallbacks(runnable);
+        started = false;
         spec = null;
         softwareHevcFallbackSpec = null;
         fallbackSelection.clear();
@@ -596,7 +608,7 @@ public class PlayerManager implements ParseCallback {
     private void ensureEngine(PlaySpec spec) {
         // Keep the temporary fallback across subtitle/format restarts of the
         // same resource even when the persisted preference remains EXO.
-        if (softwareHevcFallbackSpec == spec && engine != null && engine.getType() == PlayerEngine.Type.MPV) return;
+        if (softwareHevcFallbackSpec == spec && isMpvEngine() && MpvPlayerEngine.isResponding()) return;
         if (PlayerEngineFactory.matches(engine, spec)) return;
         PlayerEngine old = engine;
         Player oldPlayer = player;
@@ -651,9 +663,6 @@ public class PlayerManager implements ParseCallback {
      */
     private void fallbackFromGpuNext() {
         if (spec == null || engine == null || !engine.usesGpuNext() || !currentMediaMatchesSpec()) return;
-        PlayerEngine oldEngine = engine;
-        Player playerBeforeSwap = player;
-        PlaybackSnapshot snapshot = PlaybackSnapshot.capture(playerBeforeSwap);
         PlayerEngine replacement;
         try {
             replacement = PlayerEngineFactory.createMpvWithoutGpuNext(decode, listener);
@@ -661,7 +670,42 @@ public class PlayerManager implements ParseCallback {
             DiagnosticLog.write(App.get(), "playback_engine_fallback", "from=gpu-next to=gpu reason=render_failed result=create_failed");
             return;
         }
-        playerBeforeSwap.removeListener(listener);
+        boolean switched = playOnWith(replacement, PlaybackSnapshot.capture(player));
+        if (switched) Notify.show(R.string.player_gpu_next_fallback);
+        DiagnosticLog.write(App.get(), "playback_engine_fallback", "from=gpu-next to=gpu reason=render_failed result=" + (switched ? "switched" : "start_failed"));
+    }
+
+    /**
+     * MPV has left something undone for seconds: something in it hangs, and nobody knows for how long (two TVs, 2026-12).
+     * The film goes on with Exo from where MPV had come to, and the next ones start there until MPV answers again; the
+     * setting is not changed (user 2026-12-24).
+     */
+    private void fallbackFromMpv(String waitingFor, long positionMs) {
+        MpvHang.log(waitingFor);
+        // Nothing to go on with once the film has been stopped, has ended or has failed: the next one starts with Exo.
+        if (!started || !currentMediaMatchesSpec() || player.getPlaybackState() == Player.STATE_ENDED || player.getPlayerError() != null) return;
+        PlayerEngine replacement;
+        try {
+            replacement = PlayerEngineFactory.create(decode, PlayerEngine.Type.EXO, listener);
+        } catch (Throwable ignored) {
+            DiagnosticLog.write(App.get(), "playback_engine_fallback", "from=mpv to=exo reason=not_responding result=create_failed");
+            return;
+        }
+        // A live channel, and a film MPV has not begun yet, start where they start by themselves.
+        long startPositionMs = positionMs == 0 || player.isCurrentMediaItemLive() ? C.TIME_UNSET : positionMs;
+        boolean switched = playOnWith(replacement, PlaybackSnapshot.capture(player).at(startPositionMs));
+        if (switched) MpvHang.tellOnce();
+        DiagnosticLog.write(App.get(), "playback_engine_fallback", "from=mpv to=exo reason=not_responding result=" + (switched ? "switched" : "start_failed"));
+    }
+
+    /**
+     * Goes on with the current film on another engine, which starts a session of its own: neither a preload request nor
+     * the track choices already made carry over. The engine before is kept when that fails.
+     */
+    private boolean playOnWith(PlayerEngine replacement, PlaybackSnapshot snapshot) {
+        PlayerEngine oldEngine = engine;
+        Player oldPlayer = player;
+        oldPlayer.removeListener(listener);
         pendingPreload = null;
         trackSelection.reset();
         engine = replacement;
@@ -671,17 +715,15 @@ public class PlayerManager implements ParseCallback {
             snapshot.restore(player);
             oldEngine.release();
             notifyDanmakuSourceChanged();
-            App.removeCallbacks(runnable);
             App.post(runnable, playbackTimeoutMs);
             callback.onPrepare();
-            Notify.show(R.string.player_gpu_next_fallback);
-            DiagnosticLog.write(App.get(), "playback_engine_fallback", "from=gpu-next to=gpu reason=render_failed result=switched");
+            return true;
         } catch (Throwable ignored) {
             replacement.release();
             engine = oldEngine;
-            playerBeforeSwap.addListener(listener);
-            setPlayer(playerBeforeSwap);
-            DiagnosticLog.write(App.get(), "playback_engine_fallback", "from=gpu-next to=gpu reason=render_failed result=start_failed");
+            oldPlayer.addListener(listener);
+            setPlayer(oldPlayer);
+            return false;
         }
     }
 
@@ -696,15 +738,12 @@ public class PlayerManager implements ParseCallback {
         // runtime.  On x86/Houdini the ARM binary can appear loadable but is
         // unsafe for the shader path; avoid touching it at all on that host.
         if (!SoftwareHevcFallback.isArmRuntime(Build.SUPPORTED_ABIS)) return false;
-        if (!SoftwareHevcFallback.isAllowed(MpvPlayerEngine.isAvailable(), spec.getDrm() != null,
+        if (!SoftwareHevcFallback.isAllowed(MpvPlayerEngine.isAvailable() && MpvPlayerEngine.isResponding(), spec.getDrm() != null,
                 UrlUtil.scheme(spec.getUrl()))) return false;
 
         // Mark before creating the replacement.  A failed replacement must not
         // loop back into Exo on the next READY callback.
         softwareHevcFallbackSpec = spec;
-        PlayerEngine oldEngine = engine;
-        Player playerBeforeSwap = player;
-        PlaybackSnapshot snapshot = PlaybackSnapshot.capture(playerBeforeSwap);
         PlayerEngine replacement;
         try {
             replacement = PlayerEngineFactory.create(decode, PlayerEngine.Type.MPV, listener);
@@ -716,35 +755,15 @@ public class PlayerManager implements ParseCallback {
             return false;
         }
 
-        playerBeforeSwap.removeListener(listener);
-        // The fallback starts a fresh session on the replacement engine. Do not
-        // carry Exo's preload request or one-time track initialization state
-        // into that session.
-        pendingPreload = null;
-        trackSelection.reset();
-        engine = replacement;
-        setPlayer(replacement.getPlayer());
-        try {
-            replacement.start(spec, snapshot.positionMs());
-            snapshot.restore(player);
-            oldEngine.release();
-            notifyDanmakuSourceChanged();
-            App.post(runnable, playbackTimeoutMs);
-            callback.onPrepare();
+        if (playOnWith(replacement, PlaybackSnapshot.capture(player))) {
             DiagnosticLog.write(App.get(), "playback_engine_fallback", "from=exo to=mpv reason=software_hevc_4k result=switched");
             return true;
-        } catch (Throwable ignored) {
-            replacement.release();
-            engine = oldEngine;
-            player = playerBeforeSwap;
-            playerBeforeSwap.addListener(listener);
-            setPlayer(playerBeforeSwap);
-            // Do not permanently blacklist the resource when MPV failed before
-            // it produced a usable player.  The next explicit retry may succeed.
-            softwareHevcFallbackSpec = null;
-            DiagnosticLog.write(App.get(), "playback_engine_fallback", "target=mpv result=start_failed");
-            return false;
         }
+        // Do not permanently blacklist the resource when MPV failed before
+        // it produced a usable player.  The next explicit retry may succeed.
+        softwareHevcFallbackSpec = null;
+        DiagnosticLog.write(App.get(), "playback_engine_fallback", "target=mpv result=start_failed");
+        return false;
     }
 
     public void parse(String key, Result result, boolean useParse, MediaMetadata metadata) {
@@ -796,9 +815,12 @@ public class PlayerManager implements ParseCallback {
         pendingPreload = null;
         trackSelection.reset();
         engine.start(spec, startPositionMs);
+        started = true;
         notifyDanmakuSourceChanged();
         App.post(runnable, timeout);
         callback.onPrepare();
+        if (isMpvEngine()) MpvHang.over();
+        else if (PlayerEngineFactory.isMpvMissed(spec)) MpvHang.onFilmLeftToExo();
     }
 
     private void startCurrent() {
@@ -917,6 +939,10 @@ public class PlayerManager implements ParseCallback {
             long audioOffsetMs = player.isCommandAvailable(Player.COMMAND_GET_AUDIO_OFFSET) ? player.getAudioOffsetMs() : C.TIME_UNSET;
             long textOffsetMs = player.isCommandAvailable(Player.COMMAND_GET_TEXT_OFFSET) ? player.getTextOffsetMs() : C.TIME_UNSET;
             return new PlaybackSnapshot(player.getCurrentPosition(), player.getPlayWhenReady(), player.getPlaybackParameters(), player.getRepeatMode(), volume, audioOffsetMs, textOffsetMs);
+        }
+
+        private PlaybackSnapshot at(long positionMs) {
+            return new PlaybackSnapshot(positionMs, playWhenReady, playbackParameters, repeatMode, volume, audioOffsetMs, textOffsetMs);
         }
 
         private void restore(Player player) {

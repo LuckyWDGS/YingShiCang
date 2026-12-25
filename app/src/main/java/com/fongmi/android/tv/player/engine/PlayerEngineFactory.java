@@ -37,6 +37,11 @@ public final class PlayerEngineFactory {
         return engine != null && engine.getType() == resolve(spec);
     }
 
+    /** Whether a film is left to Exo only because MPV hangs. */
+    public static boolean isMpvMissed(PlaySpec spec) {
+        return !requiresExo(spec) && isMpvChosen() && !MpvPlayerEngine.isResponding();
+    }
+
     private static PlayerEngine.Type resolve(PlaySpec spec) {
         if (requiresExo(spec)) return EXO;
         if (!isMpvReady()) return EXO;
@@ -52,6 +57,10 @@ public final class PlayerEngineFactory {
     }
 
     private static boolean isMpvReady() {
+        return isMpvChosen() && MpvPlayerEngine.isResponding();
+    }
+
+    private static boolean isMpvChosen() {
         return PlayerSetting.isMpv() && MpvPlayerEngine.isAvailable();
     }
 }
