@@ -377,6 +377,7 @@
     <string name="config_paused_reload">重新加载</string>
     <string name="config_paused_change">更换配置</string>
     <string name="config_paused_later">暂不加载</string>
+    <string name="player_mpv_not_responding">MPV 没有反应，先用 Exo 播放</string>
     <string name="player_gpu_next_fallback">gpu-next 渲染失败，已改用普通渲染</string>
     <string name="error_play_network">网络连接失败</string>
     <string name="error_play_http">服务器返回错误（HTTP %1$d）</string>

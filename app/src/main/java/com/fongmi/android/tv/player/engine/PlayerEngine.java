@@ -39,6 +39,13 @@ public interface PlayerEngine {
     default void setRenderFailureHandler(Runnable handler) {
     }
 
+    /**
+     * Called on the main thread when the engine has left something undone for seconds and may never go on. Only MPV
+     * reports it, whose own threads can hang in a decoder or a window; PlayerManager then goes on with Exo.
+     */
+    default void setResponseFailureHandler(ResponseFailureHandler handler) {
+    }
+
     /** Whether this engine renders with MPV's gpu-next output. */
     default boolean usesGpuNext() {
         return false;
@@ -73,6 +80,12 @@ public interface PlayerEngine {
     String getErrorMessage(PlaybackException e);
 
     ErrorAction handleError(PlaybackException e);
+
+    interface ResponseFailureHandler {
+
+        /** What the engine was last told to do in vain, and where the film was when it was last heard of. */
+        void onNotResponding(String waitingFor, long positionMs);
+    }
 
     enum ErrorAction {
         RECOVERED,

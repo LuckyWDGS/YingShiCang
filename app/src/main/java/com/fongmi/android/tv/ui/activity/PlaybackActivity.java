@@ -22,6 +22,7 @@ import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm;
+import androidx.media3.mpvplayer.MpvPlayer;
 import androidx.media3.session.MediaController;
 import androidx.media3.session.SessionToken;
 import androidx.media3.ui.PlayerSeekView;
@@ -450,12 +451,20 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     }
 
     private void detachPlayerView() {
-        getPlayerView().setPlayer(null);
+        setViewPlayer(null);
     }
 
     private void syncPlayerView(Player player) {
-        getPlayerView().setPlayer(player);
+        setViewPlayer(player);
         syncDanmakuSource();
+    }
+
+    /** An MPV that hangs keeps the window it had, and no other player can draw on that one: the view gets a new one. */
+    private void setViewPlayer(@Nullable Player player) {
+        PlayerView playerView = getPlayerView();
+        Player before = playerView.getPlayer();
+        playerView.setPlayer(player);
+        if (before != player && before instanceof MpvPlayer && !MpvPlayer.isResponding()) playerView.renewSurface();
     }
 
     private void configurePlayerView() {

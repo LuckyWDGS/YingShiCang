@@ -71,6 +71,43 @@ public class AnrTraceSummaryTest {
     }
 
     @Test
+    public void mpvsThreadsSayWhereTheyStand() throws Exception {
+        String lib = "/data/app/~~a1/com.yingshicang.player-b2/lib/arm64/";
+        String trace = HEADER
+                + "\"main\" prio=5 tid=1 Native\n"
+                + "  at is.xyz.mpv.MPVLib.getPropertyBoolean(Native method)\n"
+                + "\n"
+                + "\"OkHttp https://example.com/secret?token=1\" prio=5 tid=23 Native\n"
+                + "  native: #00 pc 000000000009d4d8  /apex/com.android.runtime/lib64/bionic/libc.so (__ppoll+8) (BuildId: 01234)\n"
+                + "\n"
+                + "\"Thread-18\" prio=5 tid=88 Native\n"
+                + "  | group=\"main\" sCount=1 ucsCount=0 flags=1 obj=0x12c0 self=0xb4\n"
+                + "  | state=S schedstat=( 1 2 3 ) utm=1 stm=1 core=2 HZ=100\n"
+                + "  native: #00 pc 000000000004b1ac  /apex/com.android.runtime/lib64/bionic/libc.so (syscall+28) (BuildId: 01234)\n"
+                + "  native: #01 pc 00000000001a2b3c  " + lib + "libmpv.so (BuildId: 9abc)\n"
+                + "  at android.media.MediaCodec.native_stop(Native method)\n"
+                + "  at android.media.MediaCodec.stop(MediaCodec.java:2345)\n"
+                + "\n"
+                + "\"Thread-31\" prio=5 tid=90 Waiting\n"
+                + "  at java.lang.Object.wait(Native method)\n"
+                + "  at java.lang.Thread.run(Thread.java:1012)\n"
+                + "\n"
+                + "\"curl\" prio=5 (not attached)\n"
+                + "  | sysTid=15099 nice=0 cgrp=top-app\n"
+                + "  | state=D schedstat=( 1 2 3 ) utm=1 stm=1 core=2 HZ=100\n"
+                + "  native: #00 pc 000000000009d4d8  /apex/com.android.runtime/lib64/bionic/libc.so (__ppoll+8) (BuildId: 01234)\n"
+                + "  native: #01 pc 0000000000fedcba  " + lib + "libmpv.so (BuildId: 9abc)\n"
+                + "\n"
+                + "\"lua/console\" prio=5 (not attached)\n"
+                + "  | state=S schedstat=( 1 2 3 ) utm=1 stm=1 core=2 HZ=100\n"
+                + "  native: #00 pc 0000000000fedcba  " + lib + "libmpv.so (BuildId: 9abc)\n";
+        assertEquals("kind=Input_dispatching_timed_out state=Native at is.xyz.mpv.MPVLib.getPropertyBoolean(Native method)"
+                        + " | mpv Thread-18=Native native=libc.so!syscall;libmpv.so+1a2b3c at android.media.MediaCodec.native_stop(Native method) at android.media.MediaCodec.stop(MediaCodec.java:2345)"
+                        + " | mpv curl=D native=libc.so!__ppoll;libmpv.so+fedcba",
+                summarize(trace));
+    }
+
+    @Test
     public void framesAreBoundedAndATraceWithoutMainSaysNothing() throws Exception {
         StringBuilder deep = new StringBuilder("\"main\" prio=5 tid=1 Runnable\n");
         for (int i = 0; i < 40; i++) deep.append("  at a.B.f").append(i).append("(B.java:").append(i).append(")\n");

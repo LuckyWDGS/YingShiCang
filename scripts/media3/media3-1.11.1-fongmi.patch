@@ -48329,10 +48329,10 @@ index 0000000..2dd0a8b
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/MpvPlayer.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/MpvPlayer.java
 new file mode 100644
-index 0000000..773b156
+index 0000000..829401f
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/MpvPlayer.java
-@@ -0,0 +1,906 @@
+@@ -0,0 +1,974 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -48385,15 +48385,16 @@ index 0000000..773b156
 +import androidx.media3.mpvplayer.media.MpvArtworkLoader;
 +import androidx.media3.mpvplayer.media.MpvChapterController;
 +import androidx.media3.mpvplayer.media.MpvEditionController;
-+import androidx.media3.mpvplayer.media.MpvEndFileGuard;
 +import androidx.media3.mpvplayer.media.MpvMediaLoader;
 +import androidx.media3.mpvplayer.media.MpvPlaylist;
 +import androidx.media3.mpvplayer.media.MpvSubtitleController;
 +import androidx.media3.mpvplayer.media.MpvTimelineController;
 +import androidx.media3.mpvplayer.nativebridge.MpvCommandDispatcher;
++import androidx.media3.mpvplayer.nativebridge.MpvLoadGeneration;
 +import androidx.media3.mpvplayer.nativebridge.MpvNativeLifecycle;
 +import androidx.media3.mpvplayer.nativebridge.MpvPlaybackErrorFactory;
 +import androidx.media3.mpvplayer.nativebridge.MpvPlaybackProperties;
++import androidx.media3.mpvplayer.nativebridge.MpvResponseWatch;
 +import androidx.media3.mpvplayer.options.MpvOptions;
 +import androidx.media3.mpvplayer.seek.MpvSeekController;
 +import androidx.media3.mpvplayer.trackselection.MpvTrackController;
@@ -48458,6 +48459,8 @@ index 0000000..773b156
 +  private final MpvPlaylist playlist;
 +  private final Handler handler;
 +  private final MpvNativeLifecycle nativeLifecycle;
++  private final MpvResponseWatch responseWatch;
++  private final MpvLoadGeneration loadGeneration;
 +  private final MpvPlaybackErrorFactory errorFactory;
 +  private final MpvOptions options;
 +  private final MpvPlaybackProperties playbackProperties;
@@ -48472,7 +48475,6 @@ index 0000000..773b156
 +  private final MpvPlaybackPropertyUpdater propertyUpdater;
 +  private final MpvVideoState videoState;
 +  private final MpvVideoTrackEnableGate videoTrackEnableGate;
-+  private final MpvEndFileGuard endFileGuard;
 +  private final MpvChapterController chapterController;
 +  private final MpvEditionController editionController;
 +  private final MpvSubtitleController subtitleController;
@@ -48483,6 +48485,8 @@ index 0000000..773b156
 +  private final MpvSeekController seekController;
 +  private @C.DecodeMode int decode;
 +  @Nullable private AudioOutputListener audioOutputListener;
++  @Nullable private VideoOutputListener videoOutputListener;
++  @Nullable private ResponseListener responseListener;
 +  private boolean handlingPlayerCommand;
 +
 +  private MpvPlayer(
@@ -48505,7 +48509,6 @@ index 0000000..773b156
 +    this.playbackEventState = components.playbackEventState;
 +    this.videoState = components.videoState;
 +    this.videoTrackEnableGate = components.videoTrackEnableGate;
-+    this.endFileGuard = components.endFileGuard;
 +    this.chapterController = components.chapterController;
 +    this.editionController = components.editionController;
 +    this.playlist = components.playlist;
@@ -48516,12 +48519,37 @@ index 0000000..773b156
 +    this.propertyUpdater = components.propertyUpdater;
 +    this.seekController = components.seekController;
 +    this.nativeLifecycle = components.nativeLifecycle;
++    this.responseWatch = components.responseWatch;
++    this.loadGeneration = components.loadGeneration;
 +    this.stateBuilder = components.stateBuilder;
 +    this.decode = decode;
 +  }
 +
 +  public static boolean isAvailable() {
 +    return MpvLibrary.isAvailable();
++  }
++
++  /**
++   * Returns whether mpv can be expected to play what it is given. All players share it: while it
++   * hangs, in a decoder or a window of a film that has long been stopped for instance, no film can
++   * be played with it. It may answer again later.
++   */
++  public static boolean isResponding() {
++    return MpvNativeLifecycle.isMpvAnswering();
++  }
++
++  /** Sets what is told that mpv has not answered for several seconds. */
++  public void setResponseListener(@Nullable ResponseListener listener) {
++    verifyApplicationThread();
++    if (!playerInfo.isReleased()) {
++      responseListener = listener;
++    }
++  }
++
++  /** Returns whether mpv has said by now if it can seek in the current item. */
++  public boolean isSeekableKnown() {
++    verifyApplicationThread();
++    return playbackState.isSeekableKnown();
 +  }
 +
 +  public void setDecode(@C.DecodeMode int decode) {
@@ -48672,6 +48700,13 @@ index 0000000..773b156
 +    }
 +  }
 +
++  public void setVideoOutputListener(@Nullable VideoOutputListener listener) {
++    verifyApplicationThread();
++    if (!playerInfo.isReleased()) {
++      videoOutputListener = listener;
++    }
++  }
++
 +  public int getAudioChannelCount() {
 +    verifyApplicationThread();
 +    if (playerInfo.isReleased()) {
@@ -48749,6 +48784,9 @@ index 0000000..773b156
 +          errorFactory.create("No media item", null, PlaybackException.ERROR_CODE_BAD_VALUE));
 +    }
 +    if (!nativeLifecycle.ensureInitialized()) {
++      if (nativeLifecycle.isWaitingForSession()) {
++        responseWatch.start();
++      }
 +      return COMPLETED;
 +    }
 +    loadCurrent(item, playbackState.getPositionMs());
@@ -48825,6 +48863,8 @@ index 0000000..773b156
 +            return COMPLETED;
 +          }
 +          audioOutputListener = null;
++          videoOutputListener = null;
++          responseListener = null;
 +          artworkLoader.release();
 +          handler.removeCallbacksAndMessages(null);
 +          resetSeekState();
@@ -48962,15 +49002,28 @@ index 0000000..773b156
 +    effectController.onAudioOutputChanged();
 +  }
 +
++  void onVideoOutputChanged() {
++    @Nullable VideoOutputListener listener = videoOutputListener;
++    if (listener != null) {
++      listener.onVideoOutputChanged();
++    }
++  }
++
++  void onNotResponding(String waitingFor) {
++    @Nullable ResponseListener listener = responseListener;
++    if (listener != null) {
++      listener.onNotResponding(waitingFor, playbackState.getPositionMs());
++    }
++  }
++
 +  void handleUnexpectedNativeShutdown() {
 +    fail(errorFactory.createUnexpectedShutdown());
 +  }
 +
 +  boolean stopActiveFile() {
-+    if (hasActiveMpvFile()) {
-+      expectProgrammaticEndFile();
++    if (playbackState.isFileGiven()) {
++      loadGeneration.onStopRequested();
 +      if (!stopMpv()) {
-+        endFileGuard.cancelExpected();
 +        fail(errorFactory.createCommandFailure("stop"));
 +        return false;
 +      }
@@ -48982,16 +49035,7 @@ index 0000000..773b156
 +  }
 +
 +  boolean hasActiveMpvFile() {
-+    if (!nativeLifecycle.isInitialized()) {
-+      return false;
-+    }
-+    return playbackProperties.hasActiveFile(playbackState.hasActiveFile(/* initialized= */ true));
-+  }
-+
-+  void expectProgrammaticEndFile() {
-+    if (nativeLifecycle.isInitialized()) {
-+      endFileGuard.expect();
-+    }
++    return playbackState.hasActiveFile(nativeLifecycle.isInitialized());
 +  }
 +
 +  void resetSeekState() {
@@ -49001,7 +49045,6 @@ index 0000000..773b156
 +  ListenableFuture<?> fail(PlaybackException error) {
 +    playerInfo.setPlayerError(error);
 +    playbackState.fail();
-+    endFileGuard.clear();
 +    resetSeekState();
 +    clearTransitionFlags();
 +    releaseAudioFocus();
@@ -49020,6 +49063,8 @@ index 0000000..773b156
 +
 +  void resetCurrentMediaState() {
 +    clearTransitionFlags();
++    playbackEventState.setPausedForCache(false);
++    playbackProperties.setAudioOutput(MpvPlaybackProperties.AudioOutput.NONE);
 +    chapterController.clear();
 +    editionController.clear();
 +    trackController.clear();
@@ -49197,6 +49242,29 @@ index 0000000..773b156
 +    void onAudioOutputChanged();
 +  }
 +
++  /**
++   * Is told that another video output is in use, or none, which the support for video effects
++   * depends on.
++   */
++  public interface VideoOutputListener {
++
++    void onVideoOutputChanged();
++  }
++
++  /** Is told that mpv does not answer. */
++  public interface ResponseListener {
++
++    /**
++     * Called when mpv has left something undone for several seconds. It answers within moments as a
++     * rule, however slow the network is, but nothing is known of whether and when it will go on.
++     *
++     * @param waitingFor What it has been told to do, such as {@code command:stop}.
++     * @param positionMs Where it was in the current item when it was last heard of, or where it was
++     *     to go since. The player's own position runs on meanwhile.
++     */
++    void onNotResponding(String waitingFor, long positionMs);
++  }
++
 +  public static final class Builder {
 +
 +    private final Context context;
@@ -49241,10 +49309,10 @@ index 0000000..773b156
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/MpvPlayerComponents.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/MpvPlayerComponents.java
 new file mode 100644
-index 0000000..122002f
+index 0000000..74dece0
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/MpvPlayerComponents.java
-@@ -0,0 +1,218 @@
+@@ -0,0 +1,226 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -49275,7 +49343,6 @@ index 0000000..122002f
 +import androidx.media3.mpvplayer.media.MpvArtworkLoader;
 +import androidx.media3.mpvplayer.media.MpvChapterController;
 +import androidx.media3.mpvplayer.media.MpvEditionController;
-+import androidx.media3.mpvplayer.media.MpvEndFileGuard;
 +import androidx.media3.mpvplayer.media.MpvMediaLoader;
 +import androidx.media3.mpvplayer.media.MpvMediaMetadata;
 +import androidx.media3.mpvplayer.media.MpvPlaybackNavigator;
@@ -49291,6 +49358,7 @@ index 0000000..122002f
 +import androidx.media3.mpvplayer.nativebridge.MpvPlaybackErrorFactory;
 +import androidx.media3.mpvplayer.nativebridge.MpvPlaybackProperties;
 +import androidx.media3.mpvplayer.nativebridge.MpvPropertyAccessor;
++import androidx.media3.mpvplayer.nativebridge.MpvResponseWatch;
 +import androidx.media3.mpvplayer.options.MpvOptions;
 +import androidx.media3.mpvplayer.seek.MpvSeekController;
 +import androidx.media3.mpvplayer.trackselection.MpvTrackController;
@@ -49313,7 +49381,6 @@ index 0000000..122002f
 +  final MpvPlaybackEventState playbackEventState;
 +  final MpvVideoState videoState;
 +  final MpvVideoTrackEnableGate videoTrackEnableGate;
-+  final MpvEndFileGuard endFileGuard;
 +  final MpvChapterController chapterController;
 +  final MpvEditionController editionController;
 +  final MpvPlaylist playlist;
@@ -49324,12 +49391,14 @@ index 0000000..122002f
 +  final MpvPlaybackPropertyUpdater propertyUpdater;
 +  final MpvSeekController seekController;
 +  final MpvNativeLifecycle nativeLifecycle;
++  final MpvResponseWatch responseWatch;
++  final MpvLoadGeneration loadGeneration;
 +  final MpvStateBuilder stateBuilder;
 +
 +  private MpvPlayerComponents(
 +      Context applicationContext, MpvPlayer player, MpvPlayerConfig config, Handler handler) {
-+    MpvClient client = new MpvClient();
-+    MpvLoadGeneration loadGeneration = new MpvLoadGeneration();
++    MpvClient client = new MpvClient(handler.getLooper().getThread());
++    this.loadGeneration = new MpvLoadGeneration();
 +    MpvNativeState nativeState = new MpvNativeState();
 +    this.options = new MpvOptions(applicationContext, config);
 +    MpvPropertyAccessor properties = new MpvPropertyAccessor(client, nativeState);
@@ -49355,7 +49424,6 @@ index 0000000..122002f
 +    this.videoTrackEnableGate =
 +        new MpvVideoTrackEnableGate(
 +            playbackState, trackController, videoState, player::invalidatePlayerState);
-+    this.endFileGuard = new MpvEndFileGuard();
 +    this.chapterController = new MpvChapterController(properties);
 +    this.editionController = new MpvEditionController(properties);
 +    this.playlist = new MpvPlaylist();
@@ -49395,21 +49463,25 @@ index 0000000..122002f
 +            MpvPlayerHosts.timelineHost(player, playerInfo));
 +    this.propertyUpdater =
 +        new MpvPlaybackPropertyUpdater(
-+            properties, playbackState, videoState, videoTrackEnableGate);
++            properties, playbackProperties, playbackState, videoState, videoTrackEnableGate);
 +    this.seekController =
 +        new MpvSeekController(
 +            playbackState,
 +            commandDispatcher,
-+            properties,
 +            MpvPlayerHosts.seekHost(
-+                player, nativeState, playerInfo, playbackEventState, playlist, propertyUpdater));
++                player,
++                nativeState,
++                playbackState,
++                playerInfo,
++                playbackEventState,
++                playlist,
++                propertyUpdater));
 +    MpvPlaybackEventHandler playbackEventHandler =
 +        new MpvPlaybackEventHandler(
 +            playbackEventState,
 +            playlist,
 +            playbackNavigator,
 +            playbackState,
-+            endFileGuard,
 +            chapterController,
 +            editionController,
 +            subtitleController,
@@ -49426,7 +49498,7 @@ index 0000000..122002f
 +        new MpvEventAdapter(
 +            playbackEventHandler,
 +            playbackEventHandler.propertyEventHost(),
-+            client::onCommandReply,
++            MpvPlayerHosts.commandReplyListener(client),
 +            player::onAudioOutputChanged,
 +            loadGeneration);
 +    this.nativeLifecycle =
@@ -49446,6 +49518,10 @@ index 0000000..122002f
 +                subtitleController,
 +                surfaceController,
 +                trackController));
++    this.responseWatch =
++        new MpvResponseWatch(
++            handler, MpvPlayerHosts.responseWatchHost(player, client, nativeLifecycle));
++    client.setRequestListener(responseWatch::start);
 +    this.stateBuilder =
 +        new MpvStateBuilder(
 +            playlist,
@@ -49806,10 +49882,10 @@ index 0000000..3cb8359
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/MpvPlayerHosts.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/MpvPlayerHosts.java
 new file mode 100644
-index 0000000..e7c584b
+index 0000000..7e15f32
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/MpvPlayerHosts.java
-@@ -0,0 +1,406 @@
+@@ -0,0 +1,442 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -49843,10 +49919,13 @@ index 0000000..e7c584b
 +import androidx.media3.mpvplayer.media.MpvPlaylist;
 +import androidx.media3.mpvplayer.media.MpvSubtitleController;
 +import androidx.media3.mpvplayer.media.MpvTimelineController;
++import androidx.media3.mpvplayer.nativebridge.MpvClient;
++import androidx.media3.mpvplayer.nativebridge.MpvEventAdapter;
 +import androidx.media3.mpvplayer.nativebridge.MpvNativeLifecycle;
 +import androidx.media3.mpvplayer.nativebridge.MpvNativeState;
 +import androidx.media3.mpvplayer.nativebridge.MpvPlaybackProperties;
 +import androidx.media3.mpvplayer.nativebridge.MpvPropertyAccessor;
++import androidx.media3.mpvplayer.nativebridge.MpvResponseWatch;
 +import androidx.media3.mpvplayer.options.MpvOptions;
 +import androidx.media3.mpvplayer.seek.MpvSeekController;
 +import androidx.media3.mpvplayer.trackselection.MpvTrackController;
@@ -49854,18 +49933,11 @@ index 0000000..e7c584b
 +
 +final class MpvPlayerHosts {
 +
++  // What is waited for when the session before does not end.
++  private static final String SESSION_BEFORE = "session";
++
 +  static MpvMediaLoader.Host mediaLoaderHost(MpvPlayer player, MpvPlayerInfo playerInfo) {
 +    return new MpvMediaLoader.Host() {
-+      @Override
-+      public boolean hasActiveMpvFile() {
-+        return player.hasActiveMpvFile();
-+      }
-+
-+      @Override
-+      public void expectProgrammaticEndFile() {
-+        player.expectProgrammaticEndFile();
-+      }
-+
 +      @Override
 +      public boolean isPlayWhenReady() {
 +        return playerInfo.isPlayWhenReady();
@@ -49994,6 +50066,7 @@ index 0000000..e7c584b
 +  static MpvSeekController.Host seekHost(
 +      MpvPlayer player,
 +      MpvNativeState nativeState,
++      MpvPlaybackState playbackState,
 +      MpvPlayerInfo playerInfo,
 +      MpvPlaybackEventState playbackEventState,
 +      MpvPlaylist playlist,
@@ -50051,7 +50124,7 @@ index 0000000..e7c584b
 +
 +      @Override
 +      public void updatePosition() {
-+        propertyUpdater.updatePosition(propertyUpdater.readPosition());
++        propertyUpdater.updatePosition(playbackState.getReportedPositionSeconds());
 +      }
 +
 +      @Override
@@ -50125,6 +50198,11 @@ index 0000000..e7c584b
 +      }
 +
 +      @Override
++      public void onVideoOutputChanged() {
++        player.onVideoOutputChanged();
++      }
++
++      @Override
 +      public void onNativeShutdown() {
 +        player.onShutdown();
 +      }
@@ -50143,6 +50221,20 @@ index 0000000..e7c584b
 +            playWhenReady,
 +            Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE,
 +            Player.PLAYBACK_SUPPRESSION_REASON_NONE);
++      }
++    };
++  }
++
++  static MpvEventAdapter.CommandReplyListener commandReplyListener(MpvClient client) {
++    return new MpvEventAdapter.CommandReplyListener() {
++      @Override
++      public void onReplySeen(long requestId, int error) {
++        client.onReplySeen(requestId, error);
++      }
++
++      @Override
++      public void onReply(long requestId, int error) {
++        client.onCommandReply(requestId, error);
 +      }
 +    };
 +  }
@@ -50188,6 +50280,7 @@ index 0000000..e7c584b
 +      @Override
 +      public void onNativeSessionEnded() {
 +        options.onNativeSessionEnded();
++        playbackProperties.onNativeSessionEnded();
 +        effectController.onNativeSessionEnded();
 +        subtitleController.onNativeSessionEnded();
 +        surfaceController.onNativeSessionEnded();
@@ -50212,6 +50305,25 @@ index 0000000..e7c584b
 +      @Override
 +      public void onNativeSessionAvailable() {
 +        player.onNativeSessionAvailable();
++      }
++    };
++  }
++
++  static MpvResponseWatch.Host responseWatchHost(
++      MpvPlayer player, MpvClient client, MpvNativeLifecycle nativeLifecycle) {
++    return new MpvResponseWatch.Host() {
++      @Override
++      public long getWaitedFor() {
++        return nativeLifecycle.isWaitingForSession()
++            ? MpvResponseWatch.SESSION
++            : client.getUnansweredRequest();
++      }
++
++      @Override
++      public void onNotAnswering(long waitedFor) {
++        client.onNotAnswering();
++        @Nullable String action = client.getUnansweredAction(waitedFor);
++        player.onNotResponding(action == null ? SESSION_BEFORE : action);
 +      }
 +    };
 +  }
@@ -51703,10 +51815,10 @@ index 0000000..a179866
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandler.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandler.java
 new file mode 100644
-index 0000000..c5c8e3a
+index 0000000..fb5c003
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandler.java
-@@ -0,0 +1,293 @@
+@@ -0,0 +1,286 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -51733,7 +51845,6 @@ index 0000000..c5c8e3a
 +import androidx.media3.mpvplayer.media.MpvArtworkLoader;
 +import androidx.media3.mpvplayer.media.MpvChapterController;
 +import androidx.media3.mpvplayer.media.MpvEditionController;
-+import androidx.media3.mpvplayer.media.MpvEndFileGuard;
 +import androidx.media3.mpvplayer.media.MpvPlaybackNavigator;
 +import androidx.media3.mpvplayer.media.MpvPlaylist;
 +import androidx.media3.mpvplayer.media.MpvSubtitleController;
@@ -51750,7 +51861,6 @@ index 0000000..c5c8e3a
 +  private final MpvPlaylist playlist;
 +  private final MpvPlaybackNavigator playbackNavigator;
 +  private final MpvPlaybackState playbackState;
-+  private final MpvEndFileGuard endFileGuard;
 +  private final MpvSubtitleController subtitleController;
 +  private final MpvSeekController seekController;
 +  private final MpvVideoState videoState;
@@ -51765,7 +51875,6 @@ index 0000000..c5c8e3a
 +      MpvPlaylist playlist,
 +      MpvPlaybackNavigator playbackNavigator,
 +      MpvPlaybackState playbackState,
-+      MpvEndFileGuard endFileGuard,
 +      MpvChapterController chapterController,
 +      MpvEditionController editionController,
 +      MpvSubtitleController subtitleController,
@@ -51782,7 +51891,6 @@ index 0000000..c5c8e3a
 +    this.playlist = playlist;
 +    this.playbackNavigator = playbackNavigator;
 +    this.playbackState = playbackState;
-+    this.endFileGuard = endFileGuard;
 +    this.subtitleController = subtitleController;
 +    this.seekController = seekController;
 +    this.videoState = videoState;
@@ -51828,8 +51936,12 @@ index 0000000..c5c8e3a
 +  }
 +
 +  @Override
++  public void onFileStarting() {
++    errorFactory.clearFailures();
++  }
++
++  @Override
 +  public void onStartFile() {
-+    endFileGuard.clear();
 +    playbackState.onStartFile();
 +    host.invalidatePlayerState();
 +  }
@@ -51849,11 +51961,7 @@ index 0000000..c5c8e3a
 +
 +  @Override
 +  public void onEndFile(int reason, int error, @Nullable String errorString) {
-+    boolean endingPlayback = seekController.isEndingPlayback();
-+    if (consumeExpectedEndFile()) {
-+      return;
-+    }
-+    if (!endingPlayback
++    if (!seekController.isEndingPlayback()
 +        && playbackState.isFarFromEnd()
 +        && errorFactory.hasReadFailure()
 +        && !propertyEventHandler.hasPlayedBeyondReadFailure()) {
@@ -51896,6 +52004,9 @@ index 0000000..c5c8e3a
 +
 +  @Override
 +  public void onPlaybackRestart(@Nullable Double positionSeconds) {
++    if (positionSeconds != null) {
++      playbackState.onPositionReported(positionSeconds);
++    }
 +    if (host.hasActiveMpvFile() && playbackState.isCurrentFileLoaded()) {
 +      handleActiveFilePlaybackRestart(positionSeconds);
 +    }
@@ -51924,14 +52035,6 @@ index 0000000..c5c8e3a
 +    host.setVolumeProperty();
 +    videoState.markRenderedFirstFrame();
 +    host.invalidatePlayerState();
-+  }
-+
-+  private boolean consumeExpectedEndFile() {
-+    if (!seekController.isEndingPlayback() && endFileGuard.consumeExpected()) {
-+      return true;
-+    }
-+    endFileGuard.clear();
-+    return false;
 +  }
 +
 +  private boolean finishCurrentEndFile() {
@@ -51995,6 +52098,8 @@ index 0000000..c5c8e3a
 +
 +    void setPendingDiscontinuity(@Player.DiscontinuityReason int reason, long positionMs);
 +
++    void onVideoOutputChanged();
++
 +    void onNativeShutdown();
 +
 +    void fail(PlaybackException error);
@@ -52046,10 +52151,10 @@ index 0000000..b084d95
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPlaybackPropertyUpdater.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPlaybackPropertyUpdater.java
 new file mode 100644
-index 0000000..8cb462d
+index 0000000..f3ef2be
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPlaybackPropertyUpdater.java
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,95 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -52070,6 +52175,7 @@ index 0000000..8cb462d
 +import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_TIME_POS;
 +
 +import androidx.annotation.Nullable;
++import androidx.media3.mpvplayer.nativebridge.MpvPlaybackProperties;
 +import androidx.media3.mpvplayer.nativebridge.MpvPropertyAccessor;
 +import androidx.media3.mpvplayer.video.MpvVideoState;
 +import androidx.media3.mpvplayer.video.MpvVideoTrackEnableGate;
@@ -52077,23 +52183,40 @@ index 0000000..8cb462d
 +public final class MpvPlaybackPropertyUpdater {
 +
 +  private final MpvPropertyAccessor properties;
++  private final MpvPlaybackProperties playbackProperties;
 +  private final MpvPlaybackState playbackState;
 +  private final MpvVideoState videoState;
 +  private final MpvVideoTrackEnableGate videoTrackEnableGate;
 +
 +  public MpvPlaybackPropertyUpdater(
 +      MpvPropertyAccessor properties,
++      MpvPlaybackProperties playbackProperties,
 +      MpvPlaybackState playbackState,
 +      MpvVideoState videoState,
 +      MpvVideoTrackEnableGate videoTrackEnableGate) {
 +    this.properties = properties;
++    this.playbackProperties = playbackProperties;
 +    this.playbackState = playbackState;
 +    this.videoState = videoState;
 +    this.videoTrackEnableGate = videoTrackEnableGate;
 +  }
 +
++  /** Asks mpv where it is. For mpv's event thread. */
 +  public @Nullable Double readPosition() {
 +    return properties.getDouble(PROP_TIME_POS);
++  }
++
++  /** Asks mpv for its audio output. For mpv's event thread. */
++  public MpvPlaybackProperties.AudioOutput readAudioOutput() {
++    return playbackProperties.readAudioOutput();
++  }
++
++  public void onAudioOutput(MpvPlaybackProperties.AudioOutput audioOutput) {
++    playbackProperties.setAudioOutput(audioOutput);
++  }
++
++  public void onVideoOutputProperty(@Nullable String videoOutput) {
++    playbackProperties.setCurrentVideoOutput(videoOutput);
 +  }
 +
 +  public void updatePosition(@Nullable Double positionSeconds) {
@@ -52129,10 +52252,10 @@ index 0000000..8cb462d
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPlaybackState.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPlaybackState.java
 new file mode 100644
-index 0000000..7ec1501
+index 0000000..111aeac
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPlaybackState.java
-@@ -0,0 +1,496 @@
+@@ -0,0 +1,531 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -52153,6 +52276,7 @@ index 0000000..7ec1501
 +import static androidx.media3.mpvplayer.util.MpvUtil.normalizePositionMs;
 +import static androidx.media3.mpvplayer.util.MpvUtil.secondsToMsOrUnset;
 +
++import androidx.annotation.Nullable;
 +import androidx.media3.common.C;
 +import androidx.media3.common.Player;
 +import androidx.media3.common.SimpleBasePlayer.PositionSupplier;
@@ -52172,6 +52296,8 @@ index 0000000..7ec1501
 +  private boolean seeking;
 +  private boolean currentFileStarted;
 +  private boolean currentFileLoaded;
++  // Whether mpv has been given a file and, as far as is known, still has it.
++  private boolean fileGiven;
 +  private boolean demuxerCacheTimeAvailable;
 +  private @Player.State int state;
 +  private long pendingSeekMs;
@@ -52181,6 +52307,8 @@ index 0000000..7ec1501
 +  private long durationMs;
 +  private long sourceStartPositionMs;
 +  private long sourceEndPositionMs;
++  // Where mpv said last that it is, in the file's own time.
++  @Nullable private Double reportedPositionSeconds;
 +  private LiveState liveState;
 +  private SeekableState seekableState;
 +
@@ -52276,6 +52404,11 @@ index 0000000..7ec1501
 +  public long getDefaultPositionMs() {
 +    long timelineDurationMs = getTimelineDurationMs();
 +    return isCurrentMediaLive() && timelineDurationMs != C.TIME_UNSET ? timelineDurationMs : 0;
++  }
++
++  /** Whether mpv has said by now if it can seek in the current file. */
++  public boolean isSeekableKnown() {
++    return seekableState != SeekableState.UNKNOWN;
 +  }
 +
 +  boolean setLiveState(LiveState liveState) {
@@ -52377,6 +52510,7 @@ index 0000000..7ec1501
 +    setDurationFromSource(C.TIME_UNSET);
 +    demuxerCacheTimeAvailable = false;
 +    sourceCacheTimeMs = C.TIME_UNSET;
++    reportedPositionSeconds = null;
 +    liveState = LiveState.UNKNOWN;
 +    seekableState = SeekableState.UNKNOWN;
 +    nativePositionMapper.reset();
@@ -52388,6 +52522,7 @@ index 0000000..7ec1501
 +    seeking = false;
 +    currentFileStarted = false;
 +    currentFileLoaded = false;
++    fileGiven = true;
 +    state = Player.STATE_BUFFERING;
 +    pendingSeekMs = startPositionMs > 0 ? startPositionMs : C.TIME_UNSET;
 +    resetCurrentMedia(startPositionMs, sourceStartPositionMs, sourceEndPositionMs);
@@ -52412,6 +52547,7 @@ index 0000000..7ec1501
 +    boolean loadFailed = loading && !currentFileLoaded;
 +    currentFileStarted = false;
 +    currentFileLoaded = false;
++    fileGiven = false;
 +    seeking = false;
 +    if (!loadFailed) {
 +      if (!isCurrentMediaLive() && hasKnownDuration()) {
@@ -52455,6 +52591,19 @@ index 0000000..7ec1501
 +        state = Player.STATE_READY;
 +      }
 +    }
++  }
++
++  /** Takes note of where mpv is, whether or not that is where the player shows it to be. */
++  void onPositionReported(double positionSeconds) {
++    reportedPositionSeconds = positionSeconds;
++  }
++
++  /**
++   * Where mpv said last that it is, in the file's own time, or null if it has not yet for this
++   * file.
++   */
++  public @Nullable Double getReportedPositionSeconds() {
++    return reportedPositionSeconds;
 +  }
 +
 +  public boolean onPositionProperty(double positionSeconds) {
@@ -52517,11 +52666,20 @@ index 0000000..7ec1501
 +            || state == Player.STATE_BUFFERING);
 +  }
 +
++  /**
++   * Whether mpv has to be told to stop. Unlike {@link #hasActiveFile} that is so after a failure,
++   * which mpv may not know of.
++   */
++  public boolean isFileGiven() {
++    return fileGiven;
++  }
++
 +  public void stopActiveFile() {
 +    loading = false;
 +    seeking = false;
 +    currentFileStarted = false;
 +    currentFileLoaded = false;
++    fileGiven = false;
 +    pendingSeekMs = C.TIME_UNSET;
 +  }
 +
@@ -52819,10 +52977,10 @@ index 0000000..a039990
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPropertyEventHandler.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPropertyEventHandler.java
 new file mode 100644
-index 0000000..8b5a32a
+index 0000000..b7c243d
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/core/MpvPropertyEventHandler.java
-@@ -0,0 +1,346 @@
+@@ -0,0 +1,364 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -52852,6 +53010,7 @@ index 0000000..8b5a32a
 +import androidx.media3.mpvplayer.media.MpvPlaylist;
 +import androidx.media3.mpvplayer.nativebridge.MpvEventAdapter;
 +import androidx.media3.mpvplayer.nativebridge.MpvPlaybackErrorFactory;
++import androidx.media3.mpvplayer.nativebridge.MpvPlaybackProperties;
 +import androidx.media3.mpvplayer.seek.MpvSeekController;
 +import androidx.media3.mpvplayer.trackselection.MpvTrackController;
 +import androidx.media3.mpvplayer.video.MpvVideoState;
@@ -52966,6 +53125,22 @@ index 0000000..8b5a32a
 +  }
 +
 +  @Override
++  public MpvPlaybackProperties.AudioOutput readAudioOutput() {
++    return propertyUpdater.readAudioOutput();
++  }
++
++  @Override
++  public void onAudioOutput(MpvPlaybackProperties.AudioOutput audioOutput) {
++    propertyUpdater.onAudioOutput(audioOutput);
++  }
++
++  @Override
++  public void onVideoOutputProperty(@Nullable String videoOutput) {
++    propertyUpdater.onVideoOutputProperty(videoOutput);
++    host.onVideoOutputChanged();
++  }
++
++  @Override
 +  public boolean onChapterPropertyInvalidated() {
 +    return chapterController.updateChapterSelection(C.INDEX_UNSET);
 +  }
@@ -53062,6 +53237,7 @@ index 0000000..8b5a32a
 +
 +  @Override
 +  public boolean onPositionProperty(double positionSeconds) {
++    playbackState.onPositionReported(positionSeconds);
 +    if (seekController.shouldIgnorePosition(positionSeconds)) {
 +      return false;
 +    }
@@ -53770,55 +53946,6 @@ index 0000000..a0f7ac5
 +    return true;
 +  }
 +}
-diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/media/MpvEndFileGuard.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/media/MpvEndFileGuard.java
-new file mode 100644
-index 0000000..4a70fd5
---- /dev/null
-+++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/media/MpvEndFileGuard.java
-@@ -0,0 +1,43 @@
-+/*
-+ * Copyright (C) 2026 The Android Open Source Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+package androidx.media3.mpvplayer.media;
-+
-+public final class MpvEndFileGuard {
-+
-+  private int pendingExpectedEnds;
-+
-+  public void expect() {
-+    pendingExpectedEnds++;
-+  }
-+
-+  public boolean consumeExpected() {
-+    if (pendingExpectedEnds <= 0) {
-+      return false;
-+    }
-+    pendingExpectedEnds--;
-+    return true;
-+  }
-+
-+  public void cancelExpected() {
-+    if (pendingExpectedEnds > 0) {
-+      pendingExpectedEnds--;
-+    }
-+  }
-+
-+  public void clear() {
-+    pendingExpectedEnds = 0;
-+  }
-+}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/media/MpvHeaderOptions.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/media/MpvHeaderOptions.java
 new file mode 100644
 index 0000000..2bf1f01
@@ -54095,10 +54222,10 @@ index 0000000..a459d58
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/media/MpvMediaLoader.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/media/MpvMediaLoader.java
 new file mode 100644
-index 0000000..12d67d6
+index 0000000..db2b6d1
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/media/MpvMediaLoader.java
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,117 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -54172,10 +54299,7 @@ index 0000000..12d67d6
 +          errorFactory.create("No media uri", null, PlaybackException.ERROR_CODE_BAD_VALUE));
 +      return;
 +    }
-+    if (host.hasActiveMpvFile()) {
-+      host.expectProgrammaticEndFile();
-+    }
-+    loadGeneration.onLoadRequested();
++    long generation = loadGeneration.onLoadRequested();
 +    client.clearLastResult();
 +    host.clearPlayerError();
 +    host.resetSeekState();
@@ -54187,7 +54311,8 @@ index 0000000..12d67d6
 +    MpvLoadOptions loadOptions = loadOptionsFactory.create(item, uri, startPositionMs);
 +    playbackState.startLoading(
 +        startPositionMs, loadOptions.sourceStartPositionMs(), loadOptions.sourceEndPositionMs());
-+    if (!commandDispatcher.loadFile(uri, loadOptions.perFileOptions())) {
++    if (!commandDispatcher.loadFile(
++        uri, loadOptions.perFileOptions(), () -> loadGeneration.onLoadAccepted(generation))) {
 +      host.fail(errorFactory.createLoadFailure(uri));
 +      return;
 +    }
@@ -54198,10 +54323,6 @@ index 0000000..12d67d6
 +  }
 +
 +  public interface Host {
-+
-+    boolean hasActiveMpvFile();
-+
-+    void expectProgrammaticEndFile();
 +
 +    boolean isPlayWhenReady();
 +
@@ -55094,12 +55215,170 @@ index 0000000..d54ced0
 +
 +import androidx.annotation.RestrictTo;
 +import androidx.media3.common.util.NonNullApi;
+diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvAnswers.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvAnswers.java
+new file mode 100644
+index 0000000..762edb8
+--- /dev/null
++++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvAnswers.java
+@@ -0,0 +1,152 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package androidx.media3.mpvplayer.nativebridge;
++
++import androidx.annotation.Nullable;
++import com.google.common.base.Supplier;
++import com.google.common.base.Throwables;
++import java.util.concurrent.ExecutionException;
++import java.util.concurrent.Executor;
++import java.util.concurrent.FutureTask;
++import java.util.concurrent.LinkedBlockingQueue;
++import java.util.concurrent.ThreadPoolExecutor;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.TimeoutException;
++
++/**
++ * Waits for mpv's answers. The player's thread waits for a moment only, and not twice for an mpv
++ * that hangs.
++ */
++final class MpvAnswers {
++
++  /** How long the player's thread waits. Android takes an app for hung after five seconds. */
++  static final long MAX_WAIT_MS = 2000;
++
++  private static final long IDLE_THREAD_SECONDS = 10;
++  // A question cannot be taken back: the thread that asks it waits for the answer, however late.
++  private static final Executor QUESTIONS =
++      new ThreadPoolExecutor(
++          /* corePoolSize= */ 0,
++          /* maximumPoolSize= */ 1,
++          IDLE_THREAD_SECONDS,
++          TimeUnit.SECONDS,
++          new LinkedBlockingQueue<>(),
++          runnable -> {
++            Thread thread = new Thread(runnable, "mpv-question");
++            thread.setDaemon(true);
++            return thread;
++          });
++
++  private final Thread playerThread;
++  private final Object lock = new Object();
++  private long lastReplyId;
++  private boolean answering = true;
++
++  MpvAnswers(Thread playerThread) {
++    this.playerThread = playerThread;
++  }
++
++  /**
++   * Asks mpv something, for as long as it takes on any thread but the player's. That one gets null
++   * instead of an answer that does not come in time.
++   */
++  @Nullable <T> T ask(Supplier<T> question) {
++    if (Thread.currentThread() != playerThread) {
++      return question.get();
++    }
++    if (!isAnswering()) {
++      return null;
++    }
++    FutureTask<T> answer =
++        new FutureTask<>(
++            () -> {
++              T result = question.get();
++              setAnswering(true);
++              return result;
++            });
++    QUESTIONS.execute(answer);
++    try {
++      return answer.get(MAX_WAIT_MS, TimeUnit.MILLISECONDS);
++    } catch (TimeoutException e) {
++      setAnswering(answer.isDone());
++      return null;
++    } catch (InterruptedException e) {
++      Thread.currentThread().interrupt();
++      return null;
++    } catch (ExecutionException e) {
++      Throwables.throwIfUnchecked(e.getCause());
++      throw new IllegalStateException(e.getCause());
++    }
++  }
++
++  /** Waits on the player's thread until mpv has carried out an order. Returns whether it has. */
++  boolean awaitReply(long requestId) {
++    long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(MAX_WAIT_MS);
++    synchronized (lock) {
++      while (answering && !hasReplied(requestId)) {
++        long leftMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime());
++        if (leftMs <= 0) {
++          break;
++        }
++        try {
++          lock.wait(leftMs);
++        } catch (InterruptedException e) {
++          Thread.currentThread().interrupt();
++          break;
++        }
++      }
++      return hasReplied(requestId);
++    }
++  }
++
++  /**
++   * Whether mpv has carried out an order, though the player's thread may not have come to its
++   * reply.
++   */
++  boolean hasReplied(long requestId) {
++    synchronized (lock) {
++      return lastReplyId >= requestId;
++    }
++  }
++
++  /**
++   * mpv has carried out an order, and with it all that were given before. Called on its event
++   * thread.
++   */
++  void onReply(long requestId) {
++    synchronized (lock) {
++      lastReplyId = Math.max(lastReplyId, requestId);
++      setAnswering(true);
++      lock.notifyAll();
++    }
++  }
++
++  private boolean isAnswering() {
++    synchronized (lock) {
++      return answering;
++    }
++  }
++
++  /** Sets whether mpv can be waited for, which it cannot once that has been in vain. */
++  void setAnswering(boolean answering) {
++    synchronized (lock) {
++      if (this.answering != answering) {
++        this.answering = answering;
++        MpvNativeSessionRegistry.setAnswering(answering);
++      }
++    }
++  }
++}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvClient.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvClient.java
 new file mode 100644
-index 0000000..41d9915
+index 0000000..5f22514
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvClient.java
-@@ -0,0 +1,482 @@
+@@ -0,0 +1,631 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -55124,10 +55403,21 @@ index 0000000..41d9915
 +import android.text.TextUtils;
 +import android.view.Surface;
 +import androidx.annotation.Nullable;
++import com.google.common.base.Supplier;
 +import is.xyz.mpv.MPVLib;
-+import java.util.HashMap;
++import java.util.LinkedHashMap;
 +import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
 +
++/**
++ * Talks to mpv.
++ *
++ * <p>mpv takes orders at any time and carries them out in turn, but answers a question, or lets go
++ * of a window, only when it has finished what it is doing. That can take as long as a decoder or a
++ * window it is busy with; when one of those hangs, for ever. The player's thread therefore gives
++ * orders and goes on. Where it cannot do without an answer it waits for {@link
++ * MpvAnswers#MAX_WAIT_MS} at most, and once in vain no more until mpv has answered something.
++ */
 +public final class MpvClient implements MPVLib.LogObserver, MpvNativeClient {
 +
 +  private static final int MPV_LOG_LEVEL_ERROR = 20;
@@ -55139,22 +55429,40 @@ index 0000000..41d9915
 +  private static final String LOG_REQUEST_REFUSED = "HTTP error 4";
 +  private static final String LOG_BODY_NOT_TAKEN = "Failed writing received data";
 +  private static final String COMMAND_SET_PROPERTY = "set";
++  // Does nothing, in its turn.
++  private static final String COMMAND_IGNORE = "ignore";
++  private static final String PROP_SURFACE = "wid";
++  private static final String PROP_OSD_SURFACE = "android-osd-wid";
++  private static final String NO_SURFACE = "0";
 +  private static final NativeCommandQueue DEFAULT_COMMAND_QUEUE = MPVLib::enqueueCommand;
 +
 +  private final LastResult lastResult = new LastResult();
-+  private final Map<Long, PendingRequest> pendingRequests = new HashMap<>();
++  // In the order in which they were given, which is that of their replies.
++  private final Map<Long, PendingRequest> pendingRequests = new LinkedHashMap<>();
++  // What is done on mpv's event thread as soon as it has replied.
++  private final Map<Long, Runnable> acceptedCallbacks = new ConcurrentHashMap<>();
++  private final MpvNativeCalls nativeCalls = new MpvNativeCalls();
++  private final MpvAnswers answers;
 +  private final NativeCommandQueue commandQueue;
 +  private long nextRequestId = 1;
++  @Nullable private Runnable requestListener;
 +
-+  public MpvClient() {
-+    this(DEFAULT_COMMAND_QUEUE);
++  public MpvClient(Thread playerThread) {
++    this(DEFAULT_COMMAND_QUEUE, playerThread);
 +  }
 +
 +  MpvClient(NativeCommandQueue commandQueue) {
++    this(commandQueue, Thread.currentThread());
++  }
++
++  private MpvClient(NativeCommandQueue commandQueue, Thread playerThread) {
 +    this.commandQueue = commandQueue;
++    this.answers = new MpvAnswers(playerThread);
 +  }
 +
 +  public boolean create(Context context) {
++    // This is another mpv than the one that may have been waited for in vain.
++    answers.setAnswering(true);
 +    return run("create", () -> MPVLib.create(context));
 +  }
 +
@@ -55163,36 +55471,74 @@ index 0000000..41d9915
 +  }
 +
 +  public boolean destroy() {
-+    return runResult("destroy", MPVLib::destroy);
++    return tell("destroy", MPVLib::destroy);
 +  }
 +
 +  public boolean attachSurface(Surface surface) {
-+    return run("attachSurface", () -> MPVLib.attachSurface(surface));
++    return tell("attachSurface", () -> attached(() -> MPVLib.attachSurface(surface)));
 +  }
 +
++  /** Gives mpv another window and waits, but not for long, until it has left the one before. */
 +  public boolean replaceSurface(Surface surface) {
-+    return run("replaceSurface", () -> MPVLib.replaceSurface(surface));
++    return attachSurface(surface) && awaitOrdersBefore();
 +  }
 +
++  /** Takes the window from mpv and waits, but not for long, until it has left it. */
 +  public boolean detachSurface() {
-+    return run("detachSurface", MPVLib::detachSurface);
++    return detach(PROP_SURFACE);
 +  }
 +
 +  public boolean attachOsdSurface(Surface surface) {
-+    return run("attachOsdSurface", () -> MPVLib.attachOsdSurface(surface));
++    return tell("attachOsdSurface", () -> attached(() -> MPVLib.attachOsdSurface(surface)));
 +  }
 +
 +  public boolean replaceOsdSurface(Surface surface) {
-+    return run("replaceOsdSurface", () -> MPVLib.replaceOsdSurface(surface));
++    return attachOsdSurface(surface) && awaitOrdersBefore();
 +  }
 +
 +  public boolean detachOsdSurface() {
-+    return run("detachOsdSurface", MPVLib::detachOsdSurface);
++    return detach(PROP_OSD_SURFACE);
++  }
++
++  // The bridge's own way to detach a window waits for mpv without a limit.
++  private boolean detach(String surfaceProperty) {
++    if (!setProperty(surfaceProperty, NO_SURFACE, /* callback= */ null)) {
++      return false;
++    }
++    awaitLastOrder();
++    return true;
++  }
++
++  private boolean awaitOrdersBefore() {
++    if (command(new String[] {COMMAND_IGNORE})) {
++      awaitLastOrder();
++    }
++    return true;
++  }
++
++  private void awaitLastOrder() {
++    if (!answers.awaitReply(nextRequestId - 1)
++        && getUnansweredRequest() != MpvResponseWatch.READING) {
++      answers.setAnswering(false);
++    }
 +  }
 +
 +  public boolean command(String[] command) {
 +    String action = command.length == 0 ? "command" : "command:" + command[0];
 +    return submitCommand(action, command, /* callback= */ null);
++  }
++
++  /**
++   * As {@link #command}; what is to be done once mpv has accepted it is done on its event thread.
++   */
++  public boolean command(String[] command, Runnable acceptedCallback) {
++    long requestId = nextRequestId;
++    acceptedCallbacks.put(requestId, acceptedCallback);
++    if (command(command)) {
++      return true;
++    }
++    acceptedCallbacks.remove(requestId);
++    return false;
 +  }
 +
 +  /**
@@ -55209,7 +55555,8 @@ index 0000000..41d9915
 +          if (!success) {
 +            lastResult.restoreReadFailures(readFailures, lostConnection);
 +          }
-+        });
++        },
++        /* readsSource= */ true);
 +  }
 +
 +  public void setOptionString(String name, String value) {
@@ -55217,23 +55564,23 @@ index 0000000..41d9915
 +  }
 +
 +  public @Nullable Integer getPropertyInt(String property) {
-+    return callNullable(() -> MPVLib.getPropertyInt(property));
++    return ask(() -> MPVLib.getPropertyInt(property));
 +  }
 +
 +  public @Nullable Boolean getPropertyBoolean(String property) {
-+    return callNullable(() -> MPVLib.getPropertyBoolean(property));
++    return ask(() -> MPVLib.getPropertyBoolean(property));
 +  }
 +
 +  public @Nullable String getPropertyString(String property) {
-+    return callNullable(() -> MPVLib.getPropertyString(property));
++    return ask(() -> MPVLib.getPropertyString(property));
 +  }
 +
 +  public @Nullable byte[] getPropertyByteArray(String property) {
-+    return callNullable(() -> MPVLib.getPropertyByteArray(property));
++    return ask(() -> MPVLib.getPropertyByteArray(property));
 +  }
 +
 +  public @Nullable Double getPropertyDouble(String property) {
-+    return callNullable(() -> MPVLib.getPropertyDouble(property));
++    return ask(() -> MPVLib.getPropertyDouble(property));
 +  }
 +
 +  public void setPropertyInt(String property, int value) {
@@ -55254,7 +55601,7 @@ index 0000000..41d9915
 +  }
 +
 +  public boolean observeProperty(String property, int format) {
-+    return runResult("observeProperty:" + property, () -> MPVLib.observeProperty(property, format));
++    return tell("observeProperty:" + property, () -> MPVLib.observeProperty(property, format));
 +  }
 +
 +  public void addObserver(MPVLib.EventObserver observer) {
@@ -55281,6 +55628,15 @@ index 0000000..41d9915
 +    lastResult.clear();
 +  }
 +
++  /** Takes note of a reply on mpv's event thread, before the player's thread comes to it. */
++  public void onReplySeen(long requestId, int error) {
++    @Nullable Runnable acceptedCallback = acceptedCallbacks.remove(requestId);
++    if (acceptedCallback != null && error >= MPV_ERROR_SUCCESS) {
++      acceptedCallback.run();
++    }
++    answers.onReply(requestId);
++  }
++
 +  public void onCommandReply(long requestId, int error) {
 +    PendingRequest request = pendingRequests.remove(requestId);
 +    if (request == null) {
@@ -55300,6 +55656,37 @@ index 0000000..41d9915
 +  @Override
 +  public void clearPendingRequests() {
 +    pendingRequests.clear();
++    acceptedCallbacks.clear();
++  }
++
++  /** Sets what is told that mpv has been given an order, on the player's thread. */
++  public void setRequestListener(@Nullable Runnable requestListener) {
++    this.requestListener = requestListener;
++  }
++
++  /**
++   * The order mpv has left unanswered for longest, {@link MpvResponseWatch#NOTHING} if there is
++   * none, or {@link MpvResponseWatch#READING} if mpv reads an address for it, which takes as long
++   * as the network does.
++   */
++  public long getUnansweredRequest() {
++    for (Map.Entry<Long, PendingRequest> request : pendingRequests.entrySet()) {
++      if (!answers.hasReplied(request.getKey())) {
++        return request.getValue().readsSource ? MpvResponseWatch.READING : request.getKey();
++      }
++    }
++    return MpvResponseWatch.NOTHING;
++  }
++
++  /** What an order is about that has not been answered, such as {@code command:stop}. */
++  public @Nullable String getUnansweredAction(long requestId) {
++    @Nullable PendingRequest request = pendingRequests.get(requestId);
++    return request == null ? null : request.action;
++  }
++
++  /** Takes mpv for hung until it answers again: nothing waits for it meanwhile. */
++  public void onNotAnswering() {
++    answers.setAnswering(false);
 +  }
 +
 +  public int getLastError() {
@@ -55387,20 +55774,54 @@ index 0000000..41d9915
 +
 +  private boolean submitCommand(
 +      String action, String[] command, @Nullable ResultCallback callback) {
++    return submitCommand(action, command, callback, /* readsSource= */ false);
++  }
++
++  private boolean submitCommand(
++      String action, String[] command, @Nullable ResultCallback callback, boolean readsSource) {
 +    long requestId = allocateRequestId();
-+    pendingRequests.put(requestId, new PendingRequest(action, callback));
-+    try {
-+      int result = commandQueue.enqueue(requestId, command);
-+      if (result >= MPV_ERROR_SUCCESS) {
-+        return true;
-+      }
++    pendingRequests.put(requestId, new PendingRequest(action, callback, readsSource));
++    boolean taken =
++        tell(
++            action,
++            () -> commandQueue.enqueue(requestId, command),
++            // What the bridge itself says of an order it could not pass on in its turn.
++            error -> MPVLib.eventCommandReply(requestId, error));
++    if (!taken) {
 +      pendingRequests.remove(requestId);
-+      fail(action, result);
-+    } catch (RuntimeException e) {
-+      pendingRequests.remove(requestId);
-+      fail(action, e);
++    } else if (requestListener != null) {
++      requestListener.run();
 +    }
-+    return false;
++    return taken;
++  }
++
++  private boolean tell(String action, IntCall order) {
++    return tell(action, order, error -> {});
++  }
++
++  /**
++   * Gives the bridge an order without waiting. Whether it has taken it; for one that has to be
++   * deferred that is said later, if it has not.
++   */
++  private boolean tell(String action, IntCall order, IntConsumer deferredFailure) {
++    boolean[] taken = {true};
++    nativeCalls.tell(
++        deferred -> {
++          if (runResult(action, order)) {
++            return;
++          }
++          if (deferred) {
++            deferredFailure.accept(lastResult.error());
++          } else {
++            taken[0] = false;
++          }
++        });
++    return taken[0];
++  }
++
++  private static int attached(Runnable attachment) {
++    attachment.run();
++    return MPV_ERROR_SUCCESS;
 +  }
 +
 +  private long allocateRequestId() {
@@ -55409,9 +55830,9 @@ index 0000000..41d9915
 +    return requestId;
 +  }
 +
-+  private <T> @Nullable T callNullable(NullableCall<T> call) {
++  private <T> @Nullable T ask(NullableCall<T> call) {
 +    try {
-+      return call.run();
++      return answers.ask(() -> nativeCalls.ask(call::run));
 +    } catch (RuntimeException e) {
 +      lastResult.recordThrowable(e);
 +      return null;
@@ -55441,14 +55862,21 @@ index 0000000..41d9915
 +    void onResult(boolean success);
 +  }
 +
++  private interface IntConsumer {
++
++    void accept(int value);
++  }
++
 +  private static final class PendingRequest {
 +
 +    private final String action;
 +    private final @Nullable ResultCallback callback;
++    private final boolean readsSource;
 +
-+    private PendingRequest(String action, @Nullable ResultCallback callback) {
++    private PendingRequest(String action, @Nullable ResultCallback callback, boolean readsSource) {
 +      this.action = action;
 +      this.callback = callback;
++      this.readsSource = readsSource;
 +    }
 +  }
 +
@@ -55584,10 +56012,10 @@ index 0000000..41d9915
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvCommandDispatcher.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvCommandDispatcher.java
 new file mode 100644
-index 0000000..8c010a2
+index 0000000..d802634
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvCommandDispatcher.java
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,161 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -55650,7 +56078,10 @@ index 0000000..8c010a2
 +    return flags.toString();
 +  }
 +
-+  public boolean loadFile(Uri uri, List<String> perFileOptions) {
++  /**
++   * Loads a file. mpv accepts that, which is said on its event thread, before it starts the file.
++   */
++  public boolean loadFile(Uri uri, List<String> perFileOptions, Runnable acceptedCallback) {
 +    String loadUri = uri.toString();
 +    if (!perFileOptions.isEmpty()) {
 +      return client.command(
@@ -55660,9 +56091,10 @@ index 0000000..8c010a2
 +            VALUE_REPLACE,
 +            LOAD_FILE_DEFAULT_INDEX,
 +            encodePerFileOptions(perFileOptions)
-+          });
++          },
++          acceptedCallback);
 +    }
-+    return client.command(new String[] {CMD_LOAD_FILE, loadUri, VALUE_REPLACE});
++    return client.command(new String[] {CMD_LOAD_FILE, loadUri, VALUE_REPLACE}, acceptedCallback);
 +  }
 +
 +  static String encodePerFileOptions(List<String> options) {
@@ -55747,10 +56179,10 @@ index 0000000..8c010a2
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvConstants.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvConstants.java
 new file mode 100644
-index 0000000..95425a1
+index 0000000..bdb4642
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvConstants.java
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,82 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -55822,7 +56254,6 @@ index 0000000..95425a1
 +  static final String PROP_DEMUXER_CACHE_TIME = "demuxer-cache-time";
 +  static final String PROP_GAMMA = "gamma";
 +  static final String PROP_HUE = "hue";
-+  static final String PROP_IDLE_ACTIVE = "idle-active";
 +  static final String PROP_LOOP_FILE = "loop-file";
 +  static final String PROP_PAUSE = "pause";
 +  static final String PROP_PAUSED_FOR_CACHE = "paused-for-cache";
@@ -55944,10 +56375,10 @@ index 0000000..e2fe08b
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvEventAdapter.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvEventAdapter.java
 new file mode 100644
-index 0000000..3fc334d
+index 0000000..7b21169
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvEventAdapter.java
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,455 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -55969,6 +56400,7 @@ index 0000000..3fc334d
 +import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_CHAPTER_LIST;
 +import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_CURRENT_EDITION;
 +import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_CURRENT_VIDEO_ALBUMART;
++import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_CURRENT_VIDEO_OUTPUT;
 +import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_DEMUXER_CACHE_DURATION;
 +import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_DEMUXER_CACHE_TIME;
 +import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_DURATION_FULL;
@@ -55990,6 +56422,7 @@ index 0000000..3fc334d
 +import static androidx.media3.mpvplayer.nativebridge.MpvObservedProperty.invalidatingDoubleProperty;
 +import static androidx.media3.mpvplayer.nativebridge.MpvObservedProperty.invalidatingLongProperty;
 +import static androidx.media3.mpvplayer.nativebridge.MpvObservedProperty.longProperty;
++import static androidx.media3.mpvplayer.nativebridge.MpvObservedProperty.sessionStringProperty;
 +
 +import androidx.annotation.Nullable;
 +import androidx.media3.common.MediaChapter;
@@ -56055,6 +56488,8 @@ index 0000000..3fc334d
 +        PROP_CURRENT_VIDEO_ALBUMART,
 +        host -> host.onAlbumArtProperty(false),
 +        PropertyEventHost::onAlbumArtProperty),
++    sessionStringProperty(
++        PROP_CURRENT_VIDEO_OUTPUT, PropertyEventHost::onVideoOutputProperty),
 +    invalidatedProperty(PROP_CHAPTER_LIST),
 +    invalidatedProperty(PROP_EDITION_LIST),
 +    invalidatedProperty(PROP_TRACK_LIST)
@@ -56083,8 +56518,7 @@ index 0000000..3fc334d
 +        new MpvNativePlayerEvent[] {
 +          new MpvNativePlayerEvent(
 +              MPVLib.MpvEvent.MPV_EVENT_START_FILE, playerEventHost::onStartFile),
-+          new MpvNativePlayerEvent(MPVLib.MpvEvent.MPV_EVENT_SEEK, playerEventHost::onSeek),
-+          new MpvNativePlayerEvent(MPVLib.MpvEvent.MPV_EVENT_AUDIO_RECONFIG, this::onAudioReconfig)
++          new MpvNativePlayerEvent(MPVLib.MpvEvent.MPV_EVENT_SEEK, playerEventHost::onSeek)
 +        };
 +  }
 +
@@ -56108,10 +56542,6 @@ index 0000000..3fc334d
 +    return null;
 +  }
 +
-+  private void onAudioReconfig() {
-+    audioOutputChangedListener.run();
-+  }
-+
 +  boolean observeProperties(MpvNativeClient client) {
 +    for (MpvObservedProperty property : OBSERVED_PROPERTIES) {
 +      if (!property.observe(client)) {
@@ -56123,6 +56553,9 @@ index 0000000..3fc334d
 +
 +  @Override
 +  public void eventProperty(String propertyName) {
++    if (isList(propertyName) && !loadGeneration.isActiveCurrent()) {
++      return;
++    }
 +    if (PROP_CHAPTER_LIST.equals(propertyName)) {
 +      ImmutableList<MediaChapter> chapters = propertyEventHost.readChapters();
 +      dispatchSnapshot(() -> propertyEventHost.onChapterListPropertyChanged(chapters));
@@ -56144,6 +56577,12 @@ index 0000000..3fc334d
 +    dispatchProperty(propertyName, property -> property.onInvalidated(propertyEventHost));
 +  }
 +
++  private static boolean isList(String propertyName) {
++    return PROP_CHAPTER_LIST.equals(propertyName)
++        || PROP_EDITION_LIST.equals(propertyName)
++        || PROP_TRACK_LIST.equals(propertyName);
++  }
++
 +  @Override
 +  public void eventProperty(String propertyName, long value) {
 +    dispatchProperty(propertyName, property -> property.onLong(propertyEventHost, value));
@@ -56152,8 +56591,11 @@ index 0000000..3fc334d
 +  @Override
 +  public void eventProperty(String propertyName, boolean value) {
 +    if (PROP_CURRENT_VIDEO_ALBUMART.equals(propertyName)) {
++      if (!loadGeneration.isActiveCurrent()) {
++        return;
++      }
 +      @Nullable byte[] artworkData = value ? propertyEventHost.readArtworkData() : null;
-+      playerEventHost.runOnPlayerLooper(
++      runForActiveFile(
 +          () -> {
 +            MpvObservedProperty property = findProperty(propertyName);
 +            boolean stateChanged =
@@ -56172,7 +56614,9 @@ index 0000000..3fc334d
 +  }
 +
 +  @Override
-+  public void eventProperty(String propertyName, String value) {}
++  public void eventProperty(String propertyName, String value) {
++    dispatchProperty(propertyName, property -> property.onString(propertyEventHost, value));
++  }
 +
 +  @Override
 +  public void eventProperty(String propertyName, double value) {
@@ -56180,17 +56624,38 @@ index 0000000..3fc334d
 +  }
 +
 +  private void dispatchProperty(String propertyName, PropertyDispatcher dispatcher) {
-+    playerEventHost.runOnPlayerLooper(
++    @Nullable MpvObservedProperty property = findProperty(propertyName);
++    if (property != null && property.ofSession) {
++      playerEventHost.runOnPlayerLooper(() -> dispatcher.dispatch(property));
++      return;
++    }
++    runForActiveFile(
 +        () -> {
-+          MpvObservedProperty property = findProperty(propertyName);
 +          if (property == null || dispatcher.dispatch(property)) {
 +            playerEventHost.invalidateState();
 +          }
 +        });
 +  }
 +
-+  private void dispatchSnapshot(SnapshotDispatcher dispatcher) {
++  /**
++   * Has the player do what mpv says of the file it has, unless the player has asked for another
++   * one, or none, by the time it comes to it: mpv may be far behind.
++   */
++  private void runForActiveFile(Runnable runnable) {
++    long generation = loadGeneration.captureActive();
++    if (!loadGeneration.isCurrent(generation)) {
++      return;
++    }
 +    playerEventHost.runOnPlayerLooper(
++        () -> {
++          if (loadGeneration.isCurrent(generation)) {
++            runnable.run();
++          }
++        });
++  }
++
++  private void dispatchSnapshot(SnapshotDispatcher dispatcher) {
++    runForActiveFile(
 +        () -> {
 +          if (dispatcher.dispatch()) {
 +            playerEventHost.invalidateState();
@@ -56203,25 +56668,39 @@ index 0000000..3fc334d
 +    if (eventId == MPVLib.MpvEvent.MPV_EVENT_START_FILE) {
 +      loadGeneration.onStartFile();
 +      trackSnapshotsEnabled = false;
-+    }
-+    if (eventId == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED) {
-+      trackSnapshotsEnabled = true;
-+      Tracks tracks = propertyEventHost.readTracks();
-+      playerEventHost.runOnPlayerLooper(() -> playerEventHost.onFileLoaded(tracks));
-+      return;
++      playerEventHost.onFileStarting();
 +    }
 +    if (eventId == MPVLib.MpvEvent.MPV_EVENT_SHUTDOWN) {
 +      trackSnapshotsEnabled = false;
 +      playerEventHost.runOnPlayerLooperAfterRelease(playerEventHost::onShutdown);
 +      return;
 +    }
-+    if (eventId == MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART) {
-+      @Nullable Double positionSeconds = propertyEventHost.readPosition();
-+      playerEventHost.runOnPlayerLooper(
-+          () -> playerEventHost.onPlaybackRestart(positionSeconds));
++    if (eventId == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED) {
++      trackSnapshotsEnabled = true;
++    }
++    if (!loadGeneration.isActiveCurrent()) {
 +      return;
 +    }
-+    playerEventHost.runOnPlayerLooper(
++    if (eventId == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED) {
++      Tracks tracks = propertyEventHost.readTracks();
++      runForActiveFile(() -> playerEventHost.onFileLoaded(tracks));
++      return;
++    }
++    if (eventId == MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART) {
++      @Nullable Double positionSeconds = propertyEventHost.readPosition();
++      runForActiveFile(() -> playerEventHost.onPlaybackRestart(positionSeconds));
++      return;
++    }
++    if (eventId == MPVLib.MpvEvent.MPV_EVENT_AUDIO_RECONFIG) {
++      MpvPlaybackProperties.AudioOutput audioOutput = propertyEventHost.readAudioOutput();
++      runForActiveFile(
++          () -> {
++            propertyEventHost.onAudioOutput(audioOutput);
++            audioOutputChangedListener.run();
++          });
++      return;
++    }
++    runForActiveFile(
 +        () -> {
 +          MpvNativePlayerEvent event = findEvent(eventId);
 +          if (event != null) {
@@ -56232,19 +56711,14 @@ index 0000000..3fc334d
 +
 +  @Override
 +  public void eventCommandReply(long requestId, int error) {
++    commandReplyListener.onReplySeen(requestId, error);
 +    playerEventHost.runOnPlayerLooper(
 +        () -> commandReplyListener.onReply(requestId, error));
 +  }
 +
 +  @Override
 +  public void eventEndFile(int reason, int error, @Nullable String errorString) {
-+    long generation = loadGeneration.captureActive();
-+    playerEventHost.runOnPlayerLooper(
-+        () -> {
-+          if (loadGeneration.isCurrent(generation)) {
-+            playerEventHost.onEndFile(reason, error, errorString);
-+          }
-+        });
++    runForActiveFile(() -> playerEventHost.onEndFile(reason, error, errorString));
 +  }
 +
 +  public interface PlayerEventHost {
@@ -56254,6 +56728,9 @@ index 0000000..3fc334d
 +    void runOnPlayerLooperAfterRelease(Runnable runnable);
 +
 +    void invalidateState();
++
++    /** Called on mpv's event thread: what mpv logs from now on is about the file that it starts. */
++    void onFileStarting();
 +
 +    void onStartFile();
 +
@@ -56269,6 +56746,9 @@ index 0000000..3fc334d
 +  }
 +
 +  public interface CommandReplyListener {
++
++    /** Called on mpv's event thread, before anything that mpv does after what it replies to. */
++    default void onReplySeen(long requestId, int error) {}
 +
 +    void onReply(long requestId, int error);
 +  }
@@ -56294,6 +56774,12 @@ index 0000000..3fc334d
 +
 +    @Nullable
 +    Double readPosition();
++
++    MpvPlaybackProperties.AudioOutput readAudioOutput();
++
++    void onAudioOutput(MpvPlaybackProperties.AudioOutput audioOutput);
++
++    void onVideoOutputProperty(@Nullable String videoOutput);
 +
 +    void onCacheTimeInvalidated();
 +
@@ -56350,10 +56836,10 @@ index 0000000..3fc334d
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvLoadGeneration.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvLoadGeneration.java
 new file mode 100644
-index 0000000..cbd828a
+index 0000000..ddd5e43
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvLoadGeneration.java
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,63 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -56373,25 +56859,138 @@ index 0000000..cbd828a
 +
 +import java.util.concurrent.atomic.AtomicLong;
 +
++/**
++ * Tells which file mpv speaks of. mpv may be far behind what it is told: a file it starts now can
++ * have been given up for another one long ago. It answers every load before it starts the file, so
++ * what starts is what was answered last, not what was asked for last.
++ */
 +public final class MpvLoadGeneration {
 +
 +  private final AtomicLong requestedGeneration = new AtomicLong();
 +  private final AtomicLong activeGeneration = new AtomicLong();
++  // Only used on mpv's event thread.
++  private long acceptedGeneration;
 +
-+  public void onLoadRequested() {
++  /** Another file is asked for. Returns its generation, for {@link #onLoadAccepted}. */
++  public long onLoadRequested() {
++    return requestedGeneration.incrementAndGet();
++  }
++
++  /** No file is wanted any more. */
++  public void onStopRequested() {
 +    requestedGeneration.incrementAndGet();
 +  }
 +
++  /** mpv has answered the load of a generation. Called on its event thread. */
++  public void onLoadAccepted(long generation) {
++    acceptedGeneration = generation;
++  }
++
 +  void onStartFile() {
-+    activeGeneration.set(requestedGeneration.get());
++    activeGeneration.set(acceptedGeneration);
 +  }
 +
 +  long captureActive() {
 +    return activeGeneration.get();
 +  }
 +
++  /** Whether the file mpv has is the one asked for last. */
++  boolean isActiveCurrent() {
++    return isCurrent(captureActive());
++  }
++
 +  boolean isCurrent(long generation) {
 +    return requestedGeneration.get() == generation;
++  }
++}
+diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvNativeCalls.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvNativeCalls.java
+new file mode 100644
+index 0000000..db586e6
+--- /dev/null
++++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvNativeCalls.java
+@@ -0,0 +1,84 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package androidx.media3.mpvplayer.nativebridge;
++
++import com.google.common.base.Supplier;
++import java.util.Queue;
++import java.util.concurrent.ConcurrentLinkedQueue;
++import java.util.concurrent.locks.ReentrantLock;
++
++/**
++ * Lets the player tell mpv something at any time without waiting.
++ *
++ * <p>The bridge takes an order at once and leaves it to mpv when to carry it out, but it has one
++ * lock for orders and questions, and a question holds it until mpv has answered: an order given
++ * meanwhile would wait as long. Such an order is put aside here, and passed on, in its turn, by the
++ * thread whose question has been answered.
++ */
++final class MpvNativeCalls {
++
++  // Mirrors the lock of the bridge.
++  private final ReentrantLock lock = new ReentrantLock();
++  private final Queue<Order> deferredOrders = new ConcurrentLinkedQueue<>();
++
++  /** Asks mpv something, however long the answer takes. */
++  <T> T ask(Supplier<T> question) {
++    lock.lock();
++    try {
++      return question.get();
++    } finally {
++      passOnDeferredAndUnlock();
++    }
++  }
++
++  /** Gives an order on the player's thread, which never waits here. */
++  void tell(Order order) {
++    if (deferredOrders.isEmpty() && lock.tryLock()) {
++      try {
++        order.give(/* deferred= */ false);
++      } finally {
++        passOnDeferredAndUnlock();
++      }
++      return;
++    }
++    deferredOrders.add(order);
++    // The question may have been answered just now, with nothing put aside yet.
++    if (lock.tryLock()) {
++      passOnDeferredAndUnlock();
++    }
++  }
++
++  private void passOnDeferredAndUnlock() {
++    do {
++      Order order;
++      while ((order = deferredOrders.poll()) != null) {
++        order.give(/* deferred= */ true);
++      }
++      lock.unlock();
++    } while (!deferredOrders.isEmpty() && lock.tryLock());
++  }
++
++  interface Order {
++
++    /**
++     * Passes the order on to the bridge. Must not throw.
++     *
++     * @param deferred Whether whoever gave the order has gone on since, on another thread than this
++     *     may be.
++     */
++    void give(boolean deferred);
 +  }
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvNativeClient.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvNativeClient.java
@@ -56446,10 +57045,10 @@ index 0000000..4057e9e
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvNativeLifecycle.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvNativeLifecycle.java
 new file mode 100644
-index 0000000..599a1ee
+index 0000000..b443bf1
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvNativeLifecycle.java
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,269 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -56516,8 +57115,21 @@ index 0000000..599a1ee
 +    return new IllegalStateException(error.getMessage(), error);
 +  }
 +
++  /**
++   * Whether mpv, of which there is one in the process, can be expected to do what it is told. Not
++   * while it has been waited for in vain, be it for an answer or for the end of a session.
++   */
++  public static boolean isMpvAnswering() {
++    return MpvNativeSessionRegistry.isAnswering();
++  }
++
 +  public boolean isInitialized() {
 +    return state.isInitialized();
++  }
++
++  /** Whether the player cannot go on before the session of another one has ended. */
++  public boolean isWaitingForSession() {
++    return waitingForSession;
 +  }
 +
 +  private boolean isCreated() {
@@ -56745,10 +57357,10 @@ index 0000000..8e766ed
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvNativeSessionRegistry.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvNativeSessionRegistry.java
 new file mode 100644
-index 0000000..08debbf
+index 0000000..9ba2a7f
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvNativeSessionRegistry.java
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,139 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -56767,13 +57379,18 @@ index 0000000..08debbf
 +package androidx.media3.mpvplayer.nativebridge;
 +
 +import androidx.annotation.Nullable;
++import java.util.concurrent.TimeUnit;
 +
 +final class MpvNativeSessionRegistry {
 +
++  // How long a session may take to end before mpv is taken for hung.
++  private static final long MAX_RELEASE_NS = TimeUnit.SECONDS.toNanos(5);
 +  private static final Object LOCK = new Object();
 +
 +  @Nullable private static Object activeOwner;
 +  private static boolean activeOwnerReleasing;
++  private static long activeOwnerReleasingSinceNs;
++  private static boolean answering = true;
 +  private static boolean activeOwnerReserved;
 +  @Nullable private static Object pendingOwner;
 +  @Nullable private static Runnable pendingOwnerAvailable;
@@ -56798,6 +57415,7 @@ index 0000000..08debbf
 +    synchronized (LOCK) {
 +      if (activeOwner == owner) {
 +        activeOwnerReleasing = true;
++        activeOwnerReleasingSinceNs = System.nanoTime();
 +      }
 +    }
 +  }
@@ -56833,6 +57451,7 @@ index 0000000..08debbf
 +      activeOwner = null;
 +      activeOwnerReleasing = false;
 +      activeOwnerReserved = false;
++      answering = true;
 +      if (pendingOwner != null) {
 +        activeOwner = pendingOwner;
 +        activeOwnerReserved = true;
@@ -56855,6 +57474,23 @@ index 0000000..08debbf
 +        activeOwner = null;
 +        activeOwnerReserved = false;
 +      }
++    }
++  }
++
++  static void setAnswering(boolean answering) {
++    synchronized (LOCK) {
++      MpvNativeSessionRegistry.answering = answering;
++    }
++  }
++
++  static boolean isAnswering() {
++    return isAnswering(System.nanoTime());
++  }
++
++  static boolean isAnswering(long nowNs) {
++    synchronized (LOCK) {
++      return answering
++          && !(activeOwnerReleasing && nowNs - activeOwnerReleasingSinceNs > MAX_RELEASE_NS);
 +    }
 +  }
 +
@@ -56910,10 +57546,10 @@ index 0000000..7698453
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvObservedProperty.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvObservedProperty.java
 new file mode 100644
-index 0000000..ee07f9e
+index 0000000..c17b7a5
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvObservedProperty.java
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,240 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -56937,11 +57573,14 @@ index 0000000..ee07f9e
 +final class MpvObservedProperty {
 +
 +  final String name;
++  /** Whether it is about mpv itself, whatever file it has. */
++  final boolean ofSession;
 +  private final int format;
 +  @Nullable private final InvalidatedHandler invalidatedHandler;
 +  @Nullable private final LongHandler longHandler;
 +  @Nullable private final BooleanHandler booleanHandler;
 +  @Nullable private final DoubleHandler doubleHandler;
++  @Nullable private final StringAction stringAction;
 +
 +  private MpvObservedProperty(
 +      String name,
@@ -56951,11 +57590,32 @@ index 0000000..ee07f9e
 +      @Nullable BooleanHandler booleanHandler,
 +      @Nullable DoubleHandler doubleHandler) {
 +    this.name = name;
++    this.ofSession = false;
 +    this.format = format;
 +    this.invalidatedHandler = invalidatedHandler;
 +    this.longHandler = longHandler;
 +    this.booleanHandler = booleanHandler;
 +    this.doubleHandler = doubleHandler;
++    this.stringAction = null;
++  }
++
++  private MpvObservedProperty(String name, StringAction stringAction) {
++    this.name = name;
++    this.ofSession = true;
++    this.format = MPVLib.MpvFormat.MPV_FORMAT_STRING;
++    this.invalidatedHandler = null;
++    this.longHandler = null;
++    this.booleanHandler = null;
++    this.doubleHandler = null;
++    this.stringAction = stringAction;
++  }
++
++  /**
++   * A property of mpv itself. The action gets null when it is not available, and changes nothing of
++   * the player's state.
++   */
++  static MpvObservedProperty sessionStringProperty(String name, StringAction stringAction) {
++    return new MpvObservedProperty(name, stringAction);
 +  }
 +
 +  static MpvObservedProperty invalidatedProperty(
@@ -57060,7 +57720,17 @@ index 0000000..ee07f9e
 +  }
 +
 +  boolean onInvalidated(MpvEventAdapter.PropertyEventHost host) {
++    if (stringAction != null) {
++      return onString(host, null);
++    }
 +    return invalidatedHandler == null || invalidatedHandler.handle(host);
++  }
++
++  boolean onString(MpvEventAdapter.PropertyEventHost host, @Nullable String value) {
++    if (stringAction != null) {
++      stringAction.run(host, value);
++    }
++    return false;
 +  }
 +
 +  boolean onLong(MpvEventAdapter.PropertyEventHost host, long value) {
@@ -57110,6 +57780,11 @@ index 0000000..ee07f9e
 +    boolean handle(MpvEventAdapter.PropertyEventHost host, double value);
 +  }
 +
++  interface StringAction {
++
++    void run(MpvEventAdapter.PropertyEventHost host, @Nullable String value);
++  }
++
 +  interface DoubleAction {
 +
 +    void run(MpvEventAdapter.PropertyEventHost host, double value);
@@ -57117,10 +57792,10 @@ index 0000000..ee07f9e
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvPlaybackErrorFactory.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvPlaybackErrorFactory.java
 new file mode 100644
-index 0000000..3b6b5b3
+index 0000000..da294fb
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvPlaybackErrorFactory.java
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,139 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -57220,6 +57895,11 @@ index 0000000..3b6b5b3
 +        MpvErrorMapper.getErrorCode(uri, error));
 +  }
 +
++  /** Forgets what went wrong before, for another file. */
++  public void clearFailures() {
++    client.clearLastResult();
++  }
++
 +  /** Whether mpv's reader has given up on something since the current file was loaded. */
 +  public boolean hasReadFailure() {
 +    return client.hasReadFailure();
@@ -57257,10 +57937,10 @@ index 0000000..3b6b5b3
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvPlaybackProperties.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvPlaybackProperties.java
 new file mode 100644
-index 0000000..37b514b
+index 0000000..a8dfa9c
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvPlaybackProperties.java
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,204 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -57283,11 +57963,9 @@ index 0000000..37b514b
 +import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_AUDIO_OUTPUT_FORMAT;
 +import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_BRIGHTNESS;
 +import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_CONTRAST;
-+import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_CURRENT_VIDEO_OUTPUT;
 +import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_GAMMA;
 +import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_HUE;
 +import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_HWDEC;
-+import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_IDLE_ACTIVE;
 +import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_LOOP_FILE;
 +import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_PAUSE;
 +import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_PITCH;
@@ -57309,6 +57987,10 @@ index 0000000..37b514b
 +public final class MpvPlaybackProperties {
 +
 +  private final MpvPropertyAccessor properties;
++
++  // What mpv said last of its outputs. The player's thread would have to wait to ask for it.
++  private AudioOutput audioOutput = AudioOutput.NONE;
++  @Nullable private String videoOutput;
 +
 +  public MpvPlaybackProperties(MpvPropertyAccessor properties) {
 +    this.properties = properties;
@@ -57373,21 +58055,36 @@ index 0000000..37b514b
 +    properties.setDoubleProperty(PROP_AUDIO_DELAY, audioOffsetMs / 1000.0);
 +  }
 +
++  /** Asks mpv for its audio output. For mpv's event thread, when mpv has said that it changed. */
++  public AudioOutput readAudioOutput() {
++    return new AudioOutput(
++        properties.getString(PROP_AUDIO_OUTPUT_FORMAT),
++        properties.getInt(PROP_AUDIO_CHANNEL_COUNT));
++  }
++
++  public void setAudioOutput(AudioOutput audioOutput) {
++    this.audioOutput = audioOutput;
++  }
++
 +  public @Nullable Integer getAudioChannelCount() {
-+    return properties.getInt(PROP_AUDIO_CHANNEL_COUNT);
++    return audioOutput.channelCount;
 +  }
 +
 +  public @Nullable String getAudioOutputFormat() {
-+    return properties.getString(PROP_AUDIO_OUTPUT_FORMAT);
++    return audioOutput.format;
++  }
++
++  public void setCurrentVideoOutput(@Nullable String videoOutput) {
++    this.videoOutput = videoOutput;
 +  }
 +
 +  public @Nullable String getCurrentVideoOutput() {
-+    return properties.getString(PROP_CURRENT_VIDEO_OUTPUT);
++    return videoOutput;
 +  }
 +
-+  public boolean hasActiveFile(boolean fallbackHasActiveFile) {
-+    @Nullable Boolean idleActive = properties.getBoolean(PROP_IDLE_ACTIVE);
-+    return idleActive == null ? fallbackHasActiveFile : !idleActive;
++  public void onNativeSessionEnded() {
++    audioOutput = AudioOutput.NONE;
++    videoOutput = null;
 +  }
 +
 +  public void setTextDelayMs(long textOffsetMs) {
@@ -57429,6 +58126,23 @@ index 0000000..37b514b
 +
 +  public void setStringOptionOrProperty(String name, String value) {
 +    properties.setStringOptionOrProperty(name, value);
++  }
++
++  /**
++   * The format mpv puts out sound in and how many channels its sound has, each null while there is
++   * none.
++   */
++  public static final class AudioOutput {
++
++    public static final AudioOutput NONE = new AudioOutput(null, null);
++
++    @Nullable private final String format;
++    @Nullable private final Integer channelCount;
++
++    AudioOutput(@Nullable String format, @Nullable Integer channelCount) {
++      this.format = format;
++      this.channelCount = channelCount;
++    }
 +  }
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvPropertyAccessor.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvPropertyAccessor.java
@@ -57542,6 +58256,96 @@ index 0000000..b5e528c
 +
 +  private boolean isInitialized() {
 +    return nativeState.isInitialized();
++  }
++}
+diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvResponseWatch.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvResponseWatch.java
+new file mode 100644
+index 0000000..059e216
+--- /dev/null
++++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvResponseWatch.java
+@@ -0,0 +1,84 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package androidx.media3.mpvplayer.nativebridge;
++
++import android.os.Handler;
++
++/**
++ * Notices that mpv has stopped answering. It answers an order within moments, whatever the network
++ * does: only one that hangs, in a decoder or a window say, leaves it unanswered for seconds.
++ *
++ * <p>The time is counted in turns of the player's thread, not by the clock. A process that stood
++ * still as a whole has not waited for mpv.
++ */
++public final class MpvResponseWatch implements Runnable {
++
++  /** Nothing is waited for. */
++  public static final long NOTHING = 0;
++
++  /** mpv reads an address for what it was told, for as long as the network takes. */
++  public static final long READING = -1;
++
++  /** The session before has to end first. */
++  public static final long SESSION = -2;
++
++  static final long TURN_MS = 1000;
++  static final int MAX_TURNS = 5;
++
++  private final Handler handler;
++  private final Host host;
++  private boolean running;
++  private long waitedFor;
++  private int turns;
++
++  public MpvResponseWatch(Handler handler, Host host) {
++    this.handler = handler;
++    this.host = host;
++  }
++
++  /** Watches until nothing is waited for any more. */
++  public void start() {
++    if (running) {
++      return;
++    }
++    running = true;
++    waitedFor = NOTHING;
++    handler.postDelayed(this, TURN_MS);
++  }
++
++  @Override
++  public void run() {
++    long current = host.getWaitedFor();
++    if (current == NOTHING) {
++      running = false;
++      return;
++    }
++    turns = current == waitedFor && current != READING ? turns + 1 : 1;
++    waitedFor = current;
++    handler.postDelayed(this, TURN_MS);
++    if (turns == MAX_TURNS) {
++      host.onNotAnswering(current);
++    }
++  }
++
++  public interface Host {
++
++    /** The id of the order that is waited for longest, or one of the constants of this class. */
++    long getWaitedFor();
++
++    void onNotAnswering(long waitedFor);
 +  }
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvTrackProperties.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/nativebridge/MpvTrackProperties.java
@@ -59026,10 +59830,10 @@ index 0000000..02bbf56
 +}
 diff --git a/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/seek/MpvSeekController.java b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/seek/MpvSeekController.java
 new file mode 100644
-index 0000000..a168233
+index 0000000..8122ae2
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/androidx/media3/mpvplayer/seek/MpvSeekController.java
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,263 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -59047,7 +59851,6 @@ index 0000000..a168233
 + */
 +package androidx.media3.mpvplayer.seek;
 +
-+import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_TIME_POS;
 +import static androidx.media3.mpvplayer.util.MpvUtil.secondsToMsOrUnset;
 +
 +import androidx.annotation.Nullable;
@@ -59056,7 +59859,6 @@ index 0000000..a168233
 +import androidx.media3.common.Player;
 +import androidx.media3.mpvplayer.core.MpvPlaybackState;
 +import androidx.media3.mpvplayer.nativebridge.MpvCommandDispatcher;
-+import androidx.media3.mpvplayer.nativebridge.MpvPropertyAccessor;
 +import com.google.common.util.concurrent.Futures;
 +import com.google.common.util.concurrent.ListenableFuture;
 +
@@ -59066,7 +59868,6 @@ index 0000000..a168233
 +
 +  private final MpvPlaybackState playbackState;
 +  private final MpvCommandDispatcher commandDispatcher;
-+  private final MpvPropertyAccessor properties;
 +  private final Host host;
 +  private final MpvCommandedSeekState commandedSeekState;
 +  private final MpvSeekPositionResolver positionResolver;
@@ -59076,11 +59877,9 @@ index 0000000..a168233
 +  public MpvSeekController(
 +      MpvPlaybackState playbackState,
 +      MpvCommandDispatcher commandDispatcher,
-+      MpvPropertyAccessor properties,
 +      Host host) {
 +    this.playbackState = playbackState;
 +    this.commandDispatcher = commandDispatcher;
-+    this.properties = properties;
 +    this.host = host;
 +    this.commandedSeekState = new MpvCommandedSeekState();
 +    this.positionResolver = new MpvSeekPositionResolver(playbackState);
@@ -59254,7 +60053,7 @@ index 0000000..a168233
 +  }
 +
 +  private void maybeClearPositionMask() {
-+    Double positionSeconds = properties.getDouble(PROP_TIME_POS);
++    @Nullable Double positionSeconds = playbackState.getReportedPositionSeconds();
 +    long positionMs =
 +        positionSeconds == null
 +            ? C.TIME_UNSET
@@ -61660,10 +62459,10 @@ index 0000000..850236f
 +}
 diff --git a/libraries/mpvplayer/src/main/java/is/xyz/mpv/MPVLib.java b/libraries/mpvplayer/src/main/java/is/xyz/mpv/MPVLib.java
 new file mode 100644
-index 0000000..d84c91f
+index 0000000..a7ca991
 --- /dev/null
 +++ b/libraries/mpvplayer/src/main/java/is/xyz/mpv/MPVLib.java
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,265 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -61877,6 +62676,7 @@ index 0000000..d84c91f
 +  public static final class MpvFormat {
 +
 +    public static final int MPV_FORMAT_NONE = 0;
++    public static final int MPV_FORMAT_STRING = 1;
 +    public static final int MPV_FORMAT_FLAG = 3;
 +    public static final int MPV_FORMAT_INT64 = 4;
 +    public static final int MPV_FORMAT_DOUBLE = 5;
@@ -61928,12 +62728,542 @@ index 0000000..d84c91f
 +    public static final int MPV_ERROR_GENERIC = -20;
 +  }
 +}
+diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/FakeMpv.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/FakeMpv.java
+new file mode 100644
+index 0000000..270e5ea
+--- /dev/null
++++ b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/FakeMpv.java
+@@ -0,0 +1,260 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package androidx.media3.mpvplayer;
++
++import static is.xyz.mpv.MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_STOP;
++import static is.xyz.mpv.MPVLib.MpvError.MPV_ERROR_SUCCESS;
++
++import android.content.Context;
++import android.os.Looper;
++import android.view.Surface;
++import androidx.annotation.Nullable;
++import is.xyz.mpv.MPVLib;
++import java.util.ArrayDeque;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.Deque;
++import java.util.HashMap;
++import java.util.List;
++import java.util.Map;
++import java.util.concurrent.CountDownLatch;
++import java.util.concurrent.locks.ReentrantLock;
++import org.robolectric.annotation.Implementation;
++import org.robolectric.annotation.Implements;
++import org.robolectric.shadows.ShadowLooper;
++
++/**
++ * An mpv behind the bridge, as far as the player can tell: it takes orders at any time, carries
++ * them out one after the other when the test lets it, and answers questions only while it does not
++ * stand still. As in the bridge, a question keeps everything else out until it is answered.
++ */
++@Implements(MPVLib.class)
++public final class FakeMpv {
++
++  /** What mpv was asked, by the thread that asked. */
++  static final List<String> askedByPlayer = Collections.synchronizedList(new ArrayList<>());
++
++  /** What mpv was told, in the order in which it got it. */
++  static final List<String> told = Collections.synchronizedList(new ArrayList<>());
++
++  static final Map<String, Object> properties = Collections.synchronizedMap(new HashMap<>());
++
++  private static final Deque<Order> orders = new ArrayDeque<>();
++  private static final ReentrantLock bridge = new ReentrantLock();
++  @Nullable private static volatile CountDownLatch still;
++  @Nullable private static String file;
++
++  static void reset() {
++    goOn();
++    askedByPlayer.clear();
++    told.clear();
++    properties.clear();
++    orders.clear();
++    file = null;
++  }
++
++  /** From now on mpv neither answers nor does anything. */
++  static void standStill() {
++    still = new CountDownLatch(1);
++  }
++
++  static void goOn() {
++    CountDownLatch latch = still;
++    still = null;
++    if (latch != null) {
++      latch.countDown();
++    }
++  }
++
++  /** mpv does the next thing it was told, and the player hears of it. */
++  static void carryOutNext() {
++    Order order = orders.remove();
++    onEventThread(
++        () -> {
++          boolean load = order.command[0].equals("loadfile");
++          MPVLib.eventCommandReply(order.requestId, MPV_ERROR_SUCCESS);
++          if (file != null && (load || order.command[0].equals("stop"))) {
++            file = null;
++            MPVLib.eventEndFile(MPV_END_FILE_REASON_STOP, MPV_ERROR_SUCCESS, null);
++          }
++          if (load) {
++            file = order.command[1];
++            MPVLib.event(MPVLib.MpvEvent.MPV_EVENT_START_FILE);
++          }
++        });
++  }
++
++  static void carryOutAll() {
++    while (!orders.isEmpty()) {
++      carryOutNext();
++    }
++  }
++
++  /** The file mpv has is open and plays. */
++  static void play() {
++    onEventThread(
++        () -> {
++          MPVLib.event(MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED);
++          MPVLib.event(MPVLib.MpvEvent.MPV_EVENT_AUDIO_RECONFIG);
++          MPVLib.event(MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART);
++        });
++  }
++
++  /**
++   * Runs what comes from mpv's side on a thread that is not the player's, then what the player does
++   * about it.
++   */
++  static void onEventThread(Runnable events) {
++    Thread thread = new Thread(events, "event_thread");
++    thread.start();
++    try {
++      thread.join();
++    } catch (InterruptedException e) {
++      throw new AssertionError(e);
++    }
++    ShadowLooper.idleMainLooper();
++  }
++
++  @Implementation
++  protected static void create(Context context) {}
++
++  @Implementation
++  protected static void init() {}
++
++  @Implementation
++  protected static int destroy() {
++    return tell("destroy", null);
++  }
++
++  @Implementation
++  protected static void attachSurface(Surface surface) {
++    tell("attachSurface", null);
++  }
++
++  @Implementation
++  protected static void replaceSurface(Surface surface) {
++    waitFor("replaceSurface");
++  }
++
++  @Implementation
++  protected static void detachSurface() {
++    waitFor("detachSurface");
++  }
++
++  @Implementation
++  protected static void attachOsdSurface(Surface surface) {
++    tell("attachOsdSurface", null);
++  }
++
++  @Implementation
++  protected static void detachOsdSurface() {
++    waitFor("detachOsdSurface");
++  }
++
++  @Implementation
++  protected static int enqueueCommand(long requestId, String[] command) {
++    return tell(String.join(" ", command), new Order(requestId, command));
++  }
++
++  @Implementation
++  protected static int setOptionString(String name, String value) {
++    return MPV_ERROR_SUCCESS;
++  }
++
++  @Implementation
++  protected static int observeProperty(String property, int format) {
++    return MPV_ERROR_SUCCESS;
++  }
++
++  @Implementation
++  protected static Integer getPropertyInt(String property) {
++    return (Integer) ask(property);
++  }
++
++  @Implementation
++  protected static Double getPropertyDouble(String property) {
++    return (Double) ask(property);
++  }
++
++  @Implementation
++  protected static Boolean getPropertyBoolean(String property) {
++    Object answer = ask(property);
++    return property.equals("idle-active") ? Boolean.valueOf(file == null) : (Boolean) answer;
++  }
++
++  @Implementation
++  protected static String getPropertyString(String property) {
++    return (String) ask(property);
++  }
++
++  private static int tell(String order, @Nullable Order command) {
++    if (!bridge.tryLock()) {
++      if (Looper.myLooper() == Looper.getMainLooper()) {
++        throw new AssertionError("the player's thread waits behind a question to say: " + order);
++      }
++      bridge.lock();
++    }
++    try {
++      told.add(order);
++      if (command != null) {
++        orders.add(command);
++      }
++      return MPV_ERROR_SUCCESS;
++    } finally {
++      bridge.unlock();
++    }
++  }
++
++  @Nullable
++  private static Object ask(String property) {
++    if (Looper.myLooper() == Looper.getMainLooper()) {
++      askedByPlayer.add(property);
++    }
++    bridge.lock();
++    try {
++      waitFor(property);
++      return properties.get(property);
++    } finally {
++      bridge.unlock();
++    }
++  }
++
++  private static void waitFor(String what) {
++    CountDownLatch latch = still;
++    if (latch == null) {
++      return;
++    }
++    if (Looper.myLooper() == Looper.getMainLooper()) {
++      throw new AssertionError("the player's thread waits for mpv: " + what);
++    }
++    try {
++      latch.await();
++    } catch (InterruptedException e) {
++      throw new AssertionError(e);
++    }
++  }
++
++  private static final class Order {
++
++    private final long requestId;
++    private final String[] command;
++
++    private Order(long requestId, String[] command) {
++      this.requestId = requestId;
++      this.command = command;
++    }
++  }
++}
+diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/MpvPlayerTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/MpvPlayerTest.java
+new file mode 100644
+index 0000000..4ca645d
+--- /dev/null
++++ b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/MpvPlayerTest.java
+@@ -0,0 +1,258 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package androidx.media3.mpvplayer;
++
++import static com.google.common.truth.Truth.assertThat;
++import static is.xyz.mpv.MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_EOF;
++import static is.xyz.mpv.MPVLib.MpvError.MPV_ERROR_SUCCESS;
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.when;
++
++import android.view.Surface;
++import androidx.media3.common.MediaItem;
++import androidx.media3.common.Player;
++import com.google.common.collect.Iterables;
++import is.xyz.mpv.MPVLib;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.concurrent.TimeUnit;
++import org.junit.After;
++import org.junit.Before;
++import org.junit.BeforeClass;
++import org.junit.Test;
++import org.junit.runner.RunWith;
++import org.robolectric.RobolectricTestRunner;
++import org.robolectric.RuntimeEnvironment;
++import org.robolectric.annotation.Config;
++import org.robolectric.shadows.ShadowLooper;
++
++/** What the player does while mpv is behind, or stands still. */
++@RunWith(RobolectricTestRunner.class)
++@Config(shadows = FakeMpv.class, instrumentedPackages = "is.xyz.mpv")
++public final class MpvPlayerTest {
++
++  private MpvPlayer player;
++
++  @BeforeClass
++  public static void setUpLibrary() {
++    MpvLibrary.setLibraries();
++  }
++
++  @Before
++  public void setUp() {
++    FakeMpv.reset();
++    player = new MpvPlayer.Builder(RuntimeEnvironment.getApplication()).build();
++  }
++
++  @After
++  public void tearDown() {
++    FakeMpv.goOn();
++    player.release();
++    FakeMpv.onEventThread(() -> MPVLib.event(MPVLib.MpvEvent.MPV_EVENT_SHUTDOWN));
++  }
++
++  @Test
++  public void stopAndNextFilm_askMpvNothing() {
++    playFilm("first");
++    FakeMpv.askedByPlayer.clear();
++
++    player.stop();
++    start("second");
++
++    assertThat(FakeMpv.askedByPlayer).isEmpty();
++    assertThat(FakeMpv.told).contains("stop");
++  }
++
++  @Test
++  public void audioOutputClosed_effectsAskMpvNothing() {
++    player.setAudioOutputListener(
++        () -> {
++          player.getAudioEffectsSupport();
++          player.getAudioChannelCount();
++        });
++    playFilm("first");
++    FakeMpv.askedByPlayer.clear();
++
++    FakeMpv.onEventThread(() -> MPVLib.event(MPVLib.MpvEvent.MPV_EVENT_AUDIO_RECONFIG));
++    player.getVideoEffectsSupport();
++
++    assertThat(FakeMpv.askedByPlayer).isEmpty();
++  }
++
++  @Test
++  public void stop_beforeMpvHasStartedTheFilm_stopsItWithoutAnError() {
++    playFilm("first");
++    start("second");
++
++    player.stop();
++    FakeMpv.carryOutAll();
++
++    assertThat(player.getPlayerError()).isNull();
++    assertThat(player.getPlaybackState()).isEqualTo(Player.STATE_IDLE);
++    assertThat(Iterables.getLast(FakeMpv.told)).isEqualTo("stop");
++  }
++
++  @Test
++  public void filmsChangedFasterThanMpvFollows_lastOnePlays() {
++    playFilm("first");
++    for (String name : new String[] {"second", "third", "fourth"}) {
++      player.stop();
++      start(name);
++    }
++
++    FakeMpv.carryOutAll();
++
++    assertThat(player.getPlayerError()).isNull();
++    assertThat(player.getPlaybackState()).isEqualTo(Player.STATE_BUFFERING);
++
++    FakeMpv.play();
++
++    assertThat(player.getPlayerError()).isNull();
++    assertThat(player.getPlaybackState()).isEqualTo(Player.STATE_READY);
++  }
++
++  @Test
++  public void connectionLostByTheFilmBefore_isNoFailureOfTheNext() {
++    playFilm("first");
++    start("second");
++    FakeMpv.onEventThread(
++        () -> MPVLib.logMessage("curl", /* level= */ 20, "Could not connect to server"));
++    FakeMpv.carryOutAll();
++    FakeMpv.play();
++    FakeMpv.onEventThread(
++        () -> {
++          MPVLib.eventProperty("duration/full", 2700.0);
++          MPVLib.eventProperty("time-pos", 900.0);
++          MPVLib.eventEndFile(MPV_END_FILE_REASON_EOF, MPV_ERROR_SUCCESS, /* errorString= */ null);
++        });
++
++    assertThat(player.getPlayerError()).isNull();
++    assertThat(player.getPlaybackState()).isEqualTo(Player.STATE_ENDED);
++  }
++
++  @Test
++  public void mpvStandsStill_stopNextFilmAndReleaseDoNotWait() {
++    playFilm("first");
++    FakeMpv.standStill();
++
++    player.stop();
++    start("second");
++    player.release();
++
++    assertThat(Iterables.getLast(FakeMpv.told)).isEqualTo("destroy");
++  }
++
++  @Test
++  public void mpvLeavesAnOrderUndone_isReportedOnceAndMpvIsNotToBeUsedUntilItAnswers() {
++    List<String> waitingFor = new ArrayList<>();
++    player.setResponseListener((action, positionMs) -> waitingFor.add(action));
++    playFilm("first");
++    FakeMpv.standStill();
++
++    player.stop();
++    start("second");
++    ShadowLooper.idleMainLooper(4, TimeUnit.SECONDS);
++
++    assertThat(waitingFor).isEmpty();
++    assertThat(MpvPlayer.isResponding()).isTrue();
++
++    ShadowLooper.idleMainLooper(30, TimeUnit.SECONDS);
++
++    assertThat(waitingFor).containsExactly("command:stop");
++    assertThat(MpvPlayer.isResponding()).isFalse();
++
++    FakeMpv.goOn();
++    FakeMpv.carryOutAll();
++    FakeMpv.play();
++
++    assertThat(MpvPlayer.isResponding()).isTrue();
++    assertThat(player.getPlaybackState()).isEqualTo(Player.STATE_READY);
++  }
++
++  @Test
++  public void mpvStopsAnsweringWhileItPlays_isReportedWithThePlaceItWasLastHeardOf() {
++    List<Long> positionsMs = new ArrayList<>();
++    player.setResponseListener((action, positionMs) -> positionsMs.add(positionMs));
++    playFilm("first");
++    FakeMpv.onEventThread(
++        () -> {
++          MPVLib.eventProperty("time-pos", 0.0);
++          MPVLib.eventProperty("time-pos", 20.0);
++        });
++    FakeMpv.standStill();
++
++    player.setVolume(0.5f);
++    ShadowLooper.idleMainLooper(10, TimeUnit.SECONDS);
++
++    assertThat(positionsMs).containsExactly(20_000L);
++    assertThat(player.getCurrentPosition()).isAtLeast(25_000L);
++  }
++
++  @Test
++  public void sessionBeforeDoesNotEnd_isReportedAndTheFilmStartsOnceItHas() {
++    playFilm("first");
++    player.release();
++    player = new MpvPlayer.Builder(RuntimeEnvironment.getApplication()).build();
++    List<String> waitingFor = new ArrayList<>();
++    player.setResponseListener((action, positionMs) -> waitingFor.add(action));
++
++    start("second");
++    ShadowLooper.idleMainLooper(30, TimeUnit.SECONDS);
++
++    assertThat(waitingFor).containsExactly("session");
++    assertThat(MpvPlayer.isResponding()).isFalse();
++    assertThat(Iterables.getLast(FakeMpv.told)).isEqualTo("destroy");
++
++    FakeMpv.onEventThread(() -> MPVLib.event(MPVLib.MpvEvent.MPV_EVENT_SHUTDOWN));
++    FakeMpv.carryOutAll();
++    FakeMpv.play();
++
++    assertThat(MpvPlayer.isResponding()).isTrue();
++    assertThat(player.getPlaybackState()).isEqualTo(Player.STATE_READY);
++  }
++
++  @Test
++  public void windowTaken_mpvStandsStill_returnsAfterAMoment() {
++    Surface surface = mock(Surface.class);
++    when(surface.isValid()).thenReturn(true);
++    player.setVideoSurface(surface);
++    playFilm("first");
++    FakeMpv.standStill();
++    long startNs = System.nanoTime();
++
++    player.clearVideoSurface();
++    player.release();
++
++    assertThat(System.nanoTime() - startNs).isLessThan(TimeUnit.SECONDS.toNanos(4));
++    assertThat(FakeMpv.told).containsAtLeast("attachSurface", "set wid 0", "destroy").inOrder();
++    assertThat(MpvPlayer.isResponding()).isFalse();
++  }
++
++  private void playFilm(String name) {
++    start(name);
++    FakeMpv.carryOutAll();
++    FakeMpv.play();
++    FakeMpv.carryOutAll();
++    assertThat(player.getPlaybackState()).isEqualTo(Player.STATE_READY);
++  }
++
++  private void start(String name) {
++    player.setMediaItem(MediaItem.fromUri("http://example.test/" + name + ".mp4"));
++    player.prepare();
++    player.play();
++    ShadowLooper.idleMainLooper();
++  }
++}
 diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandlerTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandlerTest.java
 new file mode 100644
-index 0000000..10c2392
+index 0000000..72d5f83
 --- /dev/null
 +++ b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/core/MpvPlaybackEventHandlerTest.java
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,350 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -61972,7 +63302,6 @@ index 0000000..10c2392
 +import androidx.media3.mpvplayer.media.MpvArtworkLoader;
 +import androidx.media3.mpvplayer.media.MpvChapterController;
 +import androidx.media3.mpvplayer.media.MpvEditionController;
-+import androidx.media3.mpvplayer.media.MpvEndFileGuard;
 +import androidx.media3.mpvplayer.media.MpvPlaybackNavigator;
 +import androidx.media3.mpvplayer.media.MpvPlaylist;
 +import androidx.media3.mpvplayer.media.MpvSubtitleController;
@@ -61993,15 +63322,13 @@ index 0000000..10c2392
 +  private final PlaybackException readFailure = mock(PlaybackException.class);
 +
 +  @Test
-+  public void onEndFile_loadFailureAfterNextStart_reportsPlayerError() {
++  public void onEndFile_loadFailure_reportsPlayerError() {
 +    Uri uri = mock(Uri.class);
 +    PlaybackException error = mock(PlaybackException.class);
 +    MpvPlaylist playlist = mock(MpvPlaylist.class);
 +    MpvPlaybackState playbackState = mock(MpvPlaybackState.class);
-+    MpvEndFileGuard endFileGuard = new MpvEndFileGuard();
 +    MpvPlaybackErrorFactory errorFactory = mock(MpvPlaybackErrorFactory.class);
 +    MpvPlaybackEventHandler.Host host = mock(MpvPlaybackEventHandler.Host.class);
-+    endFileGuard.expect();
 +    when(playlist.currentUri()).thenReturn(uri);
 +    when(playbackState.onEndFile()).thenReturn(true);
 +    when(errorFactory.createEndFileFailure(
@@ -62016,7 +63343,6 @@ index 0000000..10c2392
 +            playlist,
 +            mock(MpvPlaybackNavigator.class),
 +            playbackState,
-+            endFileGuard,
 +            mock(MpvChapterController.class),
 +            mock(MpvEditionController.class),
 +            mock(MpvSubtitleController.class),
@@ -62264,7 +63590,6 @@ index 0000000..10c2392
 +        mock(MpvPlaylist.class),
 +        mock(MpvPlaybackNavigator.class),
 +        playbackState,
-+        new MpvEndFileGuard(),
 +        mock(MpvChapterController.class),
 +        mock(MpvEditionController.class),
 +        mock(MpvSubtitleController.class),
@@ -62386,6 +63711,107 @@ index 0000000..6ae594f
 +    return playbackState;
 +  }
 +}
+diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvAnswersTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvAnswersTest.java
+new file mode 100644
+index 0000000..046f6d1
+--- /dev/null
++++ b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvAnswersTest.java
+@@ -0,0 +1,95 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package androidx.media3.mpvplayer.nativebridge;
++
++import static com.google.common.truth.Truth.assertThat;
++
++import com.google.common.util.concurrent.Uninterruptibles;
++import java.util.concurrent.CountDownLatch;
++import java.util.concurrent.TimeUnit;
++import org.junit.After;
++import org.junit.Test;
++
++public final class MpvAnswersTest {
++
++  private final MpvAnswers answers = new MpvAnswers(Thread.currentThread());
++
++  @After
++  public void tearDown() {
++    MpvNativeSessionRegistry.setAnswering(true);
++  }
++
++  @Test
++  public void ask_returnsTheAnswer() {
++    assertThat(answers.ask(() -> "gpu")).isEqualTo("gpu");
++    assertThat(answers.<String>ask(() -> null)).isNull();
++    assertThat(MpvNativeSessionRegistry.isAnswering()).isTrue();
++  }
++
++  @Test
++  public void ask_onAnotherThread_waitsHoweverLongItTakes() throws Exception {
++    String[] result = new String[1];
++    Thread eventThread =
++        new Thread(
++            () ->
++                result[0] =
++                    answers.ask(
++                        () -> {
++                          Uninterruptibles.sleepUninterruptibly(
++                              MpvAnswers.MAX_WAIT_MS + 200, TimeUnit.MILLISECONDS);
++                          return "gpu";
++                        }));
++    eventThread.start();
++    eventThread.join();
++
++    assertThat(result[0]).isEqualTo("gpu");
++    assertThat(MpvNativeSessionRegistry.isAnswering()).isTrue();
++  }
++
++  @Test
++  public void ask_withoutAnAnswer_waitsForAMomentAndThenNoMoreUntilMpvAnswers() {
++    CountDownLatch hang = new CountDownLatch(1);
++    long startNs = System.nanoTime();
++
++    String first =
++        answers.ask(
++            () -> {
++              Uninterruptibles.awaitUninterruptibly(hang);
++              return "gpu";
++            });
++    long firstMs = getElapsedMs(startNs);
++    String second = answers.ask(() -> "gpu");
++    boolean replied = answers.awaitReply(1);
++    long bothMs = getElapsedMs(startNs);
++
++    assertThat(first).isNull();
++    assertThat(second).isNull();
++    assertThat(replied).isFalse();
++    assertThat(firstMs).isAtLeast(MpvAnswers.MAX_WAIT_MS - 100);
++    assertThat(bothMs - firstMs).isLessThan(500);
++    assertThat(MpvNativeSessionRegistry.isAnswering()).isFalse();
++
++    hang.countDown();
++    answers.onReply(1);
++
++    assertThat(MpvNativeSessionRegistry.isAnswering()).isTrue();
++    assertThat(answers.ask(() -> "gpu")).isEqualTo("gpu");
++  }
++
++  private static long getElapsedMs(long startNs) {
++    return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
++  }
++}
 diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvClientLogTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvClientLogTest.java
 new file mode 100644
 index 0000000..318efea
@@ -62503,10 +63929,10 @@ index 0000000..318efea
 +}
 diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvClientTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvClientTest.java
 new file mode 100644
-index 0000000..829be4b
+index 0000000..33b6cfc
 --- /dev/null
 +++ b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvClientTest.java
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,297 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -62526,13 +63952,23 @@ index 0000000..829be4b
 +
 +import static com.google.common.truth.Truth.assertThat;
 +
++import androidx.media3.common.util.Consumer;
++import com.google.common.util.concurrent.Uninterruptibles;
 +import is.xyz.mpv.MPVLib;
 +import java.util.ArrayList;
 +import java.util.List;
++import java.util.concurrent.TimeUnit;
 +import java.util.concurrent.atomic.AtomicBoolean;
++import java.util.concurrent.atomic.AtomicInteger;
++import org.junit.After;
 +import org.junit.Test;
 +
 +public final class MpvClientTest {
++
++  @After
++  public void tearDown() {
++    MpvNativeSessionRegistry.setAnswering(true);
++  }
 +
 +  @Test
 +  public void commands_areSubmittedToNativeQueueInCallOrder() {
@@ -62664,12 +64100,119 @@ index 0000000..829be4b
 +    assertThat(callbackResult.get()).isTrue();
 +  }
 +
++  @Test
++  public void acceptedCallback_isRunOnlyWhenMpvAccepts() {
++    FakeNativeCommandQueue nativeApi = new FakeNativeCommandQueue();
++    MpvClient client = new MpvClient(nativeApi);
++    AtomicInteger accepted = new AtomicInteger();
++    String[] command = {"loadfile", "test.mp4", "replace"};
++    assertThat(client.command(command, accepted::incrementAndGet)).isTrue();
++    assertThat(client.command(command, accepted::incrementAndGet)).isTrue();
++
++    client.onReplySeen(nativeApi.requestIds.get(0), MPVLib.MpvError.MPV_ERROR_COMMAND);
++    assertThat(accepted.get()).isEqualTo(0);
++
++    client.onReplySeen(nativeApi.requestIds.get(1), MPVLib.MpvError.MPV_ERROR_SUCCESS);
++    client.onReplySeen(nativeApi.requestIds.get(1), MPVLib.MpvError.MPV_ERROR_SUCCESS);
++    assertThat(accepted.get()).isEqualTo(1);
++
++    nativeApi.result = MPVLib.MpvError.MPV_ERROR_UNINITIALIZED;
++    assertThat(client.command(command, accepted::incrementAndGet)).isFalse();
++    client.onReplySeen(nativeApi.requestIds.get(2), MPVLib.MpvError.MPV_ERROR_SUCCESS);
++    assertThat(accepted.get()).isEqualTo(1);
++  }
++
++  @Test
++  public void unansweredRequest_isTheOldestWithoutAReply() {
++    FakeNativeCommandQueue nativeApi = new FakeNativeCommandQueue();
++    MpvClient client = new MpvClient(nativeApi);
++    AtomicInteger requests = new AtomicInteger();
++    client.setRequestListener(requests::incrementAndGet);
++    assertThat(client.getUnansweredRequest()).isEqualTo(MpvResponseWatch.NOTHING);
++
++    client.command(new String[] {"stop"});
++    client.commandReadingSource(new String[] {"sub-add", "https://example.test/1.srt"});
++    client.setPropertyInt("chapter", 0);
++
++    assertThat(requests.get()).isEqualTo(3);
++    assertThat(client.getUnansweredRequest()).isEqualTo(nativeApi.requestIds.get(0));
++    assertThat(client.getUnansweredAction(nativeApi.requestIds.get(0))).isEqualTo("command:stop");
++
++    client.onReplySeen(nativeApi.requestIds.get(0), MPVLib.MpvError.MPV_ERROR_SUCCESS);
++    assertThat(client.getUnansweredRequest()).isEqualTo(MpvResponseWatch.READING);
++
++    client.onReplySeen(nativeApi.requestIds.get(1), MPVLib.MpvError.MPV_ERROR_SUCCESS);
++    client.onCommandReply(nativeApi.requestIds.get(0), MPVLib.MpvError.MPV_ERROR_SUCCESS);
++    client.onCommandReply(nativeApi.requestIds.get(1), MPVLib.MpvError.MPV_ERROR_SUCCESS);
++    assertThat(client.getUnansweredRequest()).isEqualTo(nativeApi.requestIds.get(2));
++    assertThat(client.getUnansweredAction(nativeApi.requestIds.get(2)))
++        .isEqualTo("setProperty:chapter");
++  }
++
++  @Test
++  public void detachSurface_returnsOnceMpvHasLetGoOfIt() {
++    FakeNativeCommandQueue nativeApi = new FakeNativeCommandQueue();
++    MpvClient client = new MpvClient(nativeApi);
++    AtomicBoolean letGo = new AtomicBoolean();
++    nativeApi.listener =
++        requestId ->
++            new Thread(
++                    () -> {
++                      Uninterruptibles.sleepUninterruptibly(100, TimeUnit.MILLISECONDS);
++                      letGo.set(true);
++                      client.onReplySeen(requestId, MPVLib.MpvError.MPV_ERROR_SUCCESS);
++                    })
++                .start();
++
++    assertThat(client.detachSurface()).isTrue();
++
++    assertThat(letGo.get()).isTrue();
++    assertThat(nativeApi.operations).containsExactly("property:wid");
++    assertThat(nativeApi.propertyValues).containsExactly("0");
++    assertThat(MpvNativeSessionRegistry.isAnswering()).isTrue();
++  }
++
++  @Test
++  public void detachSurface_mpvDoesNotLetGo_waitsForAMomentAndOnlyOnce() {
++    FakeNativeCommandQueue nativeApi = new FakeNativeCommandQueue();
++    MpvClient client = new MpvClient(nativeApi);
++    long startNs = System.nanoTime();
++
++    assertThat(client.detachSurface()).isTrue();
++    long firstMs = getElapsedMs(startNs);
++    assertThat(client.detachOsdSurface()).isTrue();
++    long bothMs = getElapsedMs(startNs);
++
++    assertThat(firstMs).isAtLeast(MpvAnswers.MAX_WAIT_MS - 100);
++    assertThat(bothMs - firstMs).isLessThan(500);
++    assertThat(nativeApi.operations)
++        .containsExactly("property:wid", "property:android-osd-wid")
++        .inOrder();
++    assertThat(MpvNativeSessionRegistry.isAnswering()).isFalse();
++  }
++
++  @Test
++  public void detachSurface_whileMpvReadsASubtitle_isNoSignOfAHang() {
++    FakeNativeCommandQueue nativeApi = new FakeNativeCommandQueue();
++    MpvClient client = new MpvClient(nativeApi);
++    client.commandReadingSource(new String[] {"sub-add", "https://example.test/1.srt"});
++
++    assertThat(client.detachSurface()).isTrue();
++
++    assertThat(MpvNativeSessionRegistry.isAnswering()).isTrue();
++  }
++
++  private static long getElapsedMs(long startNs) {
++    return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
++  }
++
 +  private static final class FakeNativeCommandQueue implements MpvClient.NativeCommandQueue {
 +
 +    private final List<Long> requestIds = new ArrayList<>();
 +    private final List<String[]> commands = new ArrayList<>();
 +    private final List<String> operations = new ArrayList<>();
 +    private final List<String> propertyValues = new ArrayList<>();
++    private Consumer<Long> listener = requestId -> {};
 +    private int result;
 +
 +    @Override
@@ -62682,16 +64225,17 @@ index 0000000..829be4b
 +      } else {
 +        operations.add("command:" + command[0]);
 +      }
++      listener.accept(requestId);
 +      return result;
 +    }
 +  }
 +}
 diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvCommandDispatcherTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvCommandDispatcherTest.java
 new file mode 100644
-index 0000000..64e5308
+index 0000000..b2f35a0
 --- /dev/null
 +++ b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvCommandDispatcherTest.java
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,62 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -62711,6 +64255,7 @@ index 0000000..64e5308
 +
 +import static com.google.common.truth.Truth.assertThat;
 +import static org.mockito.AdditionalMatchers.aryEq;
++import static org.mockito.ArgumentMatchers.same;
 +import static org.mockito.Mockito.mock;
 +import static org.mockito.Mockito.verify;
 +import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -62741,14 +64286,15 @@ index 0000000..64e5308
 +    MpvClient client = mock(MpvClient.class);
 +    MpvCommandDispatcher dispatcher = new MpvCommandDispatcher(client);
 +    Uri uri = mock(Uri.class);
++    Runnable acceptedCallback = () -> {};
 +    String[] command = {"loadfile", "https://example.test/video.m3u8", "replace"};
 +    when(uri.toString()).thenReturn("https://example.test/video.m3u8");
-+    when(client.command(aryEq(command))).thenReturn(true);
++    when(client.command(aryEq(command), same(acceptedCallback))).thenReturn(true);
 +
-+    boolean queued = dispatcher.loadFile(uri, Collections.emptyList());
++    boolean queued = dispatcher.loadFile(uri, Collections.emptyList(), acceptedCallback);
 +
 +    assertThat(queued).isTrue();
-+    verify(client).command(aryEq(command));
++    verify(client).command(aryEq(command), same(acceptedCallback));
 +    verifyNoMoreInteractions(client);
 +  }
 +}
@@ -62809,10 +64355,10 @@ index 0000000..60d5903
 +}
 diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvEventAdapterTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvEventAdapterTest.java
 new file mode 100644
-index 0000000..1f51280
+index 0000000..9db424d
 --- /dev/null
 +++ b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvEventAdapterTest.java
-@@ -0,0 +1,281 @@
+@@ -0,0 +1,425 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -62833,12 +64379,16 @@ index 0000000..1f51280
 +import static com.google.common.truth.Truth.assertThat;
 +import static is.xyz.mpv.MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_ERROR;
 +import static is.xyz.mpv.MPVLib.MpvError.MPV_ERROR_LOADING_FAILED;
++import static is.xyz.mpv.MPVLib.MpvError.MPV_ERROR_SUCCESS;
 +import static org.mockito.Mockito.any;
++import static org.mockito.Mockito.anyInt;
 +import static org.mockito.Mockito.clearInvocations;
 +import static org.mockito.Mockito.doAnswer;
++import static org.mockito.Mockito.inOrder;
 +import static org.mockito.Mockito.mock;
 +import static org.mockito.Mockito.never;
 +import static org.mockito.Mockito.verify;
++import static org.mockito.Mockito.verifyNoInteractions;
 +import static org.mockito.Mockito.verifyNoMoreInteractions;
 +import static org.mockito.Mockito.when;
 +
@@ -62846,6 +64396,7 @@ index 0000000..1f51280
 +import is.xyz.mpv.MPVLib;
 +import java.util.concurrent.atomic.AtomicReference;
 +import org.junit.Test;
++import org.mockito.InOrder;
 +
 +public final class MpvEventAdapterTest {
 +
@@ -63031,8 +64582,7 @@ index 0000000..1f51280
 +    AtomicReference<Runnable> posted = capturePlayerLooperTask(playerEventHost);
 +    MpvLoadGeneration loadGeneration = new MpvLoadGeneration();
 +    MpvEventAdapter adapter = createAdapter(playerEventHost, propertyEventHost, loadGeneration);
-+    loadGeneration.onLoadRequested();
-+    adapter.event(MPVLib.MpvEvent.MPV_EVENT_START_FILE);
++    startFile(adapter, loadGeneration, loadGeneration.onLoadRequested());
 +    loadGeneration.onLoadRequested();
 +
 +    adapter.eventEndFile(
@@ -63052,8 +64602,7 @@ index 0000000..1f51280
 +    AtomicReference<Runnable> posted = capturePlayerLooperTask(playerEventHost);
 +    MpvLoadGeneration loadGeneration = new MpvLoadGeneration();
 +    MpvEventAdapter adapter = createAdapter(playerEventHost, propertyEventHost, loadGeneration);
-+    loadGeneration.onLoadRequested();
-+    adapter.event(MPVLib.MpvEvent.MPV_EVENT_START_FILE);
++    startFile(adapter, loadGeneration, loadGeneration.onLoadRequested());
 +
 +    adapter.eventEndFile(
 +        MPV_END_FILE_REASON_ERROR, MPV_ERROR_LOADING_FAILED, "loading failed");
@@ -63061,6 +64610,147 @@ index 0000000..1f51280
 +
 +    verify(playerEventHost)
 +        .onEndFile(MPV_END_FILE_REASON_ERROR, MPV_ERROR_LOADING_FAILED, "loading failed");
++  }
++
++  @Test
++  public void endFile_fromLoadOvertakenBeforeItStarted_isIgnored() {
++    MpvEventAdapter.PlayerEventHost playerEventHost =
++        mock(MpvEventAdapter.PlayerEventHost.class);
++    runPlayerLooperTasksAtOnce(playerEventHost);
++    MpvLoadGeneration loadGeneration = new MpvLoadGeneration();
++    MpvEventAdapter adapter =
++        createAdapter(
++            playerEventHost, mock(MpvEventAdapter.PropertyEventHost.class), loadGeneration);
++    long overtakenLoad = loadGeneration.onLoadRequested();
++    long lastLoad = loadGeneration.onLoadRequested();
++
++    startFile(adapter, loadGeneration, overtakenLoad);
++    adapter.eventEndFile(
++        MPV_END_FILE_REASON_ERROR, MPV_ERROR_LOADING_FAILED, "loading failed");
++
++    verify(playerEventHost, never()).onStartFile();
++    verify(playerEventHost, never()).onEndFile(anyInt(), anyInt(), any());
++
++    startFile(adapter, loadGeneration, lastLoad);
++    adapter.eventEndFile(
++        MPV_END_FILE_REASON_ERROR, MPV_ERROR_LOADING_FAILED, "loading failed");
++
++    verify(playerEventHost).onStartFile();
++    verify(playerEventHost)
++        .onEndFile(MPV_END_FILE_REASON_ERROR, MPV_ERROR_LOADING_FAILED, "loading failed");
++  }
++
++  @Test
++  public void events_afterStopRequest_neitherAskMpvNorReachThePlayer() {
++    MpvEventAdapter.PlayerEventHost playerEventHost =
++        mock(MpvEventAdapter.PlayerEventHost.class);
++    MpvEventAdapter.PropertyEventHost propertyEventHost =
++        mock(MpvEventAdapter.PropertyEventHost.class);
++    runPlayerLooperTasksAtOnce(playerEventHost);
++    MpvLoadGeneration loadGeneration = new MpvLoadGeneration();
++    MpvEventAdapter adapter = createAdapter(playerEventHost, propertyEventHost, loadGeneration);
++    startFile(adapter, loadGeneration, loadGeneration.onLoadRequested());
++    clearInvocations(playerEventHost);
++    loadGeneration.onStopRequested();
++
++    adapter.event(MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED);
++    adapter.event(MPVLib.MpvEvent.MPV_EVENT_AUDIO_RECONFIG);
++    adapter.event(MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART);
++    adapter.eventProperty(MpvConstants.PROP_TRACK_LIST);
++    adapter.eventProperty(MpvConstants.PROP_CHAPTER_LIST);
++    adapter.eventProperty(MpvConstants.PROP_CURRENT_VIDEO_ALBUMART, true);
++    adapter.eventProperty(MpvConstants.PROP_TIME_POS, 12.5);
++
++    verifyNoInteractions(playerEventHost, propertyEventHost);
++  }
++
++  @Test
++  public void videoOutputChanged_isAppliedWhateverFileMpvHas() {
++    MpvEventAdapter.PlayerEventHost playerEventHost =
++        mock(MpvEventAdapter.PlayerEventHost.class);
++    MpvEventAdapter.PropertyEventHost propertyEventHost =
++        mock(MpvEventAdapter.PropertyEventHost.class);
++    runPlayerLooperTasksAtOnce(playerEventHost);
++    MpvLoadGeneration loadGeneration = new MpvLoadGeneration();
++    MpvEventAdapter adapter = createAdapter(playerEventHost, propertyEventHost, loadGeneration);
++    startFile(adapter, loadGeneration, loadGeneration.onLoadRequested());
++    loadGeneration.onStopRequested();
++
++    adapter.eventProperty(MpvConstants.PROP_CURRENT_VIDEO_OUTPUT, "gpu");
++    adapter.eventProperty(MpvConstants.PROP_CURRENT_VIDEO_OUTPUT);
++
++    InOrder order = inOrder(propertyEventHost);
++    order.verify(propertyEventHost).onVideoOutputProperty("gpu");
++    order.verify(propertyEventHost).onVideoOutputProperty(null);
++  }
++
++  @Test
++  public void audioReconfig_readsOutputBeforePostingAndAppliesItBeforeTheListenerIsTold() {
++    MpvEventAdapter.PlayerEventHost playerEventHost =
++        mock(MpvEventAdapter.PlayerEventHost.class);
++    MpvEventAdapter.PropertyEventHost propertyEventHost =
++        mock(MpvEventAdapter.PropertyEventHost.class);
++    Runnable listener = mock(Runnable.class);
++    AtomicReference<Runnable> posted = capturePlayerLooperTask(playerEventHost);
++    MpvPlaybackProperties.AudioOutput audioOutput =
++        new MpvPlaybackProperties.AudioOutput("s16", /* channelCount= */ 2);
++    when(propertyEventHost.readAudioOutput()).thenReturn(audioOutput);
++    MpvEventAdapter adapter =
++        new MpvEventAdapter(
++            playerEventHost,
++            propertyEventHost,
++            (requestId, error) -> {},
++            listener,
++            new MpvLoadGeneration());
++
++    adapter.event(MPVLib.MpvEvent.MPV_EVENT_AUDIO_RECONFIG);
++
++    verify(propertyEventHost).readAudioOutput();
++    verifyNoInteractions(listener);
++
++    posted.get().run();
++
++    InOrder order = inOrder(propertyEventHost, listener);
++    order.verify(propertyEventHost).onAudioOutput(audioOutput);
++    order.verify(listener).run();
++  }
++
++  @Test
++  public void commandReply_isSeenBeforeItIsPosted() {
++    MpvEventAdapter.PlayerEventHost playerEventHost =
++        mock(MpvEventAdapter.PlayerEventHost.class);
++    MpvEventAdapter.CommandReplyListener listener =
++        mock(MpvEventAdapter.CommandReplyListener.class);
++    MpvEventAdapter adapter =
++        new MpvEventAdapter(
++            playerEventHost,
++            mock(MpvEventAdapter.PropertyEventHost.class),
++            listener,
++            () -> {},
++            new MpvLoadGeneration());
++
++    adapter.eventCommandReply(7, MPV_ERROR_SUCCESS);
++
++    InOrder order = inOrder(playerEventHost, listener);
++    order.verify(listener).onReplySeen(7, MPV_ERROR_SUCCESS);
++    order.verify(playerEventHost).runOnPlayerLooper(any());
++  }
++
++  /** Has mpv accept a load and start its file. */
++  private static void startFile(
++      MpvEventAdapter adapter, MpvLoadGeneration loadGeneration, long generation) {
++    loadGeneration.onLoadAccepted(generation);
++    adapter.event(MPVLib.MpvEvent.MPV_EVENT_START_FILE);
++  }
++
++  private static void runPlayerLooperTasksAtOnce(MpvEventAdapter.PlayerEventHost playerEventHost) {
++    doAnswer(
++            invocation -> {
++              invocation.<Runnable>getArgument(0).run();
++              return null;
++            })
++        .when(playerEventHost)
++        .runOnPlayerLooper(any());
 +  }
 +
 +  private static MpvEventAdapter createAdapter(
@@ -63092,6 +64782,105 @@ index 0000000..1f51280
 +        .when(playerEventHost)
 +        .runOnPlayerLooper(any());
 +    return posted;
++  }
++}
+diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvNativeCallsTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvNativeCallsTest.java
+new file mode 100644
+index 0000000..89bfe82
+--- /dev/null
++++ b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvNativeCallsTest.java
+@@ -0,0 +1,93 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package androidx.media3.mpvplayer.nativebridge;
++
++import static com.google.common.truth.Truth.assertThat;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++import java.util.concurrent.CountDownLatch;
++import java.util.concurrent.atomic.AtomicBoolean;
++import org.junit.Test;
++
++public final class MpvNativeCallsTest {
++
++  private final MpvNativeCalls calls = new MpvNativeCalls();
++
++  @Test
++  public void tell_whileAQuestionIsOpen_isPassedOnInItsTurnOnceThatIsAnswered() throws Exception {
++    List<String> given = Collections.synchronizedList(new ArrayList<>());
++    CountDownLatch asked = new CountDownLatch(1);
++    CountDownLatch answer = new CountDownLatch(1);
++    Thread eventThread =
++        new Thread(
++            () ->
++                calls.ask(
++                    () -> {
++                      asked.countDown();
++                      awaitUninterruptibly(answer);
++                      return true;
++                    }));
++    eventThread.start();
++    asked.await();
++
++    calls.tell(deferred -> given.add("first " + deferred));
++    calls.tell(deferred -> given.add("second " + deferred));
++    assertThat(given).isEmpty();
++    answer.countDown();
++    eventThread.join();
++    calls.tell(deferred -> given.add("third " + deferred));
++
++    assertThat(given).containsExactly("first true", "second true", "third false").inOrder();
++  }
++
++  @Test
++  public void tell_amidQuestions_everyOrderIsPassedOnOnceAndInItsTurn() throws Exception {
++    int count = 100_000;
++    // Not synchronized on purpose: orders are passed on one at a time.
++    List<Integer> given = new ArrayList<>();
++    AtomicBoolean done = new AtomicBoolean();
++    Thread eventThread =
++        new Thread(
++            () -> {
++              while (!done.get()) {
++                calls.ask(() -> true);
++              }
++            });
++    eventThread.start();
++
++    for (int i = 0; i < count; i++) {
++      int number = i;
++      calls.tell(deferred -> given.add(number));
++    }
++    done.set(true);
++    eventThread.join();
++
++    assertThat(given).hasSize(count);
++    for (int i = 0; i < count; i++) {
++      assertThat(given.get(i)).isEqualTo(i);
++    }
++  }
++
++  private static void awaitUninterruptibly(CountDownLatch latch) {
++    try {
++      latch.await();
++    } catch (InterruptedException e) {
++      throw new AssertionError(e);
++    }
 +  }
 +}
 diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvNativeLifecycleTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvNativeLifecycleTest.java
@@ -63366,10 +65155,10 @@ index 0000000..b8918af
 +}
 diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvNativeSessionRegistryTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvNativeSessionRegistryTest.java
 new file mode 100644
-index 0000000..6441b3b
+index 0000000..d302a3d
 --- /dev/null
 +++ b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvNativeSessionRegistryTest.java
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,171 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -63388,6 +65177,7 @@ index 0000000..6441b3b
 +package androidx.media3.mpvplayer.nativebridge;
 +
 +import static com.google.common.truth.Truth.assertThat;
++import static java.util.concurrent.TimeUnit.SECONDS;
 +
 +import java.util.concurrent.atomic.AtomicInteger;
 +import org.junit.After;
@@ -63492,6 +65282,38 @@ index 0000000..6441b3b
 +  }
 +
 +  @Test
++  public void isAnswering_sessionTakesLongToEnd_returnsFalseUntilItHas() {
++    assertThat(MpvNativeSessionRegistry.acquire(owner, () -> {}))
++        .isEqualTo(MpvNativeSessionRegistry.AcquireResult.ACQUIRED);
++    long nowNs = System.nanoTime();
++    assertThat(MpvNativeSessionRegistry.isAnswering(nowNs + SECONDS.toNanos(60))).isTrue();
++
++    MpvNativeSessionRegistry.beginRelease(owner);
++
++    assertThat(MpvNativeSessionRegistry.isAnswering(nowNs + SECONDS.toNanos(4))).isTrue();
++    assertThat(MpvNativeSessionRegistry.isAnswering(nowNs + SECONDS.toNanos(60))).isFalse();
++
++    MpvNativeSessionRegistry.release(owner);
++
++    assertThat(MpvNativeSessionRegistry.isAnswering(nowNs + SECONDS.toNanos(60))).isTrue();
++  }
++
++  @Test
++  public void isAnswering_mpvWaitedForInVain_returnsFalseUntilTheSessionHasEnded() {
++    assertThat(MpvNativeSessionRegistry.acquire(owner, () -> {}))
++        .isEqualTo(MpvNativeSessionRegistry.AcquireResult.ACQUIRED);
++
++    MpvNativeSessionRegistry.setAnswering(false);
++    MpvNativeSessionRegistry.beginRelease(owner);
++
++    assertThat(MpvNativeSessionRegistry.isAnswering()).isFalse();
++
++    MpvNativeSessionRegistry.release(owner);
++
++    assertThat(MpvNativeSessionRegistry.isAnswering()).isTrue();
++  }
++
++  @Test
 +  public void abortRelease_retriesPendingAcquireWithoutHandoff() {
 +    AtomicInteger availableCalls = new AtomicInteger();
 +    assertThat(MpvNativeSessionRegistry.acquire(owner, () -> {}))
@@ -63510,10 +65332,10 @@ index 0000000..6441b3b
 +}
 diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvPlaybackPropertiesTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvPlaybackPropertiesTest.java
 new file mode 100644
-index 0000000..3b3f3fd
+index 0000000..e655649
 --- /dev/null
 +++ b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvPlaybackPropertiesTest.java
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,58 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -63531,9 +65353,10 @@ index 0000000..3b3f3fd
 + */
 +package androidx.media3.mpvplayer.nativebridge;
 +
-+import static androidx.media3.mpvplayer.nativebridge.MpvConstants.PROP_IDLE_ACTIVE;
 +import static com.google.common.truth.Truth.assertThat;
++import static org.mockito.Mockito.clearInvocations;
 +import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.verifyNoInteractions;
 +import static org.mockito.Mockito.when;
 +
 +import org.junit.Test;
@@ -63541,32 +65364,166 @@ index 0000000..3b3f3fd
 +public final class MpvPlaybackPropertiesTest {
 +
 +  @Test
-+  public void hasActiveFile_idleActiveFalse_returnsTrue() {
++  public void outputs_areWhatMpvSaidLast() {
 +    MpvPropertyAccessor properties = mock(MpvPropertyAccessor.class);
-+    when(properties.getBoolean(PROP_IDLE_ACTIVE)).thenReturn(false);
++    when(properties.getString("audio-out-params/format")).thenReturn("spdif-ac3");
++    when(properties.getInt("audio-params/channel-count")).thenReturn(6);
++    MpvPlaybackProperties playbackProperties = new MpvPlaybackProperties(properties);
 +
-+    boolean hasActiveFile = new MpvPlaybackProperties(properties).hasActiveFile(false);
++    playbackProperties.setAudioOutput(playbackProperties.readAudioOutput());
++    playbackProperties.setCurrentVideoOutput("gpu");
++    clearInvocations(properties);
 +
-+    assertThat(hasActiveFile).isTrue();
++    assertThat(playbackProperties.getAudioOutputFormat()).isEqualTo("spdif-ac3");
++    assertThat(playbackProperties.getAudioChannelCount()).isEqualTo(6);
++    assertThat(playbackProperties.getCurrentVideoOutput()).isEqualTo("gpu");
++    verifyNoInteractions(properties);
 +  }
 +
 +  @Test
-+  public void hasActiveFile_idleActiveTrue_returnsFalse() {
-+    MpvPropertyAccessor properties = mock(MpvPropertyAccessor.class);
-+    when(properties.getBoolean(PROP_IDLE_ACTIVE)).thenReturn(true);
++  public void outputs_endWithTheNativeSession() {
++    MpvPlaybackProperties playbackProperties =
++        new MpvPlaybackProperties(mock(MpvPropertyAccessor.class));
++    playbackProperties.setAudioOutput(new MpvPlaybackProperties.AudioOutput("s16", 2));
++    playbackProperties.setCurrentVideoOutput("gpu");
 +
-+    boolean hasActiveFile = new MpvPlaybackProperties(properties).hasActiveFile(true);
++    playbackProperties.onNativeSessionEnded();
 +
-+    assertThat(hasActiveFile).isFalse();
++    assertThat(playbackProperties.getAudioOutputFormat()).isNull();
++    assertThat(playbackProperties.getAudioChannelCount()).isNull();
++    assertThat(playbackProperties.getCurrentVideoOutput()).isNull();
++  }
++}
+diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvResponseWatchTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvResponseWatchTest.java
+new file mode 100644
+index 0000000..4d7bf08
+--- /dev/null
++++ b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/nativebridge/MpvResponseWatchTest.java
+@@ -0,0 +1,126 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package androidx.media3.mpvplayer.nativebridge;
++
++import static com.google.common.truth.Truth.assertThat;
++
++import android.os.Handler;
++import android.os.Looper;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.concurrent.TimeUnit;
++import org.junit.Test;
++import org.junit.runner.RunWith;
++import org.robolectric.RobolectricTestRunner;
++import org.robolectric.shadows.ShadowLooper;
++import org.robolectric.shadows.ShadowSystemClock;
++
++@RunWith(RobolectricTestRunner.class)
++public final class MpvResponseWatchTest {
++
++  private final FakeHost host = new FakeHost();
++  private final MpvResponseWatch watch =
++      new MpvResponseWatch(new Handler(Looper.getMainLooper()), host);
++
++  @Test
++  public void orderLeftUndone_isReportedOnceAfterFiveSeconds() {
++    host.waitedFor = 7;
++    watch.start();
++
++    ShadowLooper.idleMainLooper(4900, TimeUnit.MILLISECONDS);
++    assertThat(host.reported).isEmpty();
++
++    ShadowLooper.idleMainLooper(60, TimeUnit.SECONDS);
++    assertThat(host.reported).containsExactly(7L);
 +  }
 +
 +  @Test
-+  public void hasActiveFile_idleActiveUnavailable_returnsFallback() {
-+    MpvPropertyAccessor properties = mock(MpvPropertyAccessor.class);
-+    when(properties.getBoolean(PROP_IDLE_ACTIVE)).thenReturn(null);
++  public void ordersAnsweredOneAfterTheOther_areNotReported() {
++    watch.start();
++    for (int i = 1; i <= 60; i++) {
++      host.waitedFor = i / 3 + 1;
++      ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
++    }
 +
-+    assertThat(new MpvPlaybackProperties(properties).hasActiveFile(true)).isTrue();
-+    assertThat(new MpvPlaybackProperties(properties).hasActiveFile(false)).isFalse();
++    assertThat(host.reported).isEmpty();
++  }
++
++  @Test
++  public void addressBeingRead_isNotReported() {
++    host.waitedFor = MpvResponseWatch.READING;
++    watch.start();
++
++    ShadowLooper.idleMainLooper(60, TimeUnit.SECONDS);
++
++    assertThat(host.reported).isEmpty();
++  }
++
++  @Test
++  public void sessionThatDoesNotEnd_isReported() {
++    host.waitedFor = MpvResponseWatch.SESSION;
++    watch.start();
++
++    ShadowLooper.idleMainLooper(60, TimeUnit.SECONDS);
++
++    assertThat(host.reported).containsExactly(MpvResponseWatch.SESSION);
++  }
++
++  @Test
++  public void processStoodStill_isNoSignOfAHang() {
++    host.waitedFor = 7;
++    watch.start();
++
++    ShadowSystemClock.advanceBy(60, TimeUnit.SECONDS);
++    ShadowLooper.idleMainLooper();
++
++    assertThat(host.reported).isEmpty();
++  }
++
++  @Test
++  public void nothingWaitedFor_watchEndsUntilStartedAgain() {
++    watch.start();
++    ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
++    int askedBefore = host.asked;
++    ShadowLooper.idleMainLooper(60, TimeUnit.SECONDS);
++    assertThat(host.asked).isEqualTo(askedBefore);
++
++    host.waitedFor = 8;
++    watch.start();
++    watch.start();
++    ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS);
++
++    assertThat(host.reported).containsExactly(8L);
++    assertThat(host.asked).isEqualTo(askedBefore + 5);
++  }
++
++  private static final class FakeHost implements MpvResponseWatch.Host {
++
++    private final List<Long> reported = new ArrayList<>();
++    private long waitedFor = MpvResponseWatch.NOTHING;
++    private int asked;
++
++    @Override
++    public long getWaitedFor() {
++      asked++;
++      return waitedFor;
++    }
++
++    @Override
++    public void onNotAnswering(long waitedFor) {
++      reported.add(waitedFor);
++    }
 +  }
 +}
 diff --git a/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/options/MpvNetworkOptionsTest.java b/libraries/mpvplayer/src/test/java/androidx/media3/mpvplayer/options/MpvNetworkOptionsTest.java
@@ -66322,7 +68279,7 @@ index 0000000..91ac45d
 +  }
 +}
 diff --git a/libraries/ui/src/main/java/androidx/media3/ui/PlayerView.java b/libraries/ui/src/main/java/androidx/media3/ui/PlayerView.java
-index 0b1bdd6..d984398 100644
+index 0b1bdd6..3aeedcb 100644
 --- a/libraries/ui/src/main/java/androidx/media3/ui/PlayerView.java
 +++ b/libraries/ui/src/main/java/androidx/media3/ui/PlayerView.java
 @@ -35,8 +35,10 @@ import android.content.res.TypedArray;
@@ -66433,7 +68390,7 @@ index 0b1bdd6..d984398 100644
      // Buffering view.
      bufferingView = findViewById(R.id.exo_buffering);
      if (bufferingView != null) {
-@@ -601,6 +624,50 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
+@@ -601,6 +624,66 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
      updateContentDescription();
    }
  
@@ -66446,8 +68403,24 @@ index 0b1bdd6..d984398 100644
 +            && !(surfaceView instanceof GLSurfaceView))) {
 +      return;
 +    }
++    replaceSurfaceView(/* useTextureView= */ render == 1);
++  }
++
++  /**
++   * Has the current player draw on a new surface. For one that takes over from a player that hangs:
++   * a surface can be drawn on by one player at a time, and a player that hangs does not let go of
++   * the one it had.
++   */
++  public void renewSurface() {
++    checkState(Looper.myLooper() == Looper.getMainLooper());
++    if (contentFrame != null && surfaceView != null) {
++      replaceSurfaceView(/* useTextureView= */ surfaceView instanceof TextureView);
++    }
++  }
++
++  private void replaceSurfaceView(boolean useTextureView) {
 +    @Nullable View oldSurfaceView = surfaceView;
-+    if (render == 1) {
++    if (useTextureView) {
 +      surfaceView = new TextureView(getContext());
 +    } else {
 +      SurfaceView view = new SurfaceView(getContext());
@@ -66461,7 +68434,7 @@ index 0b1bdd6..d984398 100644
 +    surfaceView.setLayoutParams(
 +        new ViewGroup.LayoutParams(
 +            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-+    contentFrame.addView(surfaceView, 0);
++    checkNotNull(contentFrame).addView(surfaceView, 0);
 +    surfaceViewIgnoresVideoAspectRatio = false;
 +    if (player != null && player.isCommandAvailable(COMMAND_SET_VIDEO_SURFACE)) {
 +      if (surfaceView instanceof TextureView) {
@@ -66484,7 +68457,7 @@ index 0b1bdd6..d984398 100644
    /**
     * Switches the view targeted by a given {@link Player}.
     *
-@@ -653,6 +720,9 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
+@@ -653,6 +736,9 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
      }
  
      @Nullable Player oldPlayer = this.player;
@@ -66494,7 +68467,7 @@ index 0b1bdd6..d984398 100644
      if (oldPlayer != null) {
        oldPlayer.removeListener(componentListener);
        if (oldPlayer.isCommandAvailable(COMMAND_SET_VIDEO_SURFACE)) {
-@@ -664,9 +734,11 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
+@@ -664,9 +750,11 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
        }
        clearImageOutput(oldPlayer);
      }
@@ -66506,7 +68479,7 @@ index 0b1bdd6..d984398 100644
      this.player = player;
      if (useController()) {
        controller.setPlayer(player);
-@@ -719,6 +791,23 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
+@@ -719,6 +807,23 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
      }
    }
  
@@ -66530,7 +68503,7 @@ index 0b1bdd6..d984398 100644
    @Override
    public void setVisibility(int visibility) {
      super.setVisibility(visibility);
-@@ -1407,6 +1496,22 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
+@@ -1407,6 +1512,22 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
      return overlayFrameLayout;
    }
  
@@ -66553,7 +68526,7 @@ index 0b1bdd6..d984398 100644
    /**
     * Gets the {@link SubtitleView}.
     *
-@@ -1419,6 +1524,58 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
+@@ -1419,6 +1540,58 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
      return subtitleView;
    }
  
@@ -66612,7 +68585,7 @@ index 0b1bdd6..d984398 100644
    @Override
    public boolean performClick() {
      toggleControllerVisibility();
-@@ -1475,6 +1632,23 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
+@@ -1475,6 +1648,23 @@ public class PlayerView extends FrameLayout implements AdViewProvider {
      }
    }
  

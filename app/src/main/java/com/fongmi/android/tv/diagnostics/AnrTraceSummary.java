@@ -18,6 +18,10 @@ import java.util.regex.Pattern;
  * state and top frames (class, method, file and line), its native frames as library!function, and, when it
  * waited for a lock, the top frames of the thread holding it. No thread names (OkHttp names its threads
  * after the address it is fetching), paths, addresses or lock ids.
+ * <p>
+ * Of MPV, which two devices waited for in vain (2026-12), its own threads too, by the names it gives them: where the
+ * packages hold no function names, as in libmpv.so, the place inside the library, to be looked up in the unstripped one
+ * kept of each native build.
  */
 public final class AnrTraceSummary {
 
@@ -26,9 +30,14 @@ public final class AnrTraceSummary {
     private static final int MAX_NATIVE = 4;
     private static final int MAX_HOLDER = 8;
     private static final int MAX_KIND = 60;
+    private static final int MAX_MPV = 8;
+    private static final int MAX_MPV_FRAMES = 6;
+    private static final String MPV_LIBRARY = "libmpv.so";
     private static final Pattern HEADER = Pattern.compile("^\".*\" .*\\btid=(\\d+) (\\w+)");
     private static final Pattern HELD = Pattern.compile("- waiting to lock <[^>]*> \\(a ([^)]+)\\) held by thread (\\d+)");
-    private static final Pattern NATIVE = Pattern.compile("native: #\\d+ pc \\S+\\s+(\\S+)(?: \\((.*?)\\))?(?: \\(BuildId: [^)]*\\))?\\s*$");
+    private static final Pattern NATIVE = Pattern.compile("native: #\\d+ pc (\\S+)\\s+(\\S+)(?: \\((.*?)\\))?(?: \\(BuildId: [^)]*\\))?\\s*$");
+    private static final Pattern NAMED = Pattern.compile("^\"([^\"]*)\" ");
+    private static final Pattern KERNEL_STATE = Pattern.compile("\\| state=(\\w)");
 
     private AnrTraceSummary() {
     }
@@ -68,7 +77,36 @@ public final class AnrTraceSummary {
                 break;
             }
         }
+        appendMpv(lines, text);
         return text.toString();
+    }
+
+    private static void appendMpv(List<String> lines, StringBuilder text) {
+        int threads = 0;
+        for (int i = 0; i < lines.size() && threads < MAX_MPV; i++) {
+            Matcher named = NAMED.matcher(lines.get(i));
+            if (!named.find() || !MpvThreads.isMpvs(named.group(1))) continue;
+            String state = "?";
+            Matcher header = HEADER.matcher(lines.get(i));
+            if (header.find()) state = header.group(2);
+            List<String> natives = new ArrayList<>(), frames = new ArrayList<>();
+            boolean mpvs = false;
+            for (int j = i + 1; j < lines.size() && !lines.get(j).trim().isEmpty() && !NAMED.matcher(lines.get(j)).find(); j++) {
+                String line = lines.get(j).trim();
+                Matcher kernel = KERNEL_STATE.matcher(line), frame = NATIVE.matcher(line);
+                if (state.equals("?") && kernel.find()) state = kernel.group(1);
+                else if (line.startsWith("at ") && frames.size() < MAX_MPV_FRAMES) frames.add(line.substring(3).trim());
+                else if (frame.find()) {
+                    String said = nativeFrame(frame.group(2), frame.group(3));
+                    mpvs |= said.startsWith(MPV_LIBRARY);
+                    if (natives.size() < MAX_MPV_FRAMES) natives.add(said.contains("!") ? said : said + "+" + frame.group(1).replaceFirst("^0+(?=.)", ""));
+                }
+            }
+            if (!mpvs) continue;
+            threads++;
+            text.append(" | mpv ").append(named.group(1)).append('=').append(state).append(" native=").append(String.join(";", natives));
+            for (String frame : frames) text.append(" at ").append(frame);
+        }
     }
 
     /** The thread whose header is at {@code start}, up to the blank line that ends it. */
@@ -81,7 +119,7 @@ public final class AnrTraceSummary {
             if (line.startsWith("at ") && thread.frames.size() < maxFrames) thread.frames.add(line.substring(3).trim());
             else if (line.startsWith("native: ") && thread.natives.size() < MAX_NATIVE && thread.frames.isEmpty()) {
                 Matcher frame = NATIVE.matcher(line);
-                if (frame.find()) thread.natives.add(nativeFrame(frame.group(1), frame.group(2)));
+                if (frame.find()) thread.natives.add(nativeFrame(frame.group(2), frame.group(3)));
             } else if (thread.holder == null && line.startsWith("- waiting to lock ")) {
                 Matcher held = HELD.matcher(line);
                 if (held.find()) { thread.lock = held.group(1); thread.holder = held.group(2); }

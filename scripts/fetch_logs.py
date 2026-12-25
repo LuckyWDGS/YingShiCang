@@ -340,7 +340,7 @@ def expand(line):
     """A one-line crash summary (uncaught) or ANR main-thread summary (anr_trace) as a stack trace retrace can read."""
     stamp, event, summary = line.split("\t", 2)
     if event == "anr_trace":
-        trace = summary.replace(" | waits=", "\nwaits=").replace(" holder=", "\nholder=").replace(" at ", "\n\tat ")
+        trace = summary.replace(" | waits=", "\nwaits=").replace(" holder=", "\nholder=").replace(" | mpv ", "\nmpv ").replace(" at ", "\n\tat ")
         return f"# {stamp} ANR\n{trace}\n"
     trace = summary.replace(" | caused by ", "\nCaused by: ").replace(" at ", "\n\tat ")
     return f"# {stamp}\n{trace}\n"

@@ -34,10 +34,12 @@ public class MpvPlayerEngine implements PlayerEngine, Player.Listener, MPVLib.Lo
         this.provider = new MpvErrorMessageProvider();
         this.effect = new MpvPlayerEffect(player);
         this.player.setAudioOutputListener(effect::applyAudioEffect);
+        this.player.setVideoOutputListener(effect::applyVideoEffect);
         this.player.addListener(this);
         // MPV's log is global. Every engine listens for FFmpeg refusing an HLS playlist; only one drawing with
         // gpu-next looks for frame failures.
         MPVLib.addLogObserver(this);
+        MpvHang.listen();
     }
 
     @Override
@@ -48,6 +50,11 @@ public class MpvPlayerEngine implements PlayerEngine, Player.Listener, MPVLib.Lo
     @Override
     public void setRenderFailureHandler(Runnable handler) {
         this.renderFailureHandler = handler;
+    }
+
+    @Override
+    public void setResponseFailureHandler(ResponseFailureHandler handler) {
+        player.setResponseListener(handler == null ? null : handler::onNotResponding);
     }
 
     /** MPV's log thread. */
@@ -61,6 +68,11 @@ public class MpvPlayerEngine implements PlayerEngine, Player.Listener, MPVLib.Lo
 
     public static boolean isAvailable() {
         return MpvUtil.isAvailable();
+    }
+
+    /** Whether MPV can be given a film. There is one MPV for the whole app, and a film left long ago can still hang in it. */
+    public static boolean isResponding() {
+        return MpvPlayer.isResponding();
     }
 
     @Override
@@ -92,8 +104,7 @@ public class MpvPlayerEngine implements PlayerEngine, Player.Listener, MPVLib.Lo
     public boolean isReadyToSeek() {
         if (player.getPlaybackState() == Player.STATE_ENDED) return true;
         if (player.getCurrentTracks().isEmpty()) return false;
-        boolean offered = player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM);
-        return player.isCurrentMediaItemLive() || offered == Boolean.TRUE.equals(MPVLib.getPropertyBoolean("seekable"));
+        return player.isCurrentMediaItemLive() || player.isSeekableKnown();
     }
 
     @Override
@@ -102,6 +113,8 @@ public class MpvPlayerEngine implements PlayerEngine, Player.Listener, MPVLib.Lo
         renderFailureHandler = null;
         player.removeListener(this);
         player.setAudioOutputListener(null);
+        player.setVideoOutputListener(null);
+        player.setResponseListener(null);
         player.release();
     }
 
