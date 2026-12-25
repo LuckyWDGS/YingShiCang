@@ -12,7 +12,7 @@
 
 ## Releases
 
-- Current version is 3.8.0 / versionCode 135 (tag v3.8.0). Only TV (leanback) packages are published; phone builds stay local. Build and publishing steps: `docs/build.md`.
+- Current version is 3.8.1 / versionCode 136 (tag v3.8.1). Only TV (leanback) packages are published; phone builds stay local. Build and publishing steps: `docs/build.md`.
 - Release notes keep `<!-- ysc-min-version: 2.1.0 -->` plus a `<!-- ysc-important: … -->` reason line, unchanged, by default: devices below 2.1.0 are forced to update. The app reads only the latest release body, so dropping the marker stops forcing. Never add, raise or drop it unless the user says that release is important; ask first.
 - A published version name is never reused (UpdateNotice.isNewer compares names); fixes go out as a new version.
 - Release with `python scripts/release.py check|build|publish` (user 2026-12-05; version from app/build.gradle): `build` stops when signing or an address is missing and looks for each in the packages; `publish` checks the notes' marker lines, creates the GitHub release and runs the mirror sync. LDPlayer comes between the two.
