@@ -344,6 +344,23 @@ public class VodSeasonFlowTest {
     }
 
     @Test
+    public void theWayBackLeadsToTheVersionItCameFrom() {
+        films = true;
+        name = "纸牌屋";
+        id = "us1";
+        detail(line("一", 3));
+        address();
+        listed(new Title("uk", "纸牌屋", "全4集"), new Title("us1", "纸牌屋", "全13集"), new Title("us2", "纸牌屋第二季", "全13集"));
+        assertEquals("[1, 2]@0", row());
+        controller.pickSeason(1);
+        detail(line("一", 3));
+        address();
+        assertEquals("[1, 2]@1", row());
+        controller.pickSeason(0);
+        assertEquals(List.of("us2", "us1"), opened);
+    }
+
+    @Test
     public void whatTheReminderFoundIsInTheRowAtOnce() {
         VodSeasons.remember(config, state.getResourceRevision(), AI, "反向拿捏", SeasonListing.of(List.of(new Title("s1", "反向拿捏第1季", "共3集"), new Title("s2", "反向拿捏第2季", "共5集"))), now);
         detail(line("一", 3));

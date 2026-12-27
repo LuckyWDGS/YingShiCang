@@ -59,6 +59,8 @@ public final class FollowChecker {
     private static final long SEASONS_TIMEOUT_MS = TimeUnit.SECONDS.toMillis(18);
     private static final int ROUND_SEASONS = 5;
     private static final int ROUND_SEASONS_LOW = 2;
+    // More files than a film has versions of itself in a drive.
+    private static final int SERIES_EPISODES = 10;
     // No further title after this: Home is the user's.
     private static final long SEASONS_BUDGET_MS = TimeUnit.SECONDS.toMillis(40);
 
@@ -250,7 +252,7 @@ public final class FollowChecker {
             Consumer<String> target = notice;
             if (target == null) return;
             Map<String, String> names = new LinkedHashMap<>();
-            titles.forEach((key, title) -> names.put(key, title.name()));
+            titles.forEach((key, title) -> names.put(key, out.containsKey(key) ? SeasonTitles.series(title.name(), seasons().number(title(key))) : title.name()));
             target.accept(FollowNotice.text(names, pending.keySet(), out));
             list().announced(pending);
             out.forEach((key, season) -> seasons().told(title(key), season));
@@ -264,8 +266,11 @@ public final class FollowChecker {
      */
     private static boolean seasons(Map<String, Title> titles, long token, long revision) {
         Map<SeasonList.Title, Title> series = new LinkedHashMap<>();
+        Map<SeasonList.Title, String> keys = new LinkedHashMap<>();
         titles.forEach((key, title) -> {
-            if (canHaveSeasons(key, title)) series.put(title(key), title);
+            if (!canHaveSeasons(key, title)) return;
+            series.put(title(key), title);
+            keys.put(title(key), key);
         });
         List<SeasonList.Title> due = seasons().due(series.keySet(), System.currentTimeMillis(), SearchCapacity.isLow() ? ROUND_SEASONS_LOW : ROUND_SEASONS);
         long started = SystemClock.elapsedRealtime();
@@ -274,11 +279,12 @@ public final class FollowChecker {
             if (!current(token, revision) || SystemClock.elapsedRealtime() - started > SEASONS_BUDGET_MS) break;
             asked++;
             Title title = series.get(key);
+            String entry = keys.get(key);
             Site site = VodConfig.get().getSite(title.siteKey());
             try (SiteApi.SearchTask search = SiteApi.searchTask(site, SeasonTitles.keyword(title.name()), false, "1")) {
                 Result result = DETAIL.call(() -> FollowCheckScope.call(search::call), SEASONS_TIMEOUT_MS, value -> {});
                 SeasonListing listing = SeasonListing.of(result.getList());
-                SeasonTitles.Group group = listing.group(!isShortDrama(site), title.vodId(), title.name(), "");
+                SeasonTitles.Group group = listing.group(!isShortDrama(site), list().count(entry) >= SERIES_EPISODES, title.vodId(), title.name(), "");
                 boolean tells = listing.tells(title.vodId(), group);
                 boolean[] more = new boolean[1];
                 if (!keep(token, revision, () -> {

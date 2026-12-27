@@ -136,6 +136,12 @@ public final class SeasonList {
         return last;
     }
 
+    /** The season the title is; 0 when nothing is known of it. */
+    synchronized int number(Title title) {
+        Series series = find(title);
+        return series == null ? 0 : series.numberOf(title.id());
+    }
+
     synchronized boolean fresh(Title title) {
         Series series = find(title);
         return series != null && series.fresh > 0 && series.fresh == series.last();

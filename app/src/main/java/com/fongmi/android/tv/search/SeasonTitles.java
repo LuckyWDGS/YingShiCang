@@ -76,12 +76,18 @@ public final class SeasonTitles {
      * count episodes. The plain name is the first season of whatever has a second one.
      */
     public static boolean isSerial(Entry entry) {
-        return entry.counted() || read(entry.name()).kind() == Kind.NONE || SERIAL_NAME.matcher(SearchResultRanker.simplified(entry.name())).find();
+        return entry.counted() || isPlain(entry.name()) || SERIAL_NAME.matcher(SearchResultRanker.simplified(entry.name())).find();
     }
 
-    /** What to call the series in a sentence: 重返90 is not 重返, but 庆余年第一季 is 庆余年. */
-    public static String series(String name) {
-        String keyword = read(name).kind() == Kind.TOLD ? keyword(name) : "";
+    /** No season is told by the name, in words or by a number. */
+    public static boolean isPlain(String name) {
+        return read(name).kind() == Kind.NONE;
+    }
+
+    /** What to call the series in a sentence. number: the season the title is of it; 欢乐颂2 is the second of 欢乐颂, 重返90 the first of 重返90. */
+    public static String series(String name, int number) {
+        Title title = read(name);
+        String keyword = title.kind() == Kind.TOLD || title.kind() == Kind.LOOSE && title.number() == number ? keyword(name) : "";
         return keyword.isEmpty() ? name : keyword;
     }
 

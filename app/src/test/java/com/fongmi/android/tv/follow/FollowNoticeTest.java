@@ -9,7 +9,7 @@ import java.util.Map;
 
 public class FollowNoticeTest {
 
-    private static final Map<String, String> NAMES = Map.of("a", "庆余年第一季", "b", "繁花", "c", "重返90");
+    private static final Map<String, String> NAMES = Map.of("a", "庆余年", "b", "繁花", "c", "重返90");
 
     @Test
     public void oneLineSaysWhatIsNew() {

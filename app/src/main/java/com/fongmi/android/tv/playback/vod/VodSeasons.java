@@ -61,6 +61,8 @@ public final class VodSeasons {
     private boolean waitingSays;
     // Opened from another season, and its detail has not come yet.
     private boolean linked;
+    // The row it was opened from, with that season marked, until its detail is there.
+    private SeasonTitles.Group picked;
     // The season picked, or the one that was to follow, could not be opened. The page still shows it.
     private boolean failed;
     // Another source's title in place of the one opened: what the page was called is not a name of this one.
@@ -92,7 +94,7 @@ public final class VodSeasons {
 
     void reset() {
         interrupted();
-        group = null;
+        group = picked = null;
         known = asked = linked = failed = switched = false;
         endAsked = null;
     }
@@ -143,6 +145,13 @@ public final class VodSeasons {
         name = item.getName();
         pic = item.getPic();
         known = offered() && recall();
+        // The row the season was picked from stands: from here the same names can make another, with a remake for the first one.
+        if (picked != null && host.listsFilms() && offered() && picked.open().entry().id().equals(host.getVodId())) {
+            group = picked;
+            known = true;
+            rename(group.open().entry().name());
+        }
+        picked = null;
         render();
         // The page was made anew over a film that plays: no address will answer.
         if (state.getPlayingRequest() != null) addressAnswered();
@@ -174,7 +183,7 @@ public final class VodSeasons {
         boolean failed = result.items() == null;
         if (!failed) {
             SeasonListing listing = SeasonListing.of(result.items());
-            boolean tells = listing.tells(host.getVodId(), listing.group(host.listsFilms(), host.getVodId(), name, pic));
+            boolean tells = listing.tells(host.getVodId(), group(listing));
             if (tells) LISTED.put(listKey(), new Listed(listing, clock.getAsLong()));
             known = tells && recall();
             render();
@@ -193,6 +202,11 @@ public final class VodSeasons {
         return config + "\n" + revision + "\n" + site + "\n" + SeasonTitles.base(name);
     }
 
+    /** Asked for at all in a source with films, the title is known to be a series (FollowChecker.linksSeasons). */
+    private SeasonTitles.Group group(SeasonListing listing) {
+        return listing.group(host.listsFilms(), true, host.getVodId(), name, pic);
+    }
+
     /** Takes the seasons from what the source listed before; false when it has not been asked, or too long ago. */
     private boolean recall() {
         Listed listed = LISTED.get(listKey());
@@ -202,7 +216,7 @@ public final class VodSeasons {
         if (host.listsFilms() && !listed.listing().has(id)) return false;
         // With what this page knows of its own title, for the pages of the other seasons.
         LISTED.put(listKey(), new Listed(listed.listing().with(id, name, pic), listed.at()));
-        group = listed.listing().group(host.listsFilms(), id, name, pic);
+        group = group(listed.listing());
         if (group != null) rename(group.open().entry().name());
         return true;
     }
@@ -291,7 +305,7 @@ public final class VodSeasons {
         SeasonTitles.Entry entry = target.open().entry();
         host.openSeason(entry.id(), entry.name(), entry.pic());
         // The opening has emptied this (reset). The row stands meanwhile, with the season that was picked marked.
-        group = target;
+        group = picked = target;
         known = linked = true;
         render();
     }

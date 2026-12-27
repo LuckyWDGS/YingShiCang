@@ -31,7 +31,8 @@ APK_OUTPUT = "app/build/outputs/apk/leanback/release"
 MAPPING = "app/build/outputs/mapping/leanbackRelease/mapping.txt"
 MIN_VERSION = re.compile(r"<!--\s*ysc-min-version:\s*([0-9]+(?:\.[0-9]+){1,3})\s*-->")
 NOTE_GROUPS = ("新功能", "体验优化", "问题修复", "安装说明")
-NOTE_FOREIGN = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:\s+[A-Za-z-]+(?:=(?:\"[^\"]*\"|'[^']*'|[^\s>]+))?)*\s*/?>|!\[|^\s*\|")
+NOTE_CODE = re.compile(r"`[^`]*`")
+NOTE_FOREIGN = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:\s+[A-Za-z-]+(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s>]+))?)*\s*/?>|!\[|^\s*\|")
 NOTE_BULLET = re.compile(r"- \*\*[^*\s][^*]*\*\* \S")
 IMPORTANT = re.compile(r"<!--\s*ysc-important:\s*\S.*?-->", re.DOTALL)
 
@@ -155,7 +156,7 @@ def style_problems(body):
                 problems.append(f"{where} —— 分组按 {'、'.join(NOTE_GROUPS)} 的顺序，各一次")
             else:
                 group = NOTE_GROUPS.index(name)
-        elif NOTE_FOREIGN.search(line):
+        elif NOTE_FOREIGN.search(NOTE_CODE.sub("", line)):
             problems.append(f"{where} —— 不能有表格、HTML 或图片，旧版本的更新窗口会原样显示")
         elif not NOTE_BULLET.match(line):
             problems.append(f"{where} —— 每条写成「- **说的是什么** 一句话」，正文里不再写版本标题")

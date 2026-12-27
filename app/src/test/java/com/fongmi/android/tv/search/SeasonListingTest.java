@@ -34,7 +34,11 @@ public class SeasonListingTest {
     }
 
     private static String seasons(SeasonListing listing, boolean films, String id, String name) {
-        SeasonTitles.Group group = listing.group(films, id, name, "");
+        return seasons(listing, films, false, id, name);
+    }
+
+    private static String seasons(SeasonListing listing, boolean films, boolean series, String id, String name) {
+        SeasonTitles.Group group = listing.group(films, series, id, name, "");
         return group == null ? "none" : String.join(" ", group.seasons().stream().map(season -> season.number() + ":" + season.entry().id()).toList());
     }
 
@@ -66,6 +70,31 @@ public class SeasonListingTest {
         SeasonListing listing = SeasonListing.of(List.of(title("a", "庆余年", "已完结", "2019"), title("b", "庆余年第二季", "4K", "2024")));
         assertEquals("1:a 2:b", seasons(listing, true, "a", "庆余年"));
         assertEquals("1:a 2:b", seasons(listing, true, "b", "庆余年第二季"));
+    }
+
+    @Test
+    public void aSeriesKnownByItsEpisodesNeedsNoRemarks() {
+        SeasonListing listing = SeasonListing.of(List.of(title("b", "欢乐颂2", "已完结", "2017"), title("c", "欢乐颂3", "全33集", "2022")));
+        assertEquals("none", seasons(listing, true, "b", "欢乐颂2"));
+        assertEquals("2:b 3:c", seasons(listing, true, true, "b", "欢乐颂2"));
+    }
+
+    @Test
+    public void aFilmIsNoFirstSeason() {
+        for (String remarks : new String[]{"HD", "HD国语", "BD1080P", "正片", "抢先版"}) {
+            SeasonListing listing = SeasonListing.of(List.of(title("film", "唐人街探案", remarks, "2015"), title("web", "唐人街探案2", "全16集", "2024")));
+            assertEquals(remarks, "none", seasons(listing, true, true, "web", "唐人街探案2"));
+        }
+        for (String remarks : new String[]{"4K HDR", "已完结", ""}) {
+            SeasonListing listing = SeasonListing.of(List.of(title("a", "庆余年", remarks, "2019"), title("b", "庆余年第二季", "HD", "2024")));
+            assertEquals(remarks, "1:a 2:b", seasons(listing, true, true, "b", "庆余年第二季"));
+        }
+    }
+
+    @Test
+    public void ofTwoVersionsTheOneWithoutAYearIsNearerThanOneFarAway() {
+        SeasonListing listing = SeasonListing.of(List.of(title("us1", "纸牌屋", "全13集", ""), title("us2", "纸牌屋第二季", "全13集", "2014"), title("uk", "纸牌屋", "全4集", "1990")));
+        assertEquals("1:us1 2:us2", seasons(listing, true, true, "us2", "纸牌屋第二季"));
     }
 
     @Test
@@ -103,10 +132,10 @@ public class SeasonListingTest {
     @Test
     public void anAnswerWithoutTheTitleTellsNothingUnlessASeasonIsInIt() {
         SeasonListing empty = SeasonListing.of(List.of()), other = SeasonListing.of(List.of(title("x", "别的剧", "共80集", ""))), season = SeasonListing.of(List.of(title("b", "逆袭第二季", "共80集", ""))), own = SeasonListing.of(List.of(title("a", "逆袭", "", "")));
-        assertFalse(empty.tells("a", empty.group(false, "a", "逆袭", "")));
-        assertFalse(other.tells("a", other.group(false, "a", "逆袭", "")));
-        assertTrue(season.tells("a", season.group(false, "a", "逆袭", "")));
+        assertFalse(empty.tells("a", empty.group(false, false, "a", "逆袭", "")));
+        assertFalse(other.tells("a", other.group(false, false, "a", "逆袭", "")));
+        assertTrue(season.tells("a", season.group(false, false, "a", "逆袭", "")));
         assertTrue(own.tells("a", null));
-        assertNull(own.group(false, "a", "逆袭", ""));
+        assertNull(own.group(false, false, "a", "逆袭", ""));
     }
 }

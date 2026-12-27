@@ -130,8 +130,10 @@ public class SeasonTitlesTest {
 
     @Test
     public void whatASentenceCallsTheSeries() {
-        assertEquals("庆余年", SeasonTitles.series("庆余年第一季"));
-        assertEquals("重返90", SeasonTitles.series("重返90"));
+        assertEquals("庆余年", SeasonTitles.series("庆余年第一季", 1));
+        assertEquals("欢乐颂", SeasonTitles.series("欢乐颂2", 2));
+        assertEquals("重返90", SeasonTitles.series("重返90", 1));
+        assertEquals("繁花", SeasonTitles.series("繁花", 1));
         assertEquals("the number of a title alone can be of the name", 1, SeasonTitles.numberAlone("重返90"));
         assertEquals(2, SeasonTitles.numberAlone("庆余年第二季"));
         assertEquals(1, SeasonTitles.numberAlone(null));
