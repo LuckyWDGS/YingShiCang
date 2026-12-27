@@ -16,6 +16,7 @@ import com.fongmi.android.tv.databinding.ActivityKeepBinding;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.follow.FollowChecker;
+import com.fongmi.android.tv.follow.KeepShelf;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.source.SourceManager;
 import com.fongmi.android.tv.ui.adapter.KeepAdapter;
@@ -32,6 +33,7 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
 
     private ActivityKeepBinding mBinding;
     private KeepAdapter mAdapter;
+    private final KeepShelf mShelf = new KeepShelf();
     private boolean switching;
 
     public static void start(Activity activity) {
@@ -59,8 +61,8 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
 
     private void getKeep() {
         List<Keep> items = Keep.getVod();
-        setWatched(items);
-        mAdapter.setItems(items, () -> {
+        setHistory(items);
+        mAdapter.setItems(mShelf.arrange(items, mAdapter::isNews), () -> {
             mBinding.progressLayout.showContent(true, mAdapter.getItemCount());
             if (mAdapter.getItemCount() == 0) mAdapter.setDelete(false);
             mAdapter.redrawUpdated();
@@ -68,8 +70,9 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
     }
 
     /** The favorites are those of every configuration, each with a history of its own. */
-    private void setWatched(List<Keep> items) {
+    private void setHistory(List<Keep> items) {
         mAdapter.setWatched(FollowChecker.watched(items.stream().map(Keep::getCid).distinct().flatMap(cid -> History.get(cid).stream()).toList()));
+        mAdapter.setProgress(KeepShelf.progress(items, History.all()));
     }
 
     private void loadConfig(Config config, Keep item) {
@@ -109,9 +112,9 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onRefreshEvent(RefreshEvent event) {
         if (event.getType() == RefreshEvent.Type.KEEP) getKeep();
-        // The history tells which season was watched last, and with it what a card says. The favorites are the same.
+        // The history tells where each was left and which season was watched last. The favorites are the same.
         if (event.getType() != RefreshEvent.Type.HISTORY) return;
-        setWatched(mAdapter.getItems());
+        setHistory(mAdapter.getItems());
         mAdapter.redrawUpdated();
     }
 

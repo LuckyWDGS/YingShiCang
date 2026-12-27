@@ -112,6 +112,11 @@ public final class FollowChecker {
         return PosterLabel.follow(updated(key), season, season > 0 && seasons().fresh(title(key)), source);
     }
 
+    /** Whether that is news: 有更新 or 新出第2季. A season that was there before is none. */
+    public static boolean news(String key, Collection<SeasonList.Title> watched) {
+        return updated(key) || Setting.isFollow() && seasons().fresh(title(key)) && seasons().later(title(key), watched) > 0;
+    }
+
     /** The titles of the history, for mark(). */
     public static Set<SeasonList.Title> watched(List<History> history) {
         Set<SeasonList.Title> watched = new HashSet<>();

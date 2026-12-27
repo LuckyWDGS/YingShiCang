@@ -87,6 +87,11 @@ public class History implements Diffable<History> {
         return items == null ? Collections.emptyList() : items;
     }
 
+    /** Of every configuration, none left out. */
+    public static List<History> all() {
+        return AppDatabase.get().getHistoryDao().findAll();
+    }
+
     public static List<History> get() {
         return get(VodConfig.getCid());
     }

@@ -90,15 +90,12 @@ public class HistoryPresenter extends Presenter {
     @Override
     public void onBindViewHolder(@NonNull Presenter.ViewHolder viewHolder, Object object) {
         History item = (History) object;
-        boolean same = item.getVodName().equals(item.getVodRemarks());
         ViewHolder holder = (ViewHolder) viewHolder;
         setClickListener(holder.view, item);
         holder.binding.name.setText(item.getVodName());
         String source = PosterLabel.source(item.getCid() == VodConfig.getCid() ? item.getSiteName() : "", item.getSiteKey());
         source = FollowChecker.mark(item.getKey(), watched, source);
-        String episode = same ? "" : PosterLabel.history(item.getVodRemarks());
-        String watched = PosterLabel.watched(item.getPosition(), item.getDuration());
-        if (!watched.isEmpty()) episode = episode.isEmpty() ? watched : episode + " · " + watched;
+        String episode = PosterLabel.progress(item.getVodName(), item.getVodRemarks(), item.getPosition(), item.getDuration());
         holder.binding.site.setText(source);
         holder.binding.site.setMaxWidth(width);
         holder.binding.remark.setText(episode);

@@ -58,6 +58,13 @@ public final class PosterLabel {
                 : String.format(Locale.ROOT, "%02d:%02d", minutes, seconds % 60);
     }
 
+    /** The episode and the time in it: 第12集 · 20:19. A film's row has its own name for an episode. */
+    public static String progress(String name, String remarks, long position, long duration) {
+        String episode = remarks == null || remarks.equals(name) ? "" : history(remarks);
+        String watched = watched(position, duration);
+        return watched.isEmpty() ? episode : episode.isEmpty() ? watched : episode + " · " + watched;
+    }
+
     public static String rating(String remarks, String score) {
         String value = rating(score);
         if (!value.isEmpty()) return value;
