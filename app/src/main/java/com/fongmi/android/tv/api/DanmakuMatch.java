@@ -52,6 +52,8 @@ public final class DanmakuMatch {
     private static final Pattern EXTRA_BEHIND = Pattern.compile("(?i)^\\s*[(\\[【·:_-]?\\s*(?:" + PART + "\\s*)?(" + EXTRAS + ")" + EXTRA_TAIL + "\\s*[(\\[【]?(?:" + PART + ")?[)\\]】]?\\s*$");
     /** 第3期 下一站 is no second half: what follows 上/中/下 must not go on in Chinese. */
     private static final Pattern PART_BEHIND = Pattern.compile("(?i)^\\s*[(\\[【·:_-]?\\s*([上中下])" + PART_TAIL + "(?=$|[^" + HAN + "]|" + EXTRAS + ")");
+    /** A title that is nothing else is no half: there is a film called 下半场. */
+    private static final Pattern PART_ALONE = Pattern.compile(PART);
     private static final Pattern PART_END = Pattern.compile("(?i)(?:^|[^" + HAN + "]|" + EXTRAS + ")([上中下])" + PART_TAIL + "\\s*[)\\]】]?\\s*$");
 
     /** What stands in a drive file's name beside the episode: sizes, resolutions, codecs, sound, years. */
@@ -70,8 +72,8 @@ public final class DanmakuMatch {
     private static final Pattern DECORATION = Pattern.compile("(?i)[\\s·._-]*(?:[0-9]{3,4}p|(?<![0-9])[248]k|hdr|蓝光|超清|高清|高码率?|臻彩|杜比(?:视界)?|国粤双语|双语|国语|粤语|普通话|中英双字|双字|中字|中文字幕|无水印|连载中?|更新中|完结|未删减|完整|正片|全片"
             + "|(?<![a-z])(?:hd|bd|ts|tc|dvd|web-?dl|webrip))(?:版|配音)*\\s*$");
     /** What the lines of a film call it: how it looks and sounds, and nothing of what it is. */
-    private static final Pattern VERSION_WORD = Pattern.compile("(?i)(?:正片|全片|完整|电影|原画|蓝光|超清|高清|标清|臻彩|杜比|视界|国粤|双语|国语|粤语|普通话|英语|原声|中英|双字|中字|中文|字幕|无水印|版|配音"
-            + "|web-?dl|webrip|web|dvd|hdr|hd|bd|ts|tc|[0-9]{3,4}p|[248]k|[\\s·._+/()\\[\\]-])");
+    private static final Pattern VERSION_WORD = Pattern.compile("(?i)(?:正片|全片|完整|电影|原画|蓝光|超清|高清|标清|高码率?|臻彩|杜比|视界|国粤|双语|国语|粤语|普通话|英语|原声|中英|双字|中字|中文|简体|繁体|简繁|简中|繁中|字幕|内嵌|内封|无水印|版|配音"
+            + "|blu-?ray|remux|web-?dl|webrip|web|dvd|hevc|avc|aac|ac3|dts|ddp|flac|sdr|hdr|hq|dv|hd|bd|ts|tc|[0-9]{3,4}p|[248]k|[\\s·._+/()\\[\\]-])");
     private static final Pattern VERSION = Pattern.compile(VERSION_WORD.pattern() + "*");
     /** 腾讯视频 某剧: where it runs, not what it is called. */
     private static final Pattern PLATFORM = Pattern.compile("(?i)^(?:腾讯|爱奇艺|优酷|芒果|哔哩哔哩|b站|搜狐|乐视|咪咕|西瓜|人人|弹弹)(?:视频|影视|tv|play)?(?:[\\s:·_-]+|$)");
@@ -119,8 +121,8 @@ public final class DanmakuMatch {
     // while a film plays. Read once where the answer arrives (read), and kept as long as the name is.
     private static final Map<String, Reading> READINGS = Collections.synchronizedMap(new WeakHashMap<>());
 
-    /** The show a result belongs to, kept so that the next episode's danmaku comes from the same one. extras: what it is and the playing episode is not (a 番外). */
-    public record Show(String series, String head, Set<Integer> years, int season, Set<String> extras) {
+    /** The show a result belongs to, kept so that the next episode's danmaku comes from the same one. extras: what it is and the playing episode is not (a 番外); item: the result itself, picked for episode. */
+    public record Show(String series, String head, Set<Integer> years, int season, Set<String> extras, Danmaku item, String episode) {
     }
 
     /** One title however a source decorates it (某剧, 某剧[4K], 某剧 更新至12集); another season is another title, and so is one of another year. */
@@ -181,7 +183,26 @@ public final class DanmakuMatch {
         Label wanted = new Label("", "", "", Set.of(), season, asked.number, asked.date, asked.part, extras, false);
         List<Label> labels = labels(items, wanted);
         Danmaku found = pickOf(items, labels, wanted, label -> label.series.equals(show.series));
-        return found != null ? found : pickOf(items, labels, wanted, label -> !show.head.isEmpty() && label.head.equals(show.head) && sameSeason(label.season, show.season) && !otherYears(label.years, show.years));
+        if (found == null) found = pickOf(items, labels, wanted, label -> !show.head.isEmpty() && label.head.equals(show.head) && sameSeason(label.season, show.season) && !otherYears(label.years, show.years));
+        // A film has no next episode: 战狼2, picked in a collection, is not for the 流浪地球2 after it.
+        return show.item.equals(found) && !same(wanted, labels.get(items.indexOf(found))) && otherFilm(show.head, filmName(show.episode), filmName(episode)) ? null : found;
+    }
+
+    /** The name it was picked for says its title, and the playing one does not: with a number behind it, it is another (战狼2 after 战狼). */
+    private static boolean otherFilm(String head, String picked, String playing) {
+        if (head.isEmpty() || !picked.contains(head) || playing.isEmpty() || playing.equals(picked) || chinese(playing) != chinese(head)) return false;
+        int end = playing.indexOf(head) + head.length();
+        return !playing.contains(head) || end < playing.length() && Character.isDigit(playing.charAt(end));
+    }
+
+    /** What a file calls its film, up to where it tells year, picture and sound; empty when it tells nothing else, and for an episode. */
+    private static String filmName(String episode) {
+        if (isAddress(episode) || label(episode).listed()) return "";
+        for (String part : NOISE.split(text(episode))) {
+            String name = plain(VERSION_WORD.matcher(part).replaceAll(" "));
+            if (!name.isEmpty()) return name;
+        }
+        return "";
     }
 
     /** Null when the name says no show. */
@@ -191,7 +212,7 @@ public final class DanmakuMatch {
         Label playing = wanted("", episode), label = labels(items, playing).get(index);
         Set<String> extras = new HashSet<>(label.extras);
         extras.removeAll(playing.extras);
-        return label.series.isEmpty() ? null : new Show(label.series, label.head, label.years, label.season, extras);
+        return label.series.isEmpty() ? null : new Show(label.series, label.head, label.years, label.season, extras, item, episode);
     }
 
     /**
@@ -224,7 +245,12 @@ public final class DanmakuMatch {
         if (!Objects.equals(title, otherTitle) && (one.head.isEmpty() || !one.head.equals(other.head) || !season || otherYears(one.years, other.years))) return false;
         if (Objects.equals(episode, otherEpisode) || isVersion(episode) && isVersion(otherEpisode)) return true;
         return one.listed() && season && one.number == other.number && Objects.equals(one.date, other.date) && one.part.equals(other.part) && one.extras.equals(other.extras)
-                && guess(episode, one.head).agrees(guess(otherEpisode, other.head));
+                && !otherSeason(label(episode).season, label(otherEpisode).season) && guess(episode, one.head).agrees(guess(otherEpisode, other.head));
+    }
+
+    /** Both names say one. Of 庆余年2 S02E03 wanted leaves it out, as the title has it. */
+    private static boolean otherSeason(int one, int other) {
+        return one > 0 && other > 0 && one != other;
     }
 
     /** The first season often goes unnamed. */
@@ -379,7 +405,7 @@ public final class DanmakuMatch {
         Set<String> extras = new HashSet<>(it.extras);
         extras.addAll(show.extras);
         int number = wantedNumber(episode);
-        String part = it.part.isEmpty() && number < 0 && it.date == null ? show.part : it.part;
+        String part = it.part.isEmpty() && number < 0 && it.date == null && !PART_ALONE.matcher(show.head).matches() ? show.part : it.part;
         return new Label("", show.words, show.head, show.years, season(show.head, it.season > 0 ? it.season : show.season), number, it.date, part, extras, false);
     }
 

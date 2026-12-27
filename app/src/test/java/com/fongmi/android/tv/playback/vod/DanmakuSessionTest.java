@@ -540,6 +540,44 @@ public class DanmakuSessionTest {
         assertEquals("own2", onScreen());
     }
 
+    /** Nor is what the search found for the one picked for the next: a film has no next episode. */
+    @Test
+    public void aFilmPickedInACollectionIsNotFollowedToTheNextOne() {
+        plays("另一合集", "战狼2");
+        session.open(() -> {});
+        session.search("战狼2");
+        answers(last(), item("战狼2(2017) - 正片", "wolf"), item("战狼(2015) - 正片", "wolf1"));
+        session.pick(session.getResults().get(0));
+        session.close();
+        for (String next : new String[]{"流浪地球2", "流浪地球", "战狼3.mkv"}) {
+            plays("另一合集", next, "own");
+            answers(last(), item("战狼2(2017) - 正片", "wolf"), item("战狼(2015) - 正片", "wolf1"));
+            assertEquals(next, "own", onScreen());
+        }
+        // Back at the film it was picked for, and on lines that name it otherwise.
+        for (String same : new String[]{"战狼2 4K.mkv", "战狼2 加长版.mkv", "Wolf.Warrior.2.2017.1080p.mkv", "正片"}) {
+            plays("另一合集", same, "own");
+            answers(last(), item("战狼2(2017) - 正片", "wolf"));
+            assertEquals(same, "wolf", onScreen());
+        }
+    }
+
+    /** A service that answers without saying which episode: it was asked for this one, and is believed. */
+    @Test
+    public void aPickedShowWhoseNamesSayNoEpisodeIsFollowed() {
+        plays("名字里没有集号", "第5集", "own5");
+        session.open(() -> {});
+        answers(last(), item("另一部", "right5"));
+        session.pick(session.getResults().get(0));
+        session.close();
+        plays("名字里没有集号", "第6集", "own6");
+        answers(last(), item("另一部", "right6"));
+        assertEquals("right6", onScreen());
+        plays("名字里没有集号", "第7集", "own7");
+        answers(last(), item("另一部", "right5"));
+        assertEquals("right5", onScreen());
+    }
+
     @Test
     public void whileTheNextAddressIsAwaitedNothingOfTheEpisodeBeforeIsLeft() {
         int[] drawn = {0};

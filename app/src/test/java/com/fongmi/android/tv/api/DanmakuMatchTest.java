@@ -138,6 +138,7 @@ public class DanmakuMatchTest {
         picks("庆余年 第二季", "第03集", 0, "庆余年2 S02E03");
         assertTrue(DanmakuMatch.sameEpisode("庆余年2", "第03集", "庆余年2", "S02E03.mkv"));
         assertFalse(DanmakuMatch.sameEpisode("庆余年2", "第03集", "庆余年2", "S03E03.mkv"));
+        assertFalse(DanmakuMatch.sameEpisode("庆余年2", "S01E03.mkv", "庆余年2", "S02E03.mkv"));
         // The end of a longer number is no season.
         picks("超级飞侠12", "S02E03.mkv", -1, "超级飞侠12 第03集");
     }
@@ -175,6 +176,9 @@ public class DanmakuMatchTest {
         picks("某综艺", "第3期下", -1, "某综艺 - 第3期");
         picks("某综艺", "第3期", 0, "某综艺 - 第3期 下一站是你", "某综艺 - 第4期");
         picks("某片", "下集", 1, "某片 上集", "某片 下集");
+        picks("某场比赛", "下半场", 1, "某场比赛 上半场", "某场比赛 下半场");
+        // A film of that name is no half.
+        picks("下半场", "正片", 0, "下半场(2019) - 正片");
     }
 
     @Test
@@ -329,7 +333,8 @@ public class DanmakuMatchTest {
             assertFalse(two[0] + " " + two[1], DanmakuMatch.sameEpisode("电影合集", two[0], "电影合集", two[1]));
             assertFalse(two[1] + " " + two[0], DanmakuMatch.sameEpisode("电影合集", two[1], "电影合集", two[0]));
         }
-        String[][] same = {{"战狼2.mkv", "战狼2 国语 4K.mkv"}, {"[1.51GB]02_4K_HDR.mkv", "02.mkv"}, {"某剧 12.mp4", "第12集"}, {"[05]某剧.mkv", "05"}, {"05 大结局.mkv", "第5集"}, {"番外1", "番外篇01"}, {"某剧.Some.Show.12.1080P.mkv", "12.mkv"}};
+        String[][] same = {{"战狼2.mkv", "战狼2 国语 4K.mkv"}, {"[1.51GB]02_4K_HDR.mkv", "02.mkv"}, {"某剧 12.mp4", "第12集"}, {"[05]某剧.mkv", "05"}, {"05 大结局.mkv", "第5集"}, {"番外1", "番外篇01"}, {"某剧.Some.Show.12.1080P.mkv", "12.mkv"},
+                {"05.1080p.H264.AAC.mkv", "05.2160p.HEVC.DDP5.1.mkv"}, {"05 4K高码率.mkv", "05 内嵌中字.mkv"}, {"05.HDR.DV.mkv", "05.HQ.mkv"}, {"05.简体.mp4", "05.繁體.mp4"}};
         for (String[] two : same) assertTrue(two[0] + " " + two[1], DanmakuMatch.sameEpisode("某剧", two[0], "某剧[4K]", two[1]));
     }
 
