@@ -158,8 +158,8 @@ public interface VodPlaybackHost {
         return false;
     }
 
-    /** What the source listed for the title that is open, and its seasons; null when there is no other. */
-    default void seasonsListed(List<SeasonTitles.Entry> entries, SeasonTitles.Group group) {
+    /** The source has answered with the title that is open: its seasons, or null when there is no other. */
+    default void seasonsListed(SeasonTitles.Group group) {
     }
 
     /** The numbers of the title's seasons and the place of the open one; empty when there is no other. */

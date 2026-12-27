@@ -693,6 +693,11 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
     public void onItemDelete(History item) {
         int position = mAdapter.indexOf(item);
         mAdapter.remove(item.delete());
+        // With the second season gone from the history, the card of the first has to say that there is one.
+        List<History> left = new ArrayList<>();
+        for (int i = 0; i < mAdapter.size(); i++) if (mAdapter.get(i) instanceof History other) left.add(other);
+        mPresenter.setWatched(FollowChecker.watched(left));
+        redrawUpdated();
         if (mAdapter.size() > 1) {
             // The card that had focus is gone: the one taking its place gets it.
             if (mAdapter.get(Math.min(position, mAdapter.size() - 1)) instanceof History next) restoreHistoryFocus(next.getKey());

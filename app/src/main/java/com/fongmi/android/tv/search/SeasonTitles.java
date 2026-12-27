@@ -29,7 +29,7 @@ public final class SeasonTitles {
     private static final Pattern EDGES = Pattern.compile("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$");
     private static final Pattern COUNT = Pattern.compile("[0-9]+\\s*集");
     // 第二季 and Season 2 are said of series; 第二部 and a bare 2 of films as well.
-    private static final Pattern SERIAL_NAME = Pattern.compile("(?:第\\s*(?:" + NUMBER + ")\\s*季|(?i:season\\s*[0-9]+))[^\\p{L}\\p{N}]*$"), SERIAL_REMARKS = Pattern.compile("[0-9]+\\s*集|集全|完结|連載|连载");
+    private static final Pattern SERIAL_NAME = Pattern.compile("(?:第\\s*(?:" + NUMBER + ")\\s*季|(?i:season\\s*[0-9]+))[^\\p{L}\\p{N}]*$");
     // Some entries are called by a whole paragraph: that is no name to look for.
     private static final int LONGEST_NAME = 40;
 
@@ -72,15 +72,23 @@ public final class SeasonTitles {
 
     /**
      * What a source that has films as well lists of a series (user 2026-12-27: a second season is to be told of any series
-     * in the history). 战狼2 is a film after a film: a title counts there when its name says 季 or its remarks tell of episodes.
+     * in the history). 战狼2 is a film after a film: a title counts there when its name says 季 or its remarks count episodes.
      */
-    public static boolean isSerial(String name, String remarks) {
-        return SERIAL_NAME.matcher(SearchResultRanker.simplified(name == null ? "" : name)).find() || remarks != null && SERIAL_REMARKS.matcher(remarks).find();
+    public static boolean isSerial(Entry entry) {
+        return entry.counted() || SERIAL_NAME.matcher(SearchResultRanker.simplified(entry.name())).find();
     }
 
-    /** The number of the season the title tells; the first when it tells none. */
-    public static int number(String name) {
-        return Math.max(1, read(name).number());
+    /** The number of the season the title tells among the names listed: 重返90 is no 90th one where there is 重返90第二季. */
+    public static int number(String name, List<String> listed) {
+        Title title = read(name);
+        boolean named = title.kind() == Kind.LOOSE && listed.stream().map(SeasonTitles::read).anyMatch(other -> other.kind() == Kind.TOLD && other.base().equals(title.whole()));
+        return named ? 1 : Math.max(1, title.number());
+    }
+
+    /** The number of a title that stands alone: only what is told in words, since any other can belong to the name. */
+    public static int numberAlone(String name) {
+        Title title = read(name);
+        return title.kind() == Kind.TOLD ? title.number() : 1;
     }
 
     /** What to ask the source for to be given every season; empty when the title is none to ask for. */

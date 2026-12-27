@@ -14,6 +14,7 @@ import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
+import com.fongmi.android.tv.search.SeasonListing;
 import com.fongmi.android.tv.search.SeasonTitles;
 import com.fongmi.android.tv.playback.PlaybackResult;
 
@@ -76,7 +77,7 @@ public class VodSeasonFlowTest {
             case "renderEpisodes": cards = ((List<?>) args[0]).size(); return null;
             case "linksSeasons": return links && key.equals(AI);
             case "listsFilms": return films;
-            case "seasonsListed": told.add(((List<?>) args[0]).size() + ":" + (args[1] == null ? "none" : ((SeasonTitles.Group) args[1]).seasons().size())); return null;
+            case "seasonsListed": told.add(args[0] == null ? "none" : "" + ((SeasonTitles.Group) args[0]).seasons().size()); return null;
             case "hasPlaybackSession": return true;
             case "getPlayerPosition": return position;
             case "getPlayerDuration": return EPISODE_MS;
@@ -299,7 +300,7 @@ public class VodSeasonFlowTest {
         address();
         listed(new Title("w1", "战狼", "HD"), new Title("w2", "战狼2", "HD国语"));
         assertEquals("[]@-1", row());
-        assertEquals("the title itself alone", "1:none", told.get(0));
+        assertEquals("none", told.get(0));
         controller.reset();
         name = "庆余年";
         id = "q1";
@@ -307,7 +308,7 @@ public class VodSeasonFlowTest {
         address();
         listed(new Title("q1", "庆余年", "全46集"), new Title("q2", "庆余年 第二季", "4K"), new Title("m", "庆余年2", "电影解说"));
         assertEquals("[1, 2]@0", row());
-        assertEquals("2:2", told.get(1));
+        assertEquals("2", told.get(1));
         ends();
         controller.nextEpisode(true);
         assertTrue("there it is for the user to pick", opened.isEmpty());
@@ -316,29 +317,35 @@ public class VodSeasonFlowTest {
     }
 
     @Test
-    public void aSeasonOfAnotherVersionIsLeftOut() {
-        Title own = new Title("own", "流星花园", "全49集"), older = new Title("old", "流星花园2", "全31集"), next = new Title("new", "流星花园第三季", "全20集");
-        own.setYear("2018");
-        older.setYear("2002-11-11");
-        next.setYear("");
-        List<Vod> items = List.of(own, older, next);
-        assertEquals("own new", ids(VodSeasons.entries(items, true, "own", "流星花园")));
-        assertEquals("own old new", ids(VodSeasons.entries(items, false, "own", "流星花园")));
-        assertEquals("the year is not known", "own old new", ids(VodSeasons.entries(items, true, "elsewhere", "流星花园")));
-        own.setYear("2001");
-        assertEquals("own old new", ids(VodSeasons.entries(items, true, "own", "流星花园")));
-        assertEquals("from the second to the first", "own old new", ids(VodSeasons.entries(items, true, "old", "流星花园2")));
-        own.setYear("2018");
-        assertEquals("old new", ids(VodSeasons.entries(items, true, "old", "流星花园2")));
+    public void anAnswerWithoutTheTitleIsNotBelieved() {
+        playLast();
+        listed();
+        assertEquals("[]@-1", row());
+        assertTrue("nothing to remember", told.isEmpty());
+        ends();
+        assertEquals("so it is asked once more at the end", 2, lookups.size());
+        listedAll();
+        assertEquals(List.of("s2"), opened);
     }
 
-    private static String ids(List<SeasonTitles.Entry> entries) {
-        return String.join(" ", entries.stream().map(SeasonTitles.Entry::id).toList());
+    @Test
+    public void theRowStaysGoodWhenTheReminderKnowsNothingOfTheTitle() {
+        films = true;
+        name = "庆余年";
+        id = "q1";
+        detail(line("一", 3));
+        address();
+        listed(new Title("q1", "庆余年", "全46集"), new Title("q2", "庆余年第二季", "4K"));
+        // The source has given the title another id: the reminder does not know it, but the configuration is the same.
+        links = false;
+        controller.pickSeason(1);
+        assertEquals("", message);
+        assertEquals(List.of("q2"), opened);
     }
 
     @Test
     public void whatTheReminderFoundIsInTheRowAtOnce() {
-        VodSeasons.remember(config, state.getResourceRevision(), AI, "反向拿捏", List.of(new SeasonTitles.Entry("s1", "反向拿捏第1季", "", true), new SeasonTitles.Entry("s2", "反向拿捏第2季", "", true)), now);
+        VodSeasons.remember(config, state.getResourceRevision(), AI, "反向拿捏", SeasonListing.of(List.of(new Title("s1", "反向拿捏第1季", "共3集"), new Title("s2", "反向拿捏第2季", "共5集"))), now);
         detail(line("一", 3));
         assertEquals("[1, 2]@0", row());
         address();

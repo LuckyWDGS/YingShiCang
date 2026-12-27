@@ -82,5 +82,8 @@ public class PosterLabelTest {
         assertEquals("both fill the badge", "有更新 · 新出第2季", PosterLabel.follow(true, 2, true, "片源"));
         assertEquals("已有第2季", PosterLabel.follow(false, 2, false, ""));
         assertEquals("", PosterLabel.follow(false, 0, false, ""));
+        assertEquals("a favorite without a source's name", "", PosterLabel.follow(false, 0, false, null));
+        assertEquals("有更新", PosterLabel.follow(true, 0, false, null));
+        assertEquals("新出第2季", PosterLabel.follow(false, 2, true, null));
     }
 }

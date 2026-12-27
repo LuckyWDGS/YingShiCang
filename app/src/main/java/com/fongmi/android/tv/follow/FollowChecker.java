@@ -16,6 +16,7 @@ import com.fongmi.android.tv.discovery.AiDramaRunner;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.playback.vod.VodSeasons;
 import com.fongmi.android.tv.search.LastSources;
+import com.fongmi.android.tv.search.SeasonListing;
 import com.fongmi.android.tv.search.SeasonTitles;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.utils.BackgroundThreads;
@@ -122,22 +123,17 @@ public final class FollowChecker {
     }
 
     /** What the source answered on the title's own page, where the user sees it. */
-    public static void seasonsListed(String key, String name, List<SeasonTitles.Entry> entries, SeasonTitles.Group group) {
-        listed(title(key), name, entries, group, true);
+    public static void seasonsListed(String key, String name, SeasonTitles.Group group) {
+        listed(title(key), name, group, true);
         Task.execute(FollowChecker::save);
     }
 
-    private static boolean listed(SeasonList.Title title, String name, List<SeasonTitles.Entry> entries, SeasonTitles.Group group, boolean shown) {
-        long now = System.currentTimeMillis();
-        if (group != null) {
-            Map<Integer, String> numbers = new LinkedHashMap<>();
-            for (SeasonTitles.Season season : group.seasons()) numbers.put(season.number(), season.entry().id());
-            return seasons().listed(title, numbers, shown, now);
-        }
-        // An answer that lacks the title itself is not to be believed when it lacks its other seasons.
-        if (entries.stream().noneMatch(entry -> entry.id().equals(title.id()))) seasons().unanswered(title, now, SeasonList.CHECK_EVERY_MS);
-        else seasons().listed(title, Map.of(SeasonTitles.number(name), title.id()), shown, now);
-        return false;
+    /** group: null when the source has the title and no other season of it. */
+    private static boolean listed(SeasonList.Title title, String name, SeasonTitles.Group group, boolean shown) {
+        Map<Integer, String> numbers = new LinkedHashMap<>();
+        if (group == null) numbers.put(SeasonTitles.numberAlone(name), title.id());
+        else for (SeasonTitles.Season season : group.seasons()) numbers.put(season.number(), season.entry().id());
+        return seasons().listed(title, numbers, shown, System.currentTimeMillis());
     }
 
     /** key: as the history has it, the source, the title and the configuration. */
@@ -149,7 +145,7 @@ public final class FollowChecker {
     /** The user opened the title: what is there now counts as known. */
     public static void seen(String key, List<Flag> flags) {
         boolean updated = list().seen(key, episodes(flags));
-        if (linksSeasons(key)) seasons().seen(title(key));
+        updated |= seasons().seen(title(key));
         Task.execute(FollowChecker::save);
         if (!updated) return;
         RefreshEvent.history();
@@ -201,7 +197,12 @@ public final class FollowChecker {
             } catch (InterruptedException cancelled) {
                 Thread.currentThread().interrupt();
                 break;
-            } catch (TimeoutException | RejectedExecutionException slow) {
+            } catch (RejectedExecutionException busy) {
+                // The call before it is still out: this title was not asked at all, and stays due.
+                DiagnosticLog.write(App.get(), "follow_blocked", "active=" + DETAIL.active());
+                blocked = true;
+                break;
+            } catch (TimeoutException slow) {
                 DiagnosticLog.write(App.get(), "follow_blocked", "active=" + DETAIL.active());
                 // A native call may ignore interruption. Do not queue more behind it.
                 if (current(token, revision)) list().checked(key, 0, System.currentTimeMillis());
@@ -213,20 +214,23 @@ public final class FollowChecker {
             if (!current(token, revision)) break;
             if (list().checked(key, count, System.currentTimeMillis())) updated++;
         }
-        boolean linked = !blocked && seasons(titles, token, revision);
+        boolean answers = !blocked && seasons(titles, token, revision);
         save();
         DiagnosticLog.write(App.get(), "follow_round", "titles=" + titles.size() + " due=" + due.size() + " asked=" + asked + " answered=" + answered + " updated=" + updated);
         // Even when nothing is due, an earlier undelivered notice must be offered again.
         App.post(() -> {
             if (!current(token, revision)) return;
-            Map<String, Integer> pending = list().pending(new ArrayList<>(titles.keySet()));
+            // A title deleted meanwhile is not followed any more.
+            List<String> followed = new ArrayList<>(titles().keySet());
+            followed.retainAll(titles.keySet());
+            Map<String, Integer> pending = list().pending(followed);
             Map<String, Integer> out = new LinkedHashMap<>();
             Set<SeasonList.Title> watched = watched(History.get());
-            for (String key : titles.keySet()) {
+            for (String key : followed) {
                 int season = seasons().untold(title(key), watched);
                 if (season > 0) out.put(key, season);
             }
-            if (linked || !pending.isEmpty() || !out.isEmpty()) {
+            if (answers || !pending.isEmpty() || !out.isEmpty()) {
                 RefreshEvent.history();
                 RefreshEvent.keep();
             }
@@ -261,19 +265,26 @@ public final class FollowChecker {
             Site site = VodConfig.get().getSite(title.siteKey());
             try (SiteApi.SearchTask search = SiteApi.searchTask(site, SeasonTitles.keyword(title.name()), false, "1")) {
                 Result result = DETAIL.call(() -> FollowCheckScope.call(search::call), SEASONS_TIMEOUT_MS, value -> {});
+                SeasonListing listing = SeasonListing.of(result.getList());
+                SeasonTitles.Group group = listing.group(!isShortDrama(site), title.vodId(), title.name(), "");
                 if (!current(token, revision)) break;
-                List<SeasonTitles.Entry> entries = VodSeasons.entries(result.getList(), !isShortDrama(site), title.vodId(), title.name());
-                SeasonTitles.Group group = SeasonTitles.group(title.vodId(), SeasonTitles.with(entries, title.vodId(), title.name(), ""));
                 answered++;
+                if (!listing.tells(title.vodId(), group)) {
+                    seasons().unanswered(key, System.currentTimeMillis(), SeasonList.CHECK_EVERY_MS);
+                    continue;
+                }
                 if (group != null) linked++;
-                if (listed(key, title.name(), entries, group, false)) out++;
+                if (listed(key, title.name(), group, false)) out++;
                 App.post(() -> {
-                    if (revision == VodConfig.getDiscoveryRevision()) VodSeasons.remember(VodConfig.getUrl(), revision, title.siteKey(), title.name(), entries, SystemClock.elapsedRealtime());
+                    if (current(token, revision)) VodSeasons.remember(VodConfig.getUrl(), revision, title.siteKey(), title.name(), listing, SystemClock.elapsedRealtime());
                 });
             } catch (InterruptedException cancelled) {
                 Thread.currentThread().interrupt();
                 break;
-            } catch (TimeoutException | RejectedExecutionException slow) {
+            } catch (RejectedExecutionException busy) {
+                DiagnosticLog.write(App.get(), "follow_blocked", "active=" + DETAIL.active());
+                break;
+            } catch (TimeoutException slow) {
                 DiagnosticLog.write(App.get(), "follow_blocked", "active=" + DETAIL.active());
                 if (current(token, revision)) seasons().unanswered(key, System.currentTimeMillis(), SeasonList.RETRY_MS);
                 break;
@@ -282,7 +293,8 @@ public final class FollowChecker {
             }
         }
         if (asked > 0) DiagnosticLog.write(App.get(), "follow_seasons", "titles=" + series.size() + " asked=" + asked + " answered=" + answered + " linked=" + linked + " new=" + out + " ms=" + (SystemClock.elapsedRealtime() - started));
-        return linked > 0;
+        // A season gone from the list changes a card as well.
+        return answered > 0;
     }
 
     /** A film has none, and in a source with films a title counts as one until it is known to have more than one episode. */

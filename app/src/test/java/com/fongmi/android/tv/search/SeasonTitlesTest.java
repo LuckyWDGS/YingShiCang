@@ -122,13 +122,21 @@ public class SeasonTitlesTest {
 
     @Test
     public void aFilmAfterAFilmIsNoSeason() {
-        for (String[] film : new String[][]{{"战狼2", "HD国语"}, {"战狼2", ""}, {"战狼2", null}, {"哈利·波特第二部", "蓝光"}, {"战狼", "正片"}, {"流浪地球2", "9.2"}, {"换季", "HD"}, {null, null}})
-            assertFalse(film[0], SeasonTitles.isSerial(film[0], film[1]));
-        for (String[] series : new String[][]{{"庆余年第二季", "4K"}, {"庆余年 第二季！", null}, {"Friends Season 2", ""}, {"欢乐颂2", "全42集"}, {"欢乐颂2", "更新至20集"}, {"庆余年第二部", "已完结"}, {"庆余年", "46集全"}})
-            assertTrue(series[0], SeasonTitles.isSerial(series[0], series[1]));
-        assertEquals(1, SeasonTitles.number("庆余年"));
-        assertEquals(2, SeasonTitles.number("庆余年第二季"));
-        assertEquals(1, SeasonTitles.number(null));
+        for (String[] film : new String[][]{{"战狼2", "HD国语"}, {"战狼2", ""}, {"战狼2", null}, {"战狼2", "已完结"}, {"哈利·波特第二部", "蓝光"}, {"战狼", "正片"}, {"流浪地球2", "9.2"}, {"换季", "HD"}, {"战狼全集", "全集"}})
+            assertFalse(film[0], SeasonTitles.isSerial(entry(film[0], film[0], film[1])));
+        for (String[] series : new String[][]{{"庆余年第二季", "4K"}, {"庆余年 第二季！", null}, {"Friends Season 2", ""}, {"欢乐颂2", "全42集"}, {"欢乐颂2", "更新至20集"}, {"庆余年第二部", "36集全"}})
+            assertTrue(series[0], SeasonTitles.isSerial(entry(series[0], series[0], series[1])));
+    }
+
+    @Test
+    public void theNumberOfATitleIsReadAmongTheOthers() {
+        assertEquals(1, SeasonTitles.number("庆余年", List.of("庆余年", "庆余年第二季")));
+        assertEquals(2, SeasonTitles.number("庆余年第二季", List.of("庆余年", "庆余年第二季")));
+        assertEquals(3, SeasonTitles.number("蜜梨传3", List.of("蜜梨传", "蜜梨传2")));
+        assertEquals(1, SeasonTitles.number("重返90", List.of("重返90", "重返90第二季")));
+        assertEquals("alone the number can be of the name", 1, SeasonTitles.numberAlone("重返90"));
+        assertEquals(2, SeasonTitles.numberAlone("庆余年第二季"));
+        assertEquals(1, SeasonTitles.numberAlone(null));
     }
 
     // Numbers that belong to the name.

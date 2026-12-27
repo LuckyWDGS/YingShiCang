@@ -894,8 +894,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     @Override
-    public void seasonsListed(List<SeasonTitles.Entry> entries, SeasonTitles.Group group) {
-        FollowChecker.seasonsListed(getHistoryKey(), getVodName(), entries, group);
+    public void seasonsListed(SeasonTitles.Group group) {
+        FollowChecker.seasonsListed(getHistoryKey(), getVodName(), group);
     }
 
     /** As a title pushed to this page opens, but the film goes first: it is not to be heard while the next one is awaited. */

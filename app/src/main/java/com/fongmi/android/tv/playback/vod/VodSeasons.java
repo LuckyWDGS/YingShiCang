@@ -6,14 +6,13 @@ import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.diagnostics.DiagnosticLog;
+import com.fongmi.android.tv.search.SeasonListing;
 import com.fongmi.android.tv.search.SeasonTitles;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.LongSupplier;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * The seasons of the title that is open (user 2026-12-26: after the first season of a 短剧漫剧 the second had to be looked
@@ -26,7 +25,6 @@ public final class VodSeasons {
     // What the source listed for a name, for as long as the app runs: going from season to season asks nothing again. After
     // a day it is asked anew, since a TV on standby keeps the app for weeks and a series goes on meanwhile.
     private static final int NAMES = 32;
-    private static final Pattern YEAR = Pattern.compile("(?:19|20)[0-9]{2}");
     static final long KEPT_MS = 24 * 60 * 60_000L;
     private static final Map<String, Listed> LISTED = new LinkedHashMap<>(16, 0.75f, true) {
         @Override
@@ -35,7 +33,7 @@ public final class VodSeasons {
         }
     };
 
-    private record Listed(List<SeasonTitles.Entry> entries, long at) {
+    private record Listed(SeasonListing listing, long at) {
     }
 
     private final VodPlaybackController controller;
@@ -77,29 +75,8 @@ public final class VodSeasons {
     }
 
     /** What the source of a title told the reminder (FollowChecker), so that its page has the row at once; at: on the clock since the start of the device. On the main thread. */
-    public static void remember(String config, long revision, String site, String name, List<SeasonTitles.Entry> entries, long at) {
-        LISTED.put(listKey(config, revision, site, name), new Listed(entries, at));
-    }
-
-    /**
-     * What the source listed for the title of this id and name. films: it has films as well, so that only what is said to be
-     * a series counts (SeasonTitles.isSerial), and nothing older than the season before it: 流星花园2 (2002) follows no 流星花园
-     * of 2018.
-     */
-    public static List<SeasonTitles.Entry> entries(List<Vod> items, boolean films, String id, String name) {
-        if (!films) return items.stream().map(VodSeasons::entry).toList();
-        int number = SeasonTitles.number(name), year = items.stream().filter(item -> item.getId().equals(id)).mapToInt(VodSeasons::year).findFirst().orElse(0);
-        return items.stream().filter(item -> item.getId().equals(id) || SeasonTitles.isSerial(item.getName(), item.getRemarks()) && isInOrder(SeasonTitles.number(item.getName()), year(item), number, year))
-                .map(VodSeasons::entry).toList();
-    }
-
-    private static boolean isInOrder(int number, int year, int ownNumber, int ownYear) {
-        return year == 0 || ownYear == 0 || Integer.signum(year - ownYear) * Integer.signum(number - ownNumber) >= 0;
-    }
-
-    private static int year(Vod item) {
-        Matcher year = YEAR.matcher(item.getYear());
-        return year.find() ? Integer.parseInt(year.group()) : 0;
+    public static void remember(String config, long revision, String site, String name, SeasonListing listing, long at) {
+        LISTED.put(listKey(config, revision, site, name), new Listed(listing, at));
     }
 
     /** For the tests: another run of the app. */
@@ -196,19 +173,16 @@ public final class VodSeasons {
         }
         boolean failed = result.items() == null;
         if (!failed) {
-            List<SeasonTitles.Entry> entries = entries(result.items(), host.listsFilms(), host.getVodId(), name);
-            LISTED.put(listKey(), new Listed(entries, clock.getAsLong()));
-            known = recall();
+            SeasonListing listing = SeasonListing.of(result.items());
+            boolean tells = listing.tells(host.getVodId(), listing.group(host.listsFilms(), host.getVodId(), name, pic));
+            if (tells) LISTED.put(listKey(), new Listed(listing, clock.getAsLong()));
+            known = tells && recall();
             render();
-            host.seasonsListed(entries, group);
+            if (tells) host.seasonsListed(group);
         }
         DiagnosticLog.write(App.get(), "season_link", "seasons=" + (group == null ? 0 : group.seasons().size()) + " at=" + (group == null ? 0 : group.open().number())
                 + " ms=" + (clock.getAsLong() - askedAt) + " outcome=" + (failed ? "failed" : group == null ? "none" : "ok"));
         followWaited();
-    }
-
-    private static SeasonTitles.Entry entry(Vod item) {
-        return new SeasonTitles.Entry(item.getId(), item.getName(), item.getPic(), SeasonTitles.isCounted(item.getRemarks()));
     }
 
     private String listKey() {
@@ -224,10 +198,9 @@ public final class VodSeasons {
         Listed listed = LISTED.get(listKey());
         if (listed == null || clock.getAsLong() - listed.at() > KEPT_MS) return false;
         String id = host.getVodId();
-        List<SeasonTitles.Entry> entries = SeasonTitles.with(listed.entries(), id, name, pic);
         // With what this page knows of its own title, for the pages of the other seasons.
-        LISTED.put(listKey(), new Listed(entries, listed.at()));
-        group = SeasonTitles.group(id, entries);
+        LISTED.put(listKey(), new Listed(listed.listing().with(id, name, pic), listed.at()));
+        group = listed.listing().group(host.listsFilms(), id, name, pic);
         if (group != null) rename(group.open().entry().name());
         return true;
     }
@@ -247,8 +220,9 @@ public final class VodSeasons {
     /** OK on a season of the row; on the open one it asks again for one that could not be opened. */
     void pick(int index) {
         if (group == null || index < 0 || index >= group.seasons().size() || index == group.at() && !failed) return;
-        if (offered()) open(index, "pick");
-        else host.showDetailMessage(VodPlaybackController.CONFIG_REPLACED);
+        // The row that stands is good even when the source has given the title another id since, of which nothing is known.
+        if (controller.isConfigReplaced()) host.showDetailMessage(VodPlaybackController.CONFIG_REPLACED);
+        else open(index, "pick");
     }
 
     /**

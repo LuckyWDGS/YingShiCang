@@ -37,9 +37,9 @@ public final class SeasonList {
         // The highest one ever listed: one that was gone for a day and is back is not new.
         int known;
         long due;
-        boolean untold;
-        // One came out since the user last had the title open: 新出第2季 and not 已有第2季.
-        boolean fresh;
+        // The season to announce, and the one that came out since the user last had the title open (新出第2季 and not 已有第2季);
+        // 0 when there is none. By their numbers: news of the second one is none of a third that was known before.
+        int untold, fresh;
 
         Series(String place) {
             this.place = place;
@@ -98,15 +98,14 @@ public final class SeasonList {
             if (!held.place.equals(title.place()) || held.seasons.values().stream().noneMatch(seasons::containsValue)) continue;
             before |= held.known > 0;
             series.known = Math.max(series.known, held.known);
-            series.untold |= held.untold;
-            series.fresh |= held.fresh;
+            series.untold = Math.max(series.untold, held.untold);
+            series.fresh = Math.max(series.fresh, held.fresh);
             all.remove(held);
         }
         boolean more = before && series.last() > series.known && series.last() > series.numberOf(title.id());
         series.known = Math.max(series.known, series.last());
-        boolean there = !shown && series.last() == series.known;
-        series.untold = there && (series.untold || more);
-        series.fresh = there && (series.fresh || more);
+        if (more) series.untold = series.fresh = series.last();
+        if (shown) series.untold = series.fresh = 0;
         all.add(series);
         return more && !shown;
     }
@@ -135,7 +134,7 @@ public final class SeasonList {
 
     synchronized boolean fresh(Title title) {
         Series series = find(title);
-        return series != null && series.fresh;
+        return series != null && series.fresh > 0 && series.fresh == series.last();
     }
 
     /** Whether the source is known to have other seasons of the title. */
@@ -147,18 +146,21 @@ public final class SeasonList {
     /** The season to announce with this title; 0 when there is none, or it was announced. */
     synchronized int untold(Title title, Collection<Title> watched) {
         Series series = find(title);
-        return series == null || !series.untold ? 0 : later(title, watched);
+        return series == null || series.untold == 0 || series.untold != series.last() ? 0 : later(title, watched);
     }
 
-    /** The title's page is open, with its seasons in a row: nothing is left to announce. */
-    synchronized void seen(Title title) {
+    /** The title's page is open, with its seasons in a row: nothing is left to announce. True when its card says something else now. */
+    synchronized boolean seen(Title title) {
         Series series = find(title);
-        if (series != null) series.untold = series.fresh = false;
+        if (series == null) return false;
+        boolean fresh = series.fresh > 0;
+        series.untold = series.fresh = 0;
+        return fresh;
     }
 
     synchronized void told(Title title, int season) {
         Series series = find(title);
-        if (series != null && series.last() == season) series.untold = false;
+        if (series != null && series.untold == season) series.untold = 0;
     }
 
     private void load(String saved) {
@@ -170,8 +172,8 @@ public final class SeasonList {
                 item.getAsJsonObject("seasons").entrySet().forEach(season -> series.seasons.put(Integer.parseInt(season.getKey()), season.getValue().getAsString()));
                 series.known = item.get("known").getAsInt();
                 series.due = item.get("due").getAsLong();
-                series.untold = item.get("untold").getAsBoolean();
-                series.fresh = item.get("fresh").getAsBoolean();
+                series.untold = item.get("untold").getAsInt();
+                series.fresh = item.get("fresh").getAsInt();
                 all.add(series);
             }
         } catch (RuntimeException ignored) {

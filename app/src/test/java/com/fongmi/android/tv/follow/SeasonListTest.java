@@ -45,8 +45,9 @@ public class SeasonListTest {
         assertEquals(0, list.untold(S1, Set.of(S1)));
         assertTrue(list.fresh(S1));
         // The first season is opened again: the second one is no news any more, but it is still to be watched.
-        list.seen(S1);
+        assertTrue(list.seen(S1));
         assertFalse(list.fresh(S1));
+        assertFalse(list.seen(S1));
         assertEquals(2, list.later(S1, Set.of(S1)));
     }
 
@@ -112,6 +113,20 @@ public class SeasonListTest {
         assertEquals(0, list.untold(S1, Set.of(S1)));
         list.unanswered(S1, NOW + 2 * DAY, DAY);
         assertEquals(2, list.later(S1, Set.of(S1)));
+    }
+
+    @Test
+    public void newsOfOneSeasonIsNoneOfALaterOneKnownBefore() {
+        SeasonList list = new SeasonList("");
+        list.listed(S1, Map.of(1, "a"), false, NOW);
+        list.listed(S3, Map.of(3, "c"), false, NOW);
+        assertTrue(list.listed(S1, Map.of(1, "a", 2, "b"), false, NOW + DAY));
+        assertEquals(2, list.untold(S1, Set.of(S1)));
+        // The whole of it at last: the third one was there all the time.
+        assertFalse(list.listed(S1, Map.of(1, "a", 2, "b", 3, "c"), false, NOW + 2 * DAY));
+        assertEquals(3, list.later(S1, Set.of(S1)));
+        assertEquals(0, list.untold(S1, Set.of(S1)));
+        assertFalse(list.fresh(S1));
     }
 
     @Test

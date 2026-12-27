@@ -26,6 +26,8 @@ import com.fongmi.android.tv.utils.Notify;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
+import java.util.List;
+
 public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickListener {
 
     private ActivityKeepBinding mBinding;
@@ -56,8 +58,10 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
     }
 
     private void getKeep() {
-        mAdapter.setWatched(FollowChecker.watched(History.get()));
-        mAdapter.setItems(Keep.getVod(), () -> {
+        List<Keep> items = Keep.getVod();
+        // The favorites are those of every configuration, each with a history of its own.
+        mAdapter.setWatched(FollowChecker.watched(items.stream().map(Keep::getCid).distinct().flatMap(cid -> History.get(cid).stream()).toList()));
+        mAdapter.setItems(items, () -> {
             mBinding.progressLayout.showContent(true, mAdapter.getItemCount());
             mAdapter.redrawUpdated();
         });
@@ -99,7 +103,8 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onRefreshEvent(RefreshEvent event) {
-        if (event.getType() == RefreshEvent.Type.KEEP) getKeep();
+        // The history tells which season was watched last, and with it what a card says.
+        if (event.getType() == RefreshEvent.Type.KEEP || event.getType() == RefreshEvent.Type.HISTORY) getKeep();
     }
 
     @Override
