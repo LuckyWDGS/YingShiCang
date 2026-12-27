@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
 
+import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.History;
@@ -35,6 +36,11 @@ public class VodSeasonFlowTest {
     private String id = "s1";
     private String name = "反向拿捏第1季";
     private boolean links = true;
+    private boolean fromSearch;
+    private int closed;
+    private String shown = "";
+    private String message = "";
+    private int cards = -1;
     private long position;
     private final List<String> rows = new ArrayList<>();
     private final List<String> opened = new ArrayList<>();
@@ -60,6 +66,10 @@ public class VodSeasonFlowTest {
             case "getVodName": return name;
             case "getHistoryKey": return key + "@@@" + id + "@@@0";
             case "isSiteChangeable": return true;
+            case "isFromCollect": return fromSearch;
+            case "finishVod": closed++; return null;
+            case "resetPlaybackForError": shown = (String) args[0]; return null;
+            case "renderEpisodes": cards = ((List<?>) args[0]).size(); return null;
             case "linksSeasons": return links && key.equals(AI);
             case "hasPlaybackSession": return true;
             case "getPlayerPosition": return position;
@@ -72,6 +82,7 @@ public class VodSeasonFlowTest {
             case "showNoNext": noNext++; return null;
             case "awaitSeason": awaited = (Boolean) args[0]; if (awaited) awaits++; return null;
             case "openSeason": openSeason((String) args[0], (String) args[1]); return null;
+            case "showDetailMessage": message = (String) args[0]; return null;
         }
         Class<?> type = method.getReturnType();
         return type == boolean.class ? false : type == int.class ? (Object) 0 : type == long.class ? 0L : type == String.class ? "" : null;
@@ -207,6 +218,11 @@ public class VodSeasonFlowTest {
     private void ends() {
         position = EPISODE_MS;
         controller.playbackEnded();
+    }
+
+    private void configLoads(String address) {
+        config = address;
+        new VodConfig().config(null);
     }
 
     private String row() {
@@ -499,6 +515,73 @@ public class VodSeasonFlowTest {
     }
 
     @Test
+    public void aSeasonThatDoesNotOpenLeavesThePageAndItsRow() {
+        playLast();
+        listedAll();
+        ends();
+        controller.onDetailResult(new VodDetailResult(key, id, Result.error("暂时无法连接此资源，请稍后再试")));
+        assertEquals("the page stays", 0, closed);
+        assertTrue(shown, shown.contains("第2季"));
+        assertEquals("the cards of the season before are not of this one", 0, cards);
+        assertEquals("[1, 2, 3]@1", row());
+        // The season picked again, the preview or 刷新 pressed: it is asked for again.
+        controller.pickSeason(1);
+        assertEquals(List.of("s2", "s2"), opened);
+        controller.onDetailResult(new VodDetailResult(key, id, Result.error("暂时无法连接此资源，请稍后再试")));
+        assertTrue(controller.retryShownFailure());
+        assertFalse("under way", controller.retryShownFailure());
+        controller.onDetailResult(new VodDetailResult(key, id, Result.error("暂时无法连接此资源，请稍后再试")));
+        controller.refresh();
+        assertEquals(4, opened.size());
+        controller.onDetailResult(new VodDetailResult(key, id, Result.error("暂时无法连接此资源，请稍后再试")));
+        // Or the one before.
+        controller.pickSeason(0);
+        assertEquals("s1", id);
+        detail(line("一", 3));
+        address();
+        assertEquals("一/3", last().getId());
+        assertFalse(controller.retryShownFailure());
+        assertEquals(0, closed);
+        assertEquals("said once", List.of("1>2"), notices);
+    }
+
+    @Test
+    public void openedFromASearchASeasonWithNothingInItDoesNotCloseThePageEither() {
+        fromSearch = true;
+        playLast();
+        listedAll();
+        controller.pickSeason(2);
+        controller.onDetailResult(new VodDetailResult(key, id, Result.empty()));
+        assertEquals(0, closed);
+        assertTrue(shown, shown.contains("第3季"));
+        assertEquals("[1, 2, 3]@2", row());
+    }
+
+    @Test
+    public void anyOtherTitleThatDoesNotOpenClosesThePageAsBefore() {
+        controller.onDetailResult(new VodDetailResult(key, id, Result.error("暂时无法连接此资源，请稍后再试")));
+        assertEquals(1, closed);
+    }
+
+    @Test
+    public void theCreditsLeadOnAgainInASeasonOpenedASecondTime() {
+        playLast();
+        listedAll();
+        state.getHistory().setLineSkip(0, 10_000);
+        controller.onTimeChanged(1, 95_000, EPISODE_MS);
+        detail(line("一", 5));
+        address();
+        controller.pickSeason(0);
+        detail(line("一", 3));
+        address();
+        assertEquals("watched to its end, it starts again", "一/1", last().getId());
+        controller.selectEpisode(state.getFlag().getEpisodes().get(2));
+        address();
+        controller.onTimeChanged(2, 95_000, EPISODE_MS);
+        assertEquals(List.of("s2", "s1", "s2"), opened);
+    }
+
+    @Test
     public void reversedTheListEndsWithTheFirstEpisode() {
         place("s1", 1, 20_000);
         stored.values().forEach(history -> history.setRevSort(true));
@@ -523,6 +606,86 @@ public class VodSeasonFlowTest {
         controller.pickFlag(state.getFlags().get(1));
         controller.selectEpisode(state.getFlag().getEpisodes().get(5));
         address();
+        ends();
+        assertEquals(List.of("s2"), opened);
+    }
+
+    @Test
+    public void underAnotherConfigurationNoSeasonIsOpened() {
+        playLast();
+        ends();
+        configLoads("配置二");
+        listedAll();
+        assertTrue("its sources do not know them", opened.isEmpty());
+        assertFalse(awaited);
+        controller.nextEpisode(true);
+        assertEquals(1, noNext);
+        assertEquals(1, lookups.size());
+    }
+
+    @Test
+    public void aSeasonOfTheRowIsNotOpenedUnderAnotherConfiguration() {
+        playLast();
+        listedAll();
+        configLoads("配置二");
+        controller.pickSeason(1);
+        assertTrue(opened.isEmpty());
+        assertEquals(VodPlaybackController.CONFIG_REPLACED, message);
+        // The same one loaded anew has the same titles.
+        configLoads("配置一");
+        controller.pickSeason(1);
+        assertEquals(List.of("s2"), opened);
+    }
+
+    @Test
+    public void anotherTitleOpenedMeanwhileHearsNothingOfTheAnswer() {
+        playLast();
+        ends();
+        assertTrue(awaited);
+        id = "z";
+        name = "别的剧";
+        controller.reset();
+        controller.checkId();
+        assertFalse(awaited);
+        listedAll();
+        assertTrue(opened.isEmpty());
+        detail(line("一", 3));
+        address();
+        assertEquals(List.of("反向拿捏", "别的剧"), lookups);
+        listed(new Title("z", "别的剧", "共80集"));
+        assertEquals("[]@-1", row());
+        assertEquals("别的剧", state.getHistory().getVodName());
+    }
+
+    @Test
+    public void allSeasonsWatchedBeforeLeadToTheLastAndNoFurther() {
+        place("s2", 5, EPISODE_MS);
+        place("s3", 2, EPISODE_MS);
+        place("s1", 3, EPISODE_MS);
+        detail(line("一", 3));
+        address();
+        listedAll();
+        for (int episodes : new int[]{5, 2}) {
+            ends();
+            detail(line("一", episodes));
+            assertEquals("from its beginning", "一/1", last().getId());
+            address();
+            controller.selectEpisode(state.getFlag().getEpisodes().get(episodes - 1));
+            address();
+        }
+        ends();
+        ends();
+        assertEquals(List.of("s2", "s3"), opened);
+        assertEquals(2, noNext);
+    }
+
+    @Test
+    public void reversedAndPlayedBackwardsTheLastEpisodeIsTheEnd() {
+        place("s1", 3, 20_000);
+        stored.values().forEach(history -> { history.setRevSort(true); history.setRevPlay(true); });
+        detail(line("一", 3));
+        address();
+        listedAll();
         ends();
         assertEquals(List.of("s2"), opened);
     }

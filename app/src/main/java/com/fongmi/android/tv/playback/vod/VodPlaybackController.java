@@ -144,6 +144,8 @@ public class VodPlaybackController {
         // Saved by the page before. With another title it is not what is watched: a source tried for that one opened on
         // the episode of this one (carry).
         lastHistory = null;
+        // Opened a second time, a season leads on at its credits as it did the first time.
+        endingAdvanced = null;
         seasons.reset();
         state.reset();
         state.clearDetailConfigId();
@@ -252,7 +254,8 @@ public class VodPlaybackController {
             detailLoaded(copy);
             return;
         }
-        if (!usable) detailEmpty(result.hasMsg());
+        if (!usable && seasons.isLinked() && (result.hasMsg() || host.isFromCollect())) seasonUnopened();
+        else if (!usable) detailEmpty(result.hasMsg());
         else {
             detailAt = clock.getAsLong();
             detailLoaded(result.getVod());
@@ -279,6 +282,18 @@ public class VodPlaybackController {
     /** A season opened from another one that was watched to its end starts again (applyDetail), if that is still its end. */
     private boolean isWatchedSeason(Vod copy) {
         return seasons.isLinked() && historyPolicy.isWatched(host.getHistoryKey(), getConfigId(), copy);
+    }
+
+    /**
+     * The next season, or the one picked, does not open. A title just pressed closes its page then, back to where it was
+     * pressed; here that is another season's page, and after the last episode in full screen it looked as if the app had
+     * given up. The page stays and says so, with the row to try it again or to go back to the season before.
+     */
+    private void seasonUnopened() {
+        String said = seasons.unopened();
+        host.renderFlags(Collections.emptyList());
+        host.renderEpisodes(Collections.emptyList());
+        host.resetPlaybackForError(said);
     }
 
     /**
@@ -655,6 +670,7 @@ public class VodPlaybackController {
      * other sources goes on and only lists what it finds.
      */
     public boolean retryShownFailure() {
+        if (seasons.retry()) return true;
         if (!state.hasFlags() || !isFailureInHand()) return false;
         pickFlag(state.getFlag());
         return true;
@@ -1028,6 +1044,7 @@ public class VodPlaybackController {
     }
 
     public void refresh() {
+        if (seasons.retry()) return;
         state.setSelectFirstSource(false);
         saveCurrentHistory();
         preloader.clear();

@@ -1,5 +1,7 @@
 package com.fongmi.android.tv.search;
 
+import com.github.catvod.utils.Trans;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeMap;
@@ -14,8 +16,9 @@ import java.util.regex.Pattern;
 public final class SeasonTitles {
 
     private static final String NUMBER = "0?[1-9][0-9]?|[一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九]";
-    // 第2季, 第二部, S2, Season 2, each at the very end: 第一部分 and 第二季：重逢 are no seasons.
-    private static final Pattern TOLD = Pattern.compile("^(.*?)(?:第\\s*(" + NUMBER + ")\\s*[季部]|(?i:(?<![a-z0-9])(?:season\\s*|s)(0?[1-9][0-9]?)))$");
+    // 第2季, 第二部, Season 2, each at the very end: 第一部分 and 第二季：重逢 are no seasons.
+    private static final Pattern TOLD = Pattern.compile("^(.*?)(?:第\\s*(" + NUMBER + ")\\s*[季部]|(?i:(?<![a-z0-9])season\\s*(0?[1-9][0-9]?)))$");
+    private static final Pattern SHORT = Pattern.compile("^(.*?)(?i:(?<![a-z0-9])s(0?[1-9][0-9]?))$");
     private static final Pattern BRACKETS = Pattern.compile("^(.*?)\\(\\s*(" + NUMBER + ")\\s*\\)$");
     // Not the end of a longer number (1921, 末世2050) nor of 7-11, 3.14 or 24/7.
     private static final Pattern BARE = Pattern.compile("^(.*?)(?<![0-9])(?<![0-9][^\\p{L}\\p{N}\\s])(0?[1-9]|[1-9][0-9])$");
@@ -46,10 +49,10 @@ public final class SeasonTitles {
         }
     }
 
-    /** NONE: no season. LOOSE: a number that can belong to the name as well (蜜梨传3, 重返90). TOLD: a season in words. */
+    /** NONE: no season. LOOSE: a number that can belong to the name as well (蜜梨传3, 重返90, 迈巴赫S8). TOLD: a season in words. */
     private enum Kind {NONE, LOOSE, TOLD}
 
-    /** text: the name as written, without the season. base: the same for comparing. whole: all of the title for comparing. */
+    /** text: the name without the season, in one spelling. base: the same for comparing. whole: all of the title for comparing. */
     private record Title(Kind kind, String text, String base, String whole, int number) {
     }
 
@@ -64,7 +67,16 @@ public final class SeasonTitles {
     /** What to ask the source for to be given every season; empty when the title is none to ask for. */
     public static String keyword(String name) {
         String text = read(name).text();
-        return text.codePointCount(0, text.length()) > LONGEST_NAME ? "" : text;
+        return text.isEmpty() || text.codePointCount(0, text.length()) > LONGEST_NAME ? "" : written(name, text);
+    }
+
+    /** The name with the punctuation its source gave it: asked for 开局：逆袭 with a half-width colon it may find nothing. */
+    private static String written(String name, String text) {
+        for (int end = 1; end <= name.length(); end++) {
+            String head = EDGES.matcher(name.substring(0, end)).replaceAll("");
+            if (SearchResultRanker.simplified(head).equals(text)) return Trans.t2s(false, head);
+        }
+        return text;
     }
 
     /** The name all seasons of the title have in common, for comparing. */
@@ -117,15 +129,17 @@ public final class SeasonTitles {
                 if (isBetter(entry, untold, self)) untold = entry;
             } else if (title.kind() != Kind.NONE && title.base().equals(base)) {
                 Slot held = slots.get(title.number());
-                if (isBetter(entry, held == null ? null : held.entry(), self)) slots.put(title.number(), new Slot(entry, title.kind() == Kind.LOOSE));
+                // Told by one of its titles, a season is told, whichever is taken.
+                boolean bare = title.kind() == Kind.LOOSE && (held == null || held.loose());
+                slots.put(title.number(), new Slot(isBetter(entry, held == null ? null : held.entry(), self) ? entry : held.entry(), bare));
             }
         }
         // Without a season it is the first one, unless another title says that of itself.
         if (!slots.containsKey(1)) {
             if (untold != null) slots.put(1, new Slot(untold, false));
         } else if (untold == self) return null;
-        // 房间 and 房间18 are two works. A tenth season has a ninth one before it.
-        for (int season : List.copyOf(slots.keySet())) if (season >= 10 && slots.get(season).loose() && !slots.containsKey(season - 1)) slots.remove(season);
+        // 代号 and 代号9 are two works, and so are 代号7 and 代号9: a third season by its number alone has a second one before it.
+        for (int season : List.copyOf(slots.keySet())) if (season > 2 && slots.get(season).loose() && !slots.containsKey(season - 1)) slots.remove(season);
         List<Season> seasons = new ArrayList<>();
         int at = -1;
         for (int season : slots.keySet()) {
@@ -146,6 +160,7 @@ public final class SeasonTitles {
         String bare = EDGES.matcher(all).replaceAll("");
         Title title = match(BRACKETS, Kind.LOOSE, all, all);
         if (title == null) title = match(TOLD, Kind.TOLD, bare, all);
+        if (title == null) title = match(SHORT, Kind.LOOSE, bare, all);
         if (title == null) title = match(BARE, Kind.LOOSE, bare, all);
         return title == null ? plain(all) : title;
     }

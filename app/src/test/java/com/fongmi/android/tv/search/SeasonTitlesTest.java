@@ -139,8 +139,37 @@ public class SeasonTitlesTest {
         assertEquals("none", seasons("重返90", "重返"));
         assertEquals("none", seasons("重返", "重返90"));
         assertEquals("none", seasons("房间18", "房间", "房间（18）"));
-        assertEquals("1 9 [10]", seasons("猎场10", "猎场", "猎场9"));
-        assertEquals("[1] 2", seasons("猎场", "猎场2", "猎场10"));
+        assertEquals("[1] 2 3", seasons("猎场", "猎场2", "猎场10", "猎场3"));
+    }
+
+    @Test
+    public void aBareNumberNeedsTheSeasonBeforeItToo() {
+        // Names of people and things, not the ninth season of anything.
+        assertEquals("none", seasons("代号9", "代号"));
+        assertEquals("none", seasons("代号", "代号9"));
+        assertEquals("none", seasons("代号9", "代号7"));
+        assertEquals("none", seasons("特工A7", "特工A"));
+        assertEquals("none", seasons("迈巴赫", "迈巴赫S8", "迈巴赫S6"));
+        assertEquals("none", seasons("玩家（八）", "玩家"));
+        assertEquals("[1] 2 3", seasons("蜜梨传", "蜜梨传2", "蜜梨传3", "蜜梨传5"));
+        assertEquals("2 [3]", seasons("蜜梨传3", "蜜梨传2"));
+        assertEquals("1 [2] 3", seasons("机甲S2", "机甲S1", "机甲S3"));
+        assertEquals("told in words it needs none", "1 [3]", seasons("代号第三季", "代号"));
+        // Told by one of the two titles it has, whichever of them is taken.
+        assertEquals("1 [3]", seasons("代号3", "代号", "代号第三季"));
+        List<SeasonTitles.Entry> entries = List.of(entry("1", "代号", ""), entry("3", "代号第三季", ""), entry("3b", "代号3", "共80集"));
+        assertEquals("1 3b", ids(SeasonTitles.group("1", entries)));
+    }
+
+    @Test
+    public void theSourceIsAskedInItsOwnWriting() {
+        // It looks for the letters it has: with a half-width ： or ， in the question it may find nothing.
+        assertEquals("一品布衣：开局救下落难女", SeasonTitles.keyword("一品布衣：开局救下落难女2"));
+        assertEquals("十八岁太奶奶驾到，重整家族荣耀", SeasonTitles.keyword("十八岁太奶奶驾到，重整家族荣耀 第二部"));
+        assertEquals("什么？我成了女帝", SeasonTitles.keyword("什么？我成了女帝！第二季"));
+        assertEquals("等等……别走", SeasonTitles.keyword(" 等等……别走（２）"));
+        assertEquals("一品布衣：开局救下落难女", SeasonTitles.keyword("一品布衣：开局救下落难女"));
+        assertEquals("compared it is one name all the same", SeasonTitles.base("一品布衣:开局救下落难女"), SeasonTitles.base("一品布衣：开局救下落难女2"));
     }
 
     @Test
