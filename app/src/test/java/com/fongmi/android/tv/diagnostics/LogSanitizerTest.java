@@ -1,6 +1,7 @@
 package com.fongmi.android.tv.diagnostics;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 
 import org.junit.Test;
 
@@ -13,6 +14,8 @@ public class LogSanitizerTest {
         assertEquals("[ip]/<unresolved>:443", LogSanitizer.clean("10.0.0.8/<unresolved>:443"));
         assertEquals("Socket[addr=[ip],port=443,localport=1]", LogSanitizer.clean("Socket[addr=fd00::a,port=443,localport=1]"));
         assertEquals("to [ip]:443, /[ip]:80 and /[ip].", LogSanitizer.clean("to [2001:db8::1]:443, /[::ffff:192.0.2.1]:80 and /192.168.0.1."));
+        assertEquals("/[ip]:80 /[ip]:443 ip:[ip] host=[ip]", LogSanitizer.clean("/[::]:80 /[2001:db8::]:443 ip:10.0.0.8 host=10.0.0.8"));
+        assertFalse(LogSanitizer.clean("0:0:0:0:0:ffff:192.0.2.1").contains("192.0"));
         assertEquals("ConnectException: Failed to connect to /[ip]:9978", LogSanitizer.clean("ConnectException: Failed to connect to /192.168.1.8:9978"));
         assertEquals("failed to connect to tv/[ip] (port 443) from /[ip] (port 40112)", LogSanitizer.clean("failed to connect to tv/114.114.114.114 (port 443) from /10.0.2.15 (port 40112)"));
         assertEquals("connect to /[ip] (port 80), /[ip]:80", LogSanitizer.clean("connect to /fe80::1c2d:3eff:fe4f:5a6b%wlan0 (port 80), /[2408:8256::1]:80"));

@@ -45,6 +45,7 @@ public final class DanmakuMatch {
     /** Only a season that is named: the number a title ends with (战狼2, 24小时, 1917) can be anything. */
     private static final Pattern SEASON = Pattern.compile("第\\s*([0-9]{1,2}|[一二三四五六七八九十]{1,3})\\s*(?:季(?!度)|部(?![分队门落]))"
             + "|(?i)(?<![a-z0-9])(?:season\\s*|s)([0-9]{1,2})(?=\\s*e|[^0-9a-z]|$)");
+    private static final Pattern NOTED_SEASON = Pattern.compile("(?<=[" + HAN + "])\\s*[(（【\\[]\\s*([一二三四五六七八九十]{1,3})\\s*[)）】\\]]\\s*$");
     private static final Pattern ROMAN = Pattern.compile("(?<=[" + HAN + "])\\s?(III|II|IV)(?![A-Za-z])");
 
     /** Never a main episode: 番外1 is not episode 1. */
@@ -631,6 +632,8 @@ public final class DanmakuMatch {
         }
         // 第5集 剧情解说 may be the episode's title or a version of it, 第5集 抢先版 is one: taken only when nothing better is there.
         boolean loose = extras.isEmpty() && (EXTRA_END.matcher(behind).find() || plain(behind).endsWith("版"));
+        // 逆袭（二）: only of what is a title for certain, as 大结局（一） is an episode's.
+        if (title || number >= 0) before = NOTED_SEASON.matcher(before).replaceFirst(" 第$1季 ").trim();
         int season = season(before);
         if (season == 0) {
             // S00E05: specials, in the numbering drives use.

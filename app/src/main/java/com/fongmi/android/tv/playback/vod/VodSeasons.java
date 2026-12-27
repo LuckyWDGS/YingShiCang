@@ -96,7 +96,7 @@ final class VodSeasons {
         switched = true;
     }
 
-    private boolean offered() {
+    boolean offered() {
         return host.linksSeasons() && !controller.isConfigReplaced();
     }
 
@@ -181,7 +181,7 @@ final class VodSeasons {
     }
 
     private String listKey() {
-        return dataSource.configUrl() + "\n" + host.getVodKey() + "\n" + SeasonTitles.base(name);
+        return dataSource.configUrl() + "\n" + state.getResourceRevision() + "\n" + host.getVodKey() + "\n" + SeasonTitles.base(name);
     }
 
     /** Takes the seasons from what the source listed before; false when it has not been asked, or too long ago. */
@@ -257,6 +257,11 @@ final class VodSeasons {
     private boolean isAtEnd() {
         long position = host.getPlayerPosition();
         return position <= 0 || VodSkipPolicy.isOver(position, host.getPlayerDuration(), state.getHistory() == null ? 0 : state.getHistory().getLineEnding());
+    }
+
+    /** The user stays: the episode that ended, or 下集 was pressed on, plays again. */
+    void stay() {
+        stopWaiting();
     }
 
     private void stopWaiting() {

@@ -542,16 +542,16 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         // The penalty is 0 or 1: a stable partition equals the former stable sort
         // and keeps relevance/arrival order, with one health lookup per card.
         List<Vod> visible = new ArrayList<>();
-        List<Vod> penalized = new ArrayList<>(), last = new ArrayList<>();
+        List<Vod> penalized = new ArrayList<>(), last = new ArrayList<>(), lastPenalized = new ArrayList<>();
         for (Vod item : items) {
             if (!selected.isEmpty() && !selected.equals(item.getSiteKey())) continue;
             if (ResourceHealth.isFiltered(revision, item.getSiteKey(), item.getId())) continue;
-            if (ranks.get(item) >= LAST) last.add(item);
-            else if (ResourceHealth.searchPenalty(revision, item.getSiteKey(), item.getId()) > 0) penalized.add(item);
-            else visible.add(item);
+            boolean behind = ranks.get(item) >= LAST, failed = ResourceHealth.searchPenalty(revision, item.getSiteKey(), item.getId()) > 0;
+            (behind ? failed ? lastPenalized : last : failed ? penalized : visible).add(item);
         }
         visible.addAll(penalized);
         visible.addAll(last);
+        visible.addAll(lastPenalized);
         binding.results.setContentDescription(keyword() + "，影片列表，共" + visible.size() + "项");
         cards.setItems(visible, new DiffCallback<Vod>() {
             @Override public boolean areItemsTheSame(Vod oldItem, Vod newItem) {

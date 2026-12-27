@@ -1687,6 +1687,17 @@ public class VodLineFlowTest {
         assertEquals("other", key);
     }
 
+    /** Its year forgotten, a remake of the same name would be taken for it by itself. */
+    @Test
+    public void aSourcePickedByHandThatTellsNoYearKeepsTheOneKnown() {
+        saved("线路", "第2集");
+        open(line("线路", 5));
+        state.setYear("2019");
+        pickSource("qb");
+        open(line("线路", 5));
+        assertEquals("2019", state.getYear());
+    }
+
     @Test
     public void aTitleOpenedFromTheSearchThatHasNothingStillClosesThePage() {
         fromCollect = true;

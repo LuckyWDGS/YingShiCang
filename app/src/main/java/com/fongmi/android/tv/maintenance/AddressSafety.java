@@ -221,15 +221,15 @@ public final class AddressSafety {
     /** A proxy also takes an address without its scheme: https://proxy/box.duckdns.org/tv.json. "" for a public host, and for no host. */
     private static String inside(String segment) {
         String name = segment.toLowerCase(Locale.ROOT).replaceFirst(":\\d{1,5}$", "").replaceFirst("\\.+$", "");
-        if (name.matches("\\d{1,3}(\\.\\d{1,3}){3}(\\.[a-z][a-z0-9]*)?")) return "ip";
-        // Written short they still are addresses: 10.1, 127.1, 192.168.8.
-        if (name.matches("(10|127|172|192)(\\.\\d{1,8}){1,2}")) return "ip";
-        if (name.equals("localhost")) return "lan";
+        // Written short they still are addresses (10.1, 127.1, 192.168.8), and so is what a file is named after: 8.8.8.8.json.gz.
+        String file = "(\\.[a-z][a-z0-9]*)*";
+        if (name.matches("(\\d{1,3}(\\.\\d{1,3}){3}|(10|127|172|192)(\\.\\d{1,8}){1,2})" + file)) return "ip";
+        if (name.equals("localhost") || name.matches(".+\\.(local|lan|localdomain)" + file)) return "lan";
         // home.json and nas.tv.json are files, not machines at home; box.duckdns.org.json is named after one.
         if (extension(name)) {
             String bare = name.substring(0, name.lastIndexOf('.'));
             if (dynamic(bare)) return "dynamic";
-            if (router(bare) || bare.matches(".+\\.(local|lan|localdomain)")) return "lan";
+            if (router(bare)) return "lan";
             return bare.split("\\.").length > 2 && where(bare).equals("dynamic") ? "dynamic" : "";
         }
         if (name.indexOf('.') < 0) return "";

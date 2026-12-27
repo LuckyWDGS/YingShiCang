@@ -424,6 +424,57 @@ public class VodSeasonFlowTest {
         assertTrue(opened.isEmpty());
     }
 
+    /** 下集 on the last episode, then 重播 before the seasons were known: the one that plays was meant. */
+    @Test
+    public void playedAgainMeanwhileTheEpisodeStays() {
+        playLast();
+        controller.nextEpisode(true);
+        controller.replay();
+        listedAll();
+        assertTrue(opened.isEmpty());
+        assertFalse(awaited);
+        assertEquals(0, noNext);
+    }
+
+    @Test
+    public void theRetriesOfOneSeasonAreNotThoseOfTheNext() {
+        playLast();
+        listedAll();
+        for (int i = 0; i < 2; i++) {
+            controller.playbackError("", false);
+            address();
+        }
+        place("s2", 3, 20_000);
+        controller.pickSeason(1);
+        detail(line("一", 3));
+        address();
+        int asked = requests.size();
+        controller.playbackError("", false);
+        assertEquals("retried in place", asked + 1, requests.size());
+    }
+
+    @Test
+    public void aConfigurationLoadedAnewIsAskedAnew() {
+        playLast();
+        listedAll();
+        configLoads(config);
+        controller.reset();
+        controller.checkId();
+        detail(line("一", 3));
+        address();
+        assertEquals(2, lookups.size());
+    }
+
+    /** What a plugin says of the film can come while the next one is awaited. */
+    @Test
+    public void wordOfAFilmThatIsGoneIsLeftAlone() {
+        playLast();
+        listedAll();
+        controller.pickSeason(1);
+        controller.updateVod(new Title("s1", "反向拿捏第1季", ""));
+        assertEquals("s2", id);
+    }
+
     @Test
     public void aSeasonOpensWhereItWasLeft() {
         place("s2", 4, 30_000);
@@ -500,7 +551,8 @@ public class VodSeasonFlowTest {
         playLast();
         listedAll();
         ends();
-        controller.onDetailResult(new VodDetailResult(key, id, Result.empty()));
+        detail(line("一", 3));
+        for (int i = 0; i < 4 && key.equals(AI); i++) addressFails();
         Title other = new Title("o", "反向拿捏第2季", "");
         other.setSite(Site.get("other", "OTHER"));
         Result found = new Result();
@@ -546,15 +598,21 @@ public class VodSeasonFlowTest {
     }
 
     @Test
-    public void openedFromASearchASeasonWithNothingInItDoesNotCloseThePageEither() {
-        fromSearch = true;
-        playLast();
-        listedAll();
-        controller.pickSeason(2);
-        controller.onDetailResult(new VodDetailResult(key, id, Result.empty()));
-        assertEquals(0, closed);
-        assertTrue(shown, shown.contains("第3季"));
-        assertEquals("[1, 2, 3]@2", row());
+    public void aSeasonWithNothingInItLeavesThePageAndItsRowToo() {
+        for (boolean search : new boolean[]{true, false}) {
+            fromSearch = search;
+            setUp();
+            playLast();
+            listedAll();
+            controller.pickSeason(2);
+            shown = "";
+            controller.onDetailResult(new VodDetailResult(key, id, Result.empty()));
+            assertEquals(0, closed);
+            assertTrue(shown, shown.contains("第3季"));
+            assertEquals("[1, 2, 3]@2", row());
+            id = "s1";
+            name = "反向拿捏第1季";
+        }
     }
 
     @Test

@@ -14,7 +14,8 @@ public final class LogSanitizer {
      * its slash (3.8.2.1/leanback, 3.8.2.1/137) is none.
      */
     private static final String FOUR = "(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})(?:\\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})){3}";
-    private static final Pattern IP4 = Pattern.compile("(?<![0-9A-Za-z.:])" + FOUR + "(?![0-9A-Za-z]|\\.[0-9]|/(?:leanback|mobile|[0-9]+(?![0-9.])))");
+    private static final Pattern IP4 = Pattern.compile("(?<![0-9A-Za-z.])" + FOUR + "(?![0-9A-Za-z]|\\.[0-9]|/(?:leanback|mobile|[0-9]+(?![0-9.])))");
+    private static final Pattern BRACKETED = Pattern.compile("\\[(?=[^\\]]*:[^\\]]*:)[0-9A-Fa-f:.]{2,45}(?:%\\w+)?\\](?=[:/\\s,;)]|$)");
     private static final Pattern IP6 = Pattern.compile("(?<![0-9A-Za-z:.])\\[?(?=[0-9A-Fa-f:]*(?:::|(?::[0-9A-Fa-f]{1,4}){7}))(?=:*[0-9A-Fa-f])[0-9A-Fa-f:]{3,39}(?<!:)(?:\\.[0-9]{1,3}){0,3}(?:%\\w+)?(?:\\]|(?![0-9A-Za-z:]))");
 
     private LogSanitizer() {}
@@ -27,8 +28,9 @@ public final class LogSanitizer {
         text = HEADERS.matcher(text).replaceAll("$1=[redacted]");
         text = URLS.matcher(text).replaceAll("[url]");
         text = KEYS.matcher(text).replaceAll("$1=[redacted]");
-        if (text.indexOf('.') >= 0) text = IP4.matcher(text).replaceAll("[ip]");
+        if (text.contains("[")) text = BRACKETED.matcher(text).replaceAll("[ip]");
         if (text.contains(":")) text = IP6.matcher(text).replaceAll("[ip]");
+        if (text.indexOf('.') >= 0) text = IP4.matcher(text).replaceAll("[ip]");
         return text.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ');
     }
 }

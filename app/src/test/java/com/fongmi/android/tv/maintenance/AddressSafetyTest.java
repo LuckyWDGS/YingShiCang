@@ -142,6 +142,7 @@ public class AddressSafetyTest {
         assertNotEquals("", AddressSafety.problem("https://example.com/" + "a/".repeat(30) + "1234567890"));
         for (String path : new String[]{"mypwd/rose/tv.json", "mycookie/rose/tv.json"}) assertEquals("path", AddressSafety.problem("https://example.com/" + path));
         assertEquals("ip", AddressSafety.problem("https://example.com/8.8.8.8.json"));
-        assertEquals("lan", AddressSafety.problem("https://example.com/box.local.json"));
+        for (String path : new String[]{"8.8.8.8.json.gz", "10.1.json", "192.168.8.txt"}) assertEquals(path, "ip", AddressSafety.problem("https://example.com/" + path));
+        for (String path : new String[]{"box.local.json", "box.local.yaml", "nas.lan.tar.gz"}) assertEquals(path, "lan", AddressSafety.problem("https://example.com/" + path));
     }
 }

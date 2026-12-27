@@ -116,7 +116,7 @@ public class SeasonTitlesTest {
     @Test
     public void whatIsNotASeasonIsNotRead() {
         for (String other : new String[]{"逆袭第一部分", "逆袭第2集", "逆袭第二季：重逢", "逆袭第2季番外", "逆袭之第二季的她", "我的逆袭第二季", "逆袭第1-2季", "逆袭第一二季",
-                "逆袭第0季", "逆袭第100季", "逆袭2050", "逆袭1921", "逆袭24小时", "逆袭：第二春", "逆袭第二次", "逆袭 7-11", "逆袭3.5", "逆袭PS2", "逆袭 全2季", "逆袭上部"})
+                "逆袭第0季", "逆袭第100季", "逆袭2050", "逆袭1921", "逆袭24小时", "逆袭：第二春", "逆袭第二次", "逆袭 7-11", "逆袭3.5", "逆袭PS2", "逆袭 全2季", "逆袭上部", "逆袭2%", "逆袭²", "逆袭2℃", "《逆袭第二季》", "《逆袭2》"})
             assertEquals(other, "none", seasons("逆袭", other));
     }
 
@@ -178,6 +178,15 @@ public class SeasonTitlesTest {
         assertEquals("1 [2]", seasons("重返90第二季", "重返90"));
         assertEquals("1 [2]", seasons("1921 第二季", "1921"));
         assertEquals("1921", SeasonTitles.keyword("1921 第二季"));
+        assertEquals("another season of 代号2 says that 2 is of the name", "[1] 2", seasons("代号2", "代号", "代号3", "代号2第二季"));
+    }
+
+    /** Listed twice under two numbers, the same title would follow itself without end. */
+    @Test
+    public void aTitleListedTwiceStandsOnce() {
+        List<SeasonTitles.Entry> entries = List.of(entry("a", "归途第一季", ""), entry("b", "归途第二季", ""), entry("a", "归途第三季", ""), entry("b", "归途第四季", ""));
+        assertEquals("[1] 2", describe(SeasonTitles.group("a", entries)));
+        assertEquals("1 [2]", describe(SeasonTitles.group("b", entries)));
     }
 
     // Two titles for one season.

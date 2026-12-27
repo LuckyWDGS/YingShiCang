@@ -119,6 +119,22 @@ public class ViewModelSearchRunnerTest {
             runner.stop(); workers.shutdownNow(); timer.shutdownNow();
         }
     }
+    /** A source answers one query at a time: its second one waiting for the first is no gap for Bilibili. */
+    @Test public void bilibiliDoesNotTakeAPlaceAnotherSourceIsWaitingFor() throws Exception {
+        var workers = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(2));
+        var timer = Executors.newSingleThreadScheduledExecutor();
+        var runner = new ViewModelSearchRunner(workers, timer, 5000, 2);
+        var asked = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var done = new CountDownLatch(4);
+        try {
+            var sites = java.util.stream.Stream.of("甲", "B站").map(name -> Site.get(name, name)).toList();
+            runner.start(sites, 2, (site, query) -> () -> { asked.add(site.getName() + query); if (query == 0) Thread.sleep(150); asked.add(site.getName() + query + "完"); done.countDown(); return null; }, result -> {}, status -> {});
+            assertTrue(done.await(5, TimeUnit.SECONDS));
+            assertEquals(java.util.List.of("甲0", "甲0完"), asked.subList(0, 2));
+        } finally {
+            runner.stop(); workers.shutdownNow(); timer.shutdownNow();
+        }
+    }
     @Test public void timeoutClosesResourceAndReleasesLaneForNextSource() throws Exception {
         var workers = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(1));
         var timer = Executors.newSingleThreadScheduledExecutor();

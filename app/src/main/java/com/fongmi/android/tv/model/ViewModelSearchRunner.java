@@ -124,6 +124,7 @@ final class ViewModelSearchRunner {
     private final List<Future<?>> retries = new ArrayList<>();
     private final AtomicInteger epoch = new AtomicInteger();
     private ArrayDeque<Attempt> pending;
+    private final java.util.Set<Site> lastOnes = new java.util.HashSet<>();
     private int total, completed, failed, hits;
     private String lastError = "";
     private Consumer<String> status;
@@ -147,8 +148,10 @@ final class ViewModelSearchRunner {
         leftOut = sites.size() - usable.size();
         for (Site site : usable) sourceIds.put(site, SourceIdentity.of(scope, site));
         List<Site> active = bench.active(usable, sourceIds::get);
+        lastOnes.clear();
+        for (Site site : active) if (LastSources.isLast(site)) lastOnes.add(site);
         for (boolean last : new boolean[]{false, true})
-            for (int query = 0; query < queries; query++) for (Site site : active) if (LastSources.isLast(site) == last) pending.add(new Attempt(site, 0, query));
+            for (int query = 0; query < queries; query++) for (Site site : active) if (lastOnes.contains(site) == last) pending.add(new Attempt(site, 0, query));
         total = active.size() * queries; completed = failed = hits = 0; lastError = ""; status = progress;
         runFailures.clear(); answered = false;
         lost.clear(); withCards.clear(); empty.clear(); waitedMs = 0; neverRan = 0;
@@ -269,9 +272,11 @@ final class ViewModelSearchRunner {
         return true;
     }
     private Attempt nextAvailable() {
+        // Another source's second query, waiting for its first, leaves no gap for one of them.
+        boolean others = !lastOnes.isEmpty() && pending.stream().anyMatch(attempt -> !lastOnes.contains(attempt.site));
         for (Iterator<Attempt> iterator = pending.iterator(); iterator.hasNext();) {
             Attempt attempt = iterator.next();
-            if (busy(attempt.site)) continue;
+            if (busy(attempt.site) || others && lastOnes.contains(attempt.site)) continue;
             if (attempt.site.getType() == 3 ? activeCrawlers < crawlerParallelism : activeHttp < parallelism) {
                 iterator.remove(); return attempt;
             }

@@ -146,6 +146,8 @@ public class VodPlaybackController {
         lastHistory = null;
         // Opened a second time, a season leads on at its credits as it did the first time.
         endingAdvanced = null;
+        retries.reset();
+        startedRequest = null;
         seasons.reset();
         state.reset();
         state.clearDetailConfigId();
@@ -254,7 +256,7 @@ public class VodPlaybackController {
             detailLoaded(copy);
             return;
         }
-        if (!usable && seasons.isLinked() && (result.hasMsg() || host.isFromCollect())) seasonUnopened();
+        if (!usable && seasons.isLinked()) seasonUnopened();
         else if (!usable) detailEmpty(result.hasMsg());
         else {
             detailAt = clock.getAsLong();
@@ -402,8 +404,9 @@ public class VodPlaybackController {
     }
 
     public void updateVod(Vod item) {
-        if (preloader.isRequestPending()) return;
         History history = state.getHistory();
+        // Without one the next title's detail is awaited: this is of the one before.
+        if (history == null || preloader.isRequestPending()) return;
         replaceVodId(history, item.getId());
         mergeFlags(item.getFlags());
         updateHistory(history, item);
@@ -1038,6 +1041,7 @@ public class VodPlaybackController {
     }
 
     public void replay() {
+        seasons.stay();
         if (state.getHistory() != null) state.getHistory().setPosition(C.TIME_UNSET);
         if (host.isPlayerEmpty()) refresh();
         else host.replay(startPositionMs());
@@ -1074,7 +1078,7 @@ public class VodPlaybackController {
     /** ended: the episode is over, where it is otherwise 下集 that was pressed. */
     private void nextEpisode(boolean notify, boolean ended) {
         if (!state.hasEpisode() || moveEpisode(isRevPlay() ? -1 : 1)) return;
-        if (isTitleOver() && seasons.goOn(ended, notify)) return;
+        if (seasons.offered() && isTitleOver() && seasons.goOn(ended, notify)) return;
         if (notify) sayNoNext();
     }
 
@@ -1246,8 +1250,8 @@ public class VodPlaybackController {
         state.clearFailedLines();
         // A source tried in place of a failed one meets the same drives: what they need is kept.
         if (!state.isAutoFallback()) state.clearLoginNeeded();
-        // Of the title opened, not of a source tried in its place.
-        if (!state.isAutoFallback() || state.getYear().isEmpty()) state.setYear(item.getYear());
+        // Of the title opened, not of a source tried in its place; one picked by hand that tells none takes none away.
+        if (state.getYear().isEmpty() || !state.isAutoFallback() && !(pickedSource && item.getYear().isEmpty())) state.setYear(item.getYear());
         state.setFlags(flags);
         // Watched to its end before, it would be over at once and lead on to the season after it, or back to where the user came from.
         boolean again = seasons.takeLinked() && historyPolicy.isWatched(host.getHistoryKey(), getConfigId(), item);

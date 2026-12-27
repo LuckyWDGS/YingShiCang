@@ -359,6 +359,9 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private void openTitle(Intent intent) {
+        // Where Android makes the page anew it is this one that is open, not the one the page was made for.
+        intent.putExtra(SEASON, true);
+        App.removeCallbacks(mR4);
         mVod.reset();
         // Other sources looked for or found were for the title before.
         mViewModel.stopSearch();
@@ -891,7 +894,6 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         Intent intent = new Intent(getIntent());
         intent.putExtra("id", id);
         intent.putExtra("name", name);
-        intent.putExtra(SEASON, true);
         intent.removeExtra("mark");
         putPic(intent, pic);
         saveHistory(true);

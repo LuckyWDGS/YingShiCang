@@ -381,6 +381,8 @@ public class DanmakuMatchTest {
         for (String title : new String[]{"某剧 更新至12集", "某剧 4K", "某剧[4K]", "某剧 国语", "某剧 全40集", "【国产剧】某剧"}) assertEquals(title, DanmakuMatch.titleKey("某剧"), DanmakuMatch.titleKey(title));
         assertNotEquals(DanmakuMatch.titleKey("某剧"), DanmakuMatch.titleKey("某剧 第二季"));
         assertNotEquals(DanmakuMatch.titleKey("某剧"), DanmakuMatch.titleKey("某剧 番外篇"));
+        assertNotEquals(DanmakuMatch.titleKey("逆袭（一）"), DanmakuMatch.titleKey("逆袭（二）"));
+        assertEquals(DanmakuMatch.titleKey("逆袭 第二季"), DanmakuMatch.titleKey("逆袭（二）"));
         assertNotNull(DanmakuMatch.titleKey(null));
         // The year is told apart when both say one, and platforms disagree by one.
         assertTrue(DanmakuMatch.titleKey("神雕侠侣(2006)").is(DanmakuMatch.titleKey("神雕侠侣")));
