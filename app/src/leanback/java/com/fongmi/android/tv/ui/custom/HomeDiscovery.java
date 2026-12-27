@@ -760,6 +760,9 @@ public final class HomeDiscovery {
         MEMORY.back(slot());
         logMemory("back", "");
         reopen();
+        // No load follows that could bring the topics of 短剧漫剧: its old rows would take no pick, and Down would lead to them
+        // and not to 重试.
+        if (!canFilter()) updateOptions();
     }
 
     /** The tab goes on with what the memory now has in force. */
