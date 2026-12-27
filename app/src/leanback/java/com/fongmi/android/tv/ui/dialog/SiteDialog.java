@@ -1,7 +1,14 @@
 package com.fongmi.android.tv.ui.dialog;
 
+import android.app.Dialog;
+import android.os.Bundle;
 import android.view.View;
 
+import androidx.activity.ComponentDialog;
+import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.view.OneShotPreDrawListener;
 import androidx.fragment.app.FragmentActivity;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -12,6 +19,7 @@ import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.databinding.DialogSiteBinding;
 import com.fongmi.android.tv.impl.SiteListener;
 import com.fongmi.android.tv.setting.Setting;
+import com.fongmi.android.tv.ui.activity.VodActivity;
 import com.fongmi.android.tv.ui.adapter.SiteAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -20,11 +28,21 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
 
     private static final int GRID_COUNT = 10;
 
+    // Back in front of the two choices goes to the list; with the list in front it closes the dialog as always.
+    private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
+        @Override
+        public void handleOnBackPressed() {
+            hideChoices();
+        }
+    };
+
     private RecyclerView.ItemDecoration decoration;
     private DialogSiteBinding binding;
     private SiteListener listener;
     private SiteAdapter adapter;
+    private boolean choose;
     private boolean action;
+    private Site picked;
     private int type;
 
     public static SiteDialog create() {
@@ -38,6 +56,12 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
 
     public SiteDialog action() {
         action = true;
+        return this;
+    }
+
+    /** Home's list: the source picked is opened, or made the home source, which on the TV only names Home (issue #103). */
+    public SiteDialog choose() {
+        choose = true;
         return this;
     }
 
@@ -72,6 +96,14 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
         return builder().setView(getBinding().getRoot());
     }
 
+    @NonNull
+    @Override
+    public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
+        Dialog dialog = super.onCreateDialog(savedInstanceState);
+        if (dialog instanceof ComponentDialog component) component.getOnBackPressedDispatcher().addCallback(back);
+        return dialog;
+    }
+
     @Override
     protected void initView() {
         adapter = new SiteAdapter(this);
@@ -88,6 +120,8 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
         binding.cancel.setOnClickListener(v -> adapter.cancelAll());
         binding.search.setOnClickListener(v -> setType(v.isSelected() ? 0 : 1));
         binding.change.setOnClickListener(v -> setType(v.isSelected() ? 0 : 2));
+        binding.open.setOnClickListener(v -> open(picked));
+        binding.home.setOnClickListener(v -> setHome(picked));
     }
 
     private void setRecyclerView() {
@@ -97,7 +131,33 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
         if (decoration != null) binding.recycler.removeItemDecoration(decoration);
         binding.recycler.addItemDecoration(decoration = new SpaceItemDecoration(getCount(), 16));
         binding.recycler.setLayoutManager(new GridLayoutManager(requireContext(), getCount()));
-        if (!binding.mode.hasFocus()) binding.recycler.post(() -> binding.recycler.scrollToPosition(VodConfig.getHomeIndex()));
+        if (!binding.mode.hasFocus()) focus(adapter.indexOf(VodConfig.get().getHome()));
+    }
+
+    /** Scrolls to a source and puts the remote on it with the layout that shows it: a long list takes longer than any fixed wait. */
+    private void focus(int position) {
+        binding.recycler.getLayoutManager().scrollToPosition(position);
+        OneShotPreDrawListener.add(binding.recycler, () -> {
+            RecyclerView.ViewHolder holder = binding.recycler.findViewHolderForAdapterPosition(position);
+            if (holder != null) holder.itemView.requestFocus();
+        });
+    }
+
+    private void showChoices(Site item) {
+        picked = item;
+        binding.source.setText(item.getName());
+        binding.choices.setVisibility(View.VISIBLE);
+        binding.open.requestFocus();
+        // Keeps its place, so the dialog stays as large as it was.
+        binding.recycler.setVisibility(View.INVISIBLE);
+        back.setEnabled(true);
+    }
+
+    private void hideChoices() {
+        back.setEnabled(false);
+        binding.recycler.setVisibility(View.VISIBLE);
+        binding.choices.setVisibility(View.GONE);
+        focus(adapter.indexOf(picked));
     }
 
     private void setType(int type) {
@@ -127,6 +187,16 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
 
     @Override
     public void onItemClick(Site item) {
+        if (choose) showChoices(item);
+        else setHome(item);
+    }
+
+    private void open(Site item) {
+        VodActivity.start(requireActivity(), item.getKey());
+        dismiss();
+    }
+
+    private void setHome(Site item) {
         if (listener != null) listener.setSite(item);
         dismiss();
     }

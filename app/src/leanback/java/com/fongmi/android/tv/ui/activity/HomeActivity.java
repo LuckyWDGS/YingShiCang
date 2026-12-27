@@ -688,7 +688,7 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
 
     @Override
     public void showDialog() {
-        SiteDialog.create().show(this);
+        SiteDialog.create().choose().show(this);
     }
 
     @Override
