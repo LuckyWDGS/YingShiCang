@@ -8,6 +8,7 @@ import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.resource.ResourceHealth;
+import com.fongmi.android.tv.search.SearchResultRanker;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -165,7 +166,9 @@ class VodFallbackPolicy {
         if (host.getVodKey().equals(item.getSiteKey()) && host.getVodId().equals(item.getId())) return true;
         if (state.hasFailedId(item.getSiteKey(), item.getId())) return true;
         if (ResourceHealth.isFiltered(VodConfig.getDiscoveryRevision(), item.getSiteKey(), item.getId())) return true;
-        if (state.isAutoFallback()) return !item.getName().equals(state.getSearchKeyword());
-        return !item.getName().contains(state.getSearchKeyword());
+        // 第四季, 第4季 and 4 are the same season and a quality mark is no part of the title: compared to the letter, a
+        // title found under one spelling had none of its other sources tried (2026-12-26, found in review).
+        if (state.isAutoFallback()) return !SearchResultRanker.sameWork(item.getName(), item.getYear(), state.getSearchKeyword(), state.getYear());
+        return !item.getName().contains(state.getSearchKeyword()) && SearchResultRanker.titleRank(item.getName(), state.getSearchKeyword()) > 2;
     }
 }

@@ -145,12 +145,14 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         binding.results.setAdapter(new ItemBridgeAdapter(cards));
         model.getSearch().observe(this, result -> {
             if (result == null) return;
-            append(result.getSearchRawList(), false);
+            // Not the value itself: while a title was open several answers came, and LiveData keeps the last one only.
+            for (Result batch : model.takeSearch()) append(batch.getSearchRawList(), false);
         });
         model.getSearchStatus().observe(this, status -> {
             Matcher progress = Pattern.compile("(\\d+)/(\\d+)").matcher(status);
             binding.progress.setText(progress.find() ? "搜索(" + progress.group(1) + "/" + progress.group(2) + ")" : "搜索(0/0)");
             searchComplete = status.startsWith("搜索完成") || status.equals("没有启用的搜索源");
+            if (searchComplete) logShown("done");
             if (displayQueued) flushDisplay();
             updateEmpty();
         });
@@ -269,7 +271,23 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
     }
 
     @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); search(); }
+    // One line a search: how many sources were listed, which is what the user counts (2026-12-26). Counts only.
+    private boolean shownLogged = true;
+    private int opened;
+
+    private void logShown(String outcome) {
+        if (shownLogged) return;
+        shownLogged = true;
+        com.fongmi.android.tv.diagnostics.DiagnosticLog.write(this, "search_shown", "outcome=" + outcome + " by=" + origin()
+                + " listed=" + listed.size() + " cards=" + items.size() + " answered=" + sources.size() + " opened=" + opened);
+    }
+
+    private String origin() {
+        return target != null ? "card" : letters != null ? "letters" : "page";
+    }
+
     private void forgetResults() {
+        logShown("left");
         paging.reset();
         Task.purgeSearchTasks();
         model.resetSearch(); items.clear(); identities.clear(); ranks.clear(); sources.clear(); listed.clear(); selected = "";
@@ -305,6 +323,8 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         Site drama = letters == null ? null : AiDramaRunner.site(VodConfig.get());
         if (drama != null && !sites.contains(drama)) { eligible = new ArrayList<>(sites); eligible.add(drama); }
         searchComplete = false;
+        shownLogged = false; opened = 0;
+        model.searchFrom(origin());
         binding.progress.setText("搜索(0/" + eligible.size() + ")");
         binding.results.setContentDescription(keyword() + "，影片列表");
         display(items.isEmpty()); rebuildSources();
@@ -566,6 +586,7 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
             return;
         }
         setResult(Activity.RESULT_OK);
+        opened++;
         if (item.isFolder()) VodActivity.start(this, item.getSiteKey(), Result.folder(item));
         else VideoActivity.collect(this, item.getSiteKey(), item.getId(), item.getName(), item.getPic());
     }
@@ -609,5 +630,5 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         try { return FocusFinder.getInstance().findNextFocus((ViewGroup) binding.getRoot(), focused, View.FOCUS_LEFT); }
         catch (IllegalArgumentException detached) { return null; }
     }
-    @Override protected void onDestroy() { binding.results.removeCallbacks(queuedDisplay); binding.results.removeCallbacks(focusSelect); searchSources.cancel(); cancelPage(); model.stopSearch(); super.onDestroy(); }
+    @Override protected void onDestroy() { logShown("left"); binding.results.removeCallbacks(queuedDisplay); binding.results.removeCallbacks(focusSelect); searchSources.cancel(); cancelPage(); model.stopSearch(); super.onDestroy(); }
 }

@@ -42,6 +42,7 @@ public class VodPlaybackState {
     private boolean fallbackSearchStarted;
     private boolean searchFinished;
     private String searchConfig;
+    private String year;
     private long searchRevision;
 
     public VodPlaybackState() {
@@ -69,6 +70,7 @@ public class VodPlaybackState {
         detailKey = "";
         detailId = "";
         searchKeyword = "";
+        year = "";
         qualityPosition = 0;
         selectFirstSource = false;
         autoFallback = false;
@@ -362,6 +364,15 @@ public class VodPlaybackState {
 
     void setUseParse(boolean useParse) {
         this.useParse = useParse;
+    }
+
+    /** Of the title being watched, as its first source has it; empty when none said. */
+    String getYear() {
+        return year == null ? "" : year;
+    }
+
+    void setYear(String year) {
+        this.year = year;
     }
 
     String getSearchKeyword() {

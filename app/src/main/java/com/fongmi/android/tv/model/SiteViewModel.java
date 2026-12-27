@@ -29,6 +29,7 @@ public class SiteViewModel extends ViewModel {
 
     private final MutableLiveData<Result> result;
     private final MutableLiveData<Result> search;
+    private final SearchBatches batches = new SearchBatches();
     private final MutableLiveData<Result> action;
     private final MutableLiveData<String> searchStatus = new MutableLiveData<>();
     private int searchGeneration;
@@ -98,8 +99,32 @@ public class SiteViewModel extends ViewModel {
         return result;
     }
 
+    /** Tells that an answer of the aggregate search came. A page that stops while it searches takes them with {@link #takeSearch}. */
     public LiveData<Result> getSearch() {
         return search;
+    }
+
+    /** The answers that came since this was last asked, none left out, whatever covered the page meanwhile. */
+    public List<Result> takeSearch() {
+        return batches.take();
+    }
+
+    private void searchBatch(int generation, Result value) {
+        App.post(() -> {
+            if (generation != searchGeneration) return;
+            batches.add(value);
+            search.setValue(value);
+        });
+    }
+
+    private int nextGeneration() {
+        batches.clear();
+        return ++searchGeneration;
+    }
+
+    /** Where the searches begun from here on come from (search_round's by=). */
+    public void searchFrom(String origin) {
+        searches.from(origin);
     }
 
     public LiveData<Result> getAction() {
@@ -154,17 +179,20 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void searchContent(List<Site> sites, String keyword, boolean quick) {
-        int generation = ++searchGeneration;
-        searches.start(sites, 1, (site, query) -> SearchTask.create(site, keyword, quick),
-                value -> com.fongmi.android.tv.App.post(() -> { if (generation == searchGeneration) search.setValue(value); }),
+        int generation = nextGeneration();
+        // One that does not take part answers with nothing, unasked: that is no answer of the source's.
+        List<Site> asked = quick ? sites.stream().filter(Site::isQuickSearch).toList() : sites;
+        if (quick) searches.from("detail");
+        searches.start(asked, 1, (site, query) -> SearchTask.create(site, keyword, quick),
+                value -> searchBatch(generation, value),
                 status -> searchStatus(generation, status), () -> searchCutShort(generation));
     }
 
     /** Several keywords over the same sources, as one aggregate search. */
     public void searchContent(List<Site> sites, List<String> keywords, boolean quick) {
-        int generation = ++searchGeneration;
+        int generation = nextGeneration();
         searches.start(sites, keywords.size(), (site, query) -> SearchTask.create(site, keywords.get(query), quick),
-                value -> com.fongmi.android.tv.App.post(() -> { if (generation == searchGeneration) search.setValue(value); }),
+                value -> searchBatch(generation, value),
                 status -> searchStatus(generation, status), () -> searchCutShort(generation));
     }
 
@@ -195,7 +223,7 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void stopSearch() {
-        searchGeneration++;
+        nextGeneration();
         searches.stop();
     }
 
@@ -205,10 +233,13 @@ public class SiteViewModel extends ViewModel {
         return waiting < 0 ? "" : "pending=" + waiting + " running=" + searches.running();
     }
 
-    /** Back on the results screen: start the sources still waiting. "pending=N", or "" if none. */
+    /**
+     * Back on the results screen: start the sources still waiting. "pending=N held=M", or "" if there are neither sources
+     * waiting nor answers that came meanwhile.
+     */
     public String resumeSearch() {
         int waiting = searches.resume();
-        return waiting < 0 ? "" : "pending=" + waiting;
+        return waiting < 0 && batches.size() == 0 ? "" : "pending=" + Math.max(0, waiting) + " held=" + batches.size();
     }
 
     /** Reset the aggregate result page without sending nulls to playback's quick-search observers. */

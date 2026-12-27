@@ -112,7 +112,7 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
         mViewModel = new ViewModelProvider(this).get(SiteViewModel.class).init();
         mViewModel.getSearchStatus().observe(getViewLifecycleOwner(), status -> mBinding.toolbar.setSubtitle(status));
         mViewModel.getSearchDone().observe(getViewLifecycleOwner(), this::searchEnded);
-        mViewModel.getSearch().observe(this, this::setCollect);
+        mViewModel.getSearch().observe(this, result -> mViewModel.takeSearch().forEach(this::setCollect));
         mViewModel.getResult().observe(this, this::setSearch);
     }
 

@@ -449,7 +449,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private void onSearchObserved(Result result) {
-        mVod.onSearchResult(result);
+        for (Result batch : mViewModel.takeSearch()) mVod.onSearchResult(batch);
     }
 
     @Override

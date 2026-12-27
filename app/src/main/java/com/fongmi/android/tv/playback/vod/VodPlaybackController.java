@@ -1169,6 +1169,8 @@ public class VodPlaybackController {
         state.clearFailedLines();
         // A source tried in place of a failed one meets the same drives: what they need is kept.
         if (!state.isAutoFallback()) state.clearLoginNeeded();
+        // Of the title opened, not of a source tried in its place.
+        if (!state.isAutoFallback() || state.getYear().isEmpty()) state.setYear(item.getYear());
         state.setFlags(flags);
         History history = historyPolicy.findOrCreate(host.getHistoryKey(), getConfigId(), host.getVodMark(), item);
         carried = applyCarry(history);

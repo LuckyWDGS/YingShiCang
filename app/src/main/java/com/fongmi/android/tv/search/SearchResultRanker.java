@@ -140,6 +140,16 @@ public final class SearchResultRanker {
         }
     }
 
+    /**
+     * The same title, whatever way its season is written, and not another film of that name: years more than one apart
+     * are two works. A year apart is not, as a variety show is listed under the year it began or the one it runs in.
+     */
+    public static boolean sameWork(String title, String year, String wanted, String wantedYear) {
+        if (titleRank(title, wanted) != 0) return false;
+        String one = normalizeYear(year), other = normalizeYear(wantedYear);
+        return one.isEmpty() || other.isEmpty() || Math.abs(Integer.parseInt(one) - Integer.parseInt(other)) <= 1;
+    }
+
     public static int titleRank(String title, String query) {
         return rankCandidate(title, normalizeTitle(query));
     }

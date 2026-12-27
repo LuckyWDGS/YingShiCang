@@ -176,9 +176,25 @@ public class SiteApi {
         });
     }
 
+    // As many as sources searched at once; the gate's four permits decide how many really start (PluginStarts).
+    private static final PluginStarts SEARCH_STARTS = searchStarts();
+    // Longer than the 15 s a search gives its source: what ends in this time is there for the next search.
+    private static final long PLUGIN_START_MS = 30_000;
+
+    private static PluginStarts searchStarts() {
+        int threads = com.fongmi.android.tv.utils.Task.SEARCH_CRAWLER_PARALLELISM;
+        java.util.concurrent.ThreadPoolExecutor workers = new java.util.concurrent.ThreadPoolExecutor(threads, threads, 30, TimeUnit.SECONDS,
+                new java.util.concurrent.LinkedBlockingQueue<>(), com.fongmi.android.tv.utils.BackgroundThreads.factory("search-start"));
+        workers.allowCoreThreadTimeOut(true);
+        return new PluginStarts(workers, com.fongmi.android.tv.utils.Task.scheduler(), PLUGIN_START_MS);
+    }
+
     private static Spider searchSpider(Site site, SearchRequestScope scope) throws Exception {
         Spider cached = site.cachedSpider();
-        return cached != null ? cached : withPermit(CRAWLER_INIT_GATE, scope, site::spider);
+        if (cached != null) return cached;
+        return SEARCH_STARTS.start(new PluginStarts.Turn() {
+            @Override public <T> T take(Callable<T> start) throws Exception { return withPermit(CRAWLER_INIT_GATE, scope, start); }
+        }, scope.remainingMillis(), site::spider);
     }
 
     /**
