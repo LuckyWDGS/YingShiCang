@@ -384,6 +384,8 @@ def report_facts(row, info, show_address=False):
             lines.append("  配置地址：用户附上了，加 --show-address 才显示")
     elif address == "declined":
         lines.append("  配置地址：用户选了不附")
+    elif address == "kept:changed":
+        lines.append("  配置地址：用户同意附上，但上传时配置已经换了，没有附")
     elif address.startswith("kept:"):
         lines.append(f"  配置地址：没有问，地址不适合外传（{printable(address).removeprefix('kept:')}）")
     return lines

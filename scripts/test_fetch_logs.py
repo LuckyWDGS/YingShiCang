@@ -146,7 +146,7 @@ class ConfigCommandTest(unittest.TestCase):
         self.assertIn(ADDRESS, "\n".join(fetch_logs.report_facts(self.row(), info, True)))
 
     def test_why_there_is_no_address(self):
-        for address, words in (("declined", "选了不附"), ("kept:query", "（query）")):
+        for address, words in (("declined", "选了不附"), ("kept:query", "（query）"), ("kept:changed", "同意附上，但上传时配置已经换了")):
             self.assertIn(words, "\n".join(fetch_logs.report_facts(self.row(), self.info({"cfg": MARK}, address=address), True)))
         automatic = "\n".join(fetch_logs.report_facts(self.row(), self.info({"before": f"cut cfg={MARK} step=plugin"}, by="auto:crash"), True))
         self.assertIn("自动（crash）", automatic)
