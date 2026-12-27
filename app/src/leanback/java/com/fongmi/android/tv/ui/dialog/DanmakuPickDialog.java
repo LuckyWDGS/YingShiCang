@@ -75,6 +75,10 @@ public final class DanmakuPickDialog extends BaseSideSheetDialog implements Danm
         binding.recycler.setLayoutManager(new LinearLayoutManager(requireContext()));
         binding.recycler.setAdapter(adapter = new DanmakuPickAdapter(this));
         screen().getDanmaku().open(this::render);
+    }
+
+    /** Also when the rows come after the window, opened before the first address: no key leads from the empty list into them. */
+    private void focusStart() {
         int start = adapter.getStart();
         binding.recycler.scrollToPosition(start);
         binding.recycler.post(() -> focus(start));
@@ -88,7 +92,9 @@ public final class DanmakuPickDialog extends BaseSideSheetDialog implements Danm
     private void render() {
         if (binding == null) return;
         binding.status.setText(getStatus());
+        boolean first = adapter.getItemCount() == 0;
         adapter.setRows(getRows());
+        if (first && adapter.getItemCount() > 0) focusStart();
     }
 
     private String getStatus() {
@@ -116,6 +122,9 @@ public final class DanmakuPickDialog extends BaseSideSheetDialog implements Danm
             return rows;
         }
         rows.add(Row.action(WORD, getString(R.string.danmaku_pick_word), getString(R.string.danmaku_pick_word_now, danmaku.getWord()), false));
+        // Found with other words than these: the one in force is always there to be seen.
+        Danmaku shown = spec.getSelectedDanmaku();
+        if (shown != null && Danmaku.API.equals(shown.getOrigin()) && !danmaku.getResults().contains(shown)) add(rows, 0, List.of(shown));
         if (danmaku.isSearching()) rows.add(Row.text("state", getString(R.string.danmaku_searching)));
         else if (danmaku.isFailed()) rows.add(Row.text("state", getString(R.string.danmaku_pick_search_failed)));
         else if (danmaku.getResults().isEmpty()) rows.add(Row.text("state", getString(R.string.danmaku_pick_none)));

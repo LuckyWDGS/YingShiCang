@@ -156,13 +156,14 @@ public class PlaySpec {
         for (Sub sub : subs) if (sub.isForced()) sub.setFlag(C.SELECTION_FLAG_AUTOSELECT);
     }
 
-    /** The automatic choice. One picked by hand stays on screen. */
-    public void selectDanmaku(Danmaku item) {
-        if (item == null || item.isEmpty()) return;
+    /** The automatic choice. One picked by hand stays on screen. True as in pickDanmaku. */
+    public boolean selectDanmaku(Danmaku item) {
+        if (item == null || item.isEmpty()) return false;
         int index = danmakus.indexOf(item);
         if (index < 0) danmakus.add(index = 0, item);
         automatic = danmakus.get(index);
         markDanmaku();
+        return emptyDanmakus.remove(item.getUrl());
     }
 
     /** By hand. True when it had been found empty or failed before: it is to be loaded anew, not taken as loaded. */

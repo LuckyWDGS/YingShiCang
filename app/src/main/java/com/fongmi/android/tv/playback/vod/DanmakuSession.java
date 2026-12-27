@@ -62,6 +62,9 @@ public final class DanmakuSession {
     private String autoWord;
     private Runnable autoMissing = NOTHING;
     private boolean asked;
+    // On screen is the show the user picked at an earlier episode; the pushed one was the user's choice in the plugin's window.
+    private boolean followed;
+    private boolean pushedByUser;
 
     // The list to pick from, of this episode.
     private Runnable stopList;
@@ -79,12 +82,17 @@ public final class DanmakuSession {
      * search; automatic: search at once; ownFirst: the source has danmaku of its own and that goes before the search's.
      */
     public void load(PlaySpec spec, String title, String episode, boolean allowed, boolean automatic, boolean ownFirst) {
+        if (title == null) title = "";
         PlaySpec before = this.spec;
         boolean same = before != null && DanmakuMatch.sameEpisode(this.title, this.episode, title, episode);
         // The retry after this one takes over from the address before.
         if (same && spec == null) return;
         stopAuto();
-        if (!same) clearList(null);
+        if (!same) {
+            clearList(null);
+            pushedByUser = false;
+        }
+        followed = false;
         this.spec = spec;
         this.title = title;
         this.episode = episode;
@@ -151,10 +159,13 @@ public final class DanmakuSession {
             return null;
         }
         found.origin(Danmaku.API);
-        // What a plugin handed over is on screen because the user or the plugin asked for it: a later answer does not take it away.
-        if (ownFirst || before != null && Danmaku.PUSH.equals(before.getOrigin())) spec.addDanmaku(found);
+        boolean pushed = before != null && Danmaku.PUSH.equals(before.getOrigin());
+        // A later answer does not take away what a plugin handed over, unless that came by itself, as some plugins do at
+        // every episode, and the user has picked another show before: it would have to be picked at every episode again.
+        if (pushed ? hint == null || pushedByUser : ownFirst) spec.addDanmaku(found);
         else spec.selectDanmaku(found);
         if (before != spec.getSelectedDanmaku()) player.sync(spec, false);
+        followed = hint != null && found.equals(spec.getSelectedDanmaku());
         listener.run();
         return found;
     }
@@ -166,13 +177,22 @@ public final class DanmakuSession {
         listener.run();
     }
 
-    /** A plugin hands over a danmaku. False when the user's own pick stays on screen: this one is only listed. */
-    public boolean push(Danmaku item) {
+    /**
+     * A plugin hands over a danmaku; byUser: chosen in the plugin's own window. False when it is only listed: the
+     * user's pick stays on screen, and so do the show picked before and one chosen there when this one comes by itself.
+     */
+    public boolean push(Danmaku item, boolean byUser) {
         if (spec == null || item.isEmpty()) return false;
         Danmaku before = spec.getSelectedDanmaku();
-        if (spec.isDanmakuByHand()) spec.addDanmaku(item);
-        else spec.selectDanmaku(item);
-        if (before != spec.getSelectedDanmaku()) player.sync(spec, false);
+        boolean anew = false;
+        if (spec.isDanmakuByHand() || !byUser && (followed || pushedByUser)) {
+            spec.addDanmaku(item);
+        } else {
+            anew = spec.selectDanmaku(item);
+            pushedByUser = byUser;
+            followed = false;
+        }
+        if (anew || before != spec.getSelectedDanmaku()) player.sync(spec, anew);
         listener.run();
         return item.equals(spec.getSelectedDanmaku());
     }
@@ -193,6 +213,7 @@ public final class DanmakuSession {
         HINTS.remove(DanmakuMatch.titleKey(title));
         stopAuto();
         asked = false;
+        followed = false;
         if (!title.equals(word)) clearList(title);
         player.sync(spec, spec.resetDanmaku());
         if ((automatic || spec.getSelectedDanmaku() == null) && allowed && search.ready()) searchAuto(NOTHING);
@@ -200,10 +221,11 @@ public final class DanmakuSession {
         listener.run();
     }
 
-    /** The list is on screen: what the search has for this episode is asked for when nobody has yet. Changes nothing that is shown. */
+    /** The list is on screen: what the search has for this episode is asked for when nobody has yet, or it failed. Changes nothing that is shown. */
     public void open(Runnable listener) {
         this.listener = listener;
         open = true;
+        failed = false;
         list();
         listener.run();
     }

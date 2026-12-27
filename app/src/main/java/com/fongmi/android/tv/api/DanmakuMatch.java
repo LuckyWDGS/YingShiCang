@@ -4,12 +4,15 @@ import com.fongmi.android.tv.bean.Danmaku;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -62,6 +65,9 @@ public final class DanmakuMatch {
     private static final Pattern TITLE_END = Pattern.compile("[(\\[【]|\\s[-–—|](?:\\s|$)|(?<=[^a-zA-Z\\s])\\s+from\\s");
     /** Behind a title, and nothing of it: picture, dub, state of release. */
     private static final Pattern DECORATION = Pattern.compile("(?i)[\\s·._-]*(?:[0-9]{3,4}p|(?<![0-9])[248]k|hdr|蓝光|超清|高清|高码率?|臻彩|杜比(?:视界)?|国粤双语|双语|国语|粤语|普通话|中字|中文字幕|连载中?|更新中|完结|未删减|完整)(?:版|配音)*\\s*$");
+    /** What the lines of a film call it: how it looks and sounds, and nothing of what it is. */
+    private static final Pattern VERSION = Pattern.compile("(?i)(?:正片|全片|完整|电影|原画|蓝光|超清|高清|标清|臻彩|杜比|视界|国粤|双语|国语|粤语|普通话|英语|原声|中英|双字|中字|中文|字幕|无水印|版|配音"
+            + "|web-?dl|webrip|web|dvd|hdr|hd|bd|ts|tc|[0-9]{3,4}p|[248]k|[\\s·._+/()\\[\\]-])*");
     /** 腾讯视频 某剧: where it runs, not what it is called. */
     private static final Pattern PLATFORM = Pattern.compile("(?i)^(?:腾讯|爱奇艺|优酷|芒果|哔哩哔哩|b站|搜狐|乐视|咪咕|西瓜|人人|弹弹)(?:视频|影视|tv|play)?(?:[\\s:·_-]+|$)");
     private static final Pattern SEPARATORS = Pattern.compile("[^\\p{L}\\p{N}]+");
@@ -92,11 +98,29 @@ public final class DanmakuMatch {
         }
     }
 
+    // Two dozen patterns run over each name, and an answer has up to 128 of them, too much for a slow TV's main thread
+    // while a film plays. Read once where the answer arrives (read), and kept as long as the name is.
+    private static final Map<String, Label> LABELS = Collections.synchronizedMap(new WeakHashMap<>());
+
     /** The show a result belongs to, kept so that the next episode's danmaku comes from the same one. extras: what it is and the playing episode is not (a 番外). */
     public record Show(String series, String head, Set<Integer> years, int season, Set<String> extras) {
     }
 
     private DanmakuMatch() {
+    }
+
+    /** The names of an answer, on the thread it came on. */
+    static List<Danmaku> read(List<Danmaku> items) {
+        for (Danmaku item : items) labelOf(item);
+        return items;
+    }
+
+    /** Without a name of its own the bean answers its address, which says nothing here. */
+    private static Label labelOf(Danmaku item) {
+        if (!item.isNamed()) return Label.NOTHING;
+        Label label = LABELS.get(item.getName());
+        if (label == null) LABELS.put(item.getName(), label = label(item.getName()));
+        return label;
     }
 
     /** The playing episode's danmaku among these, or null when none is surely its. */
@@ -146,7 +170,7 @@ public final class DanmakuMatch {
     public static boolean sameEpisode(String title, String episode, String otherTitle, String otherEpisode) {
         Label one = wanted(title, episode), other = wanted(otherTitle, otherEpisode);
         if (!Objects.equals(title, otherTitle) && (one.head.isEmpty() || !one.head.equals(other.head) || one.season != other.season || otherYears(one.years, other.years))) return false;
-        if (Objects.equals(episode, otherEpisode)) return true;
+        if (Objects.equals(episode, otherEpisode) || VERSION.matcher(text(episode)).matches() && VERSION.matcher(text(otherEpisode)).matches()) return true;
         return one.listed() && one.season == other.season && one.number == other.number && Objects.equals(one.date, other.date) && one.part.equals(other.part) && one.extras.equals(other.extras);
     }
 
@@ -305,8 +329,7 @@ public final class DanmakuMatch {
         List<Label> labels = new ArrayList<>();
         boolean listed = false;
         for (Danmaku item : items) {
-            // Without a name of its own the bean answers its address, which says nothing here.
-            Label label = item.isNamed() ? label(item.getName()) : Label.NOTHING;
+            Label label = labelOf(item);
             listed |= label.listed();
             labels.add(label);
         }

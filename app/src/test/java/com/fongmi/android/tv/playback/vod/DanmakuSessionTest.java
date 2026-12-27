@@ -107,7 +107,7 @@ public class DanmakuSessionTest {
         assertEquals("right", onScreen());
         session.pick(session.getResults().get(1));
         assertEquals("other", onScreen());
-        assertFalse(session.push(pushed("push")));
+        assertFalse(session.push(pushed("push"), false));
         assertEquals("other", onScreen());
         assertEquals(1, spec.getDanmakus(Danmaku.PUSH).size());
         // Empty or failed: said, and left to the user.
@@ -271,7 +271,7 @@ public class DanmakuSessionTest {
     @Test
     public void whatAPluginHandsOverIsShownUnlessTheUserPicked() {
         plays("插件推送", "第5集");
-        assertTrue(session.push(pushed("push")));
+        assertTrue(session.push(pushed("push"), false));
         assertEquals("push", onScreen());
         // The app's search comes later than the plugin's window: it is there to choose, not in its place.
         answers(last(), item("插件推送 第5集", "found"));
@@ -280,7 +280,7 @@ public class DanmakuSessionTest {
         assertEquals("found", onScreen());
         // Picked by hand and handed over once more, it is on screen as it was.
         session.pick(spec.getDanmakus(Danmaku.PUSH).get(0));
-        assertTrue(session.push(pushed("push")));
+        assertTrue(session.push(pushed("push"), false));
         assertEquals(1, spec.getDanmakus(Danmaku.PUSH).size());
         // Pushed for this episode, not for the next.
         plays("插件推送", "第6集");
@@ -288,10 +288,75 @@ public class DanmakuSessionTest {
         assertEquals(0, spec.getDanmakus(Danmaku.PUSH).size());
     }
 
+    /** Some plugins push one at every episode, before the search has answered or after: the show it has wrong is corrected once. */
+    @Test
+    public void aPluginsOwnPushDoesNotTakeThePlaceOfTheShowThatWasPicked() {
+        plays("插件每集都推", "第5集");
+        assertTrue(session.push(pushed("push5"), false));
+        answers(last(), item("另一部 第5集", "right5"));
+        session.pick(session.getResults().get(0));
+        plays("插件每集都推", "第6集");
+        assertTrue(session.push(pushed("push6"), false));
+        assertEquals("push6", onScreen());
+        answers(last(), item("另一部 第6集", "right6"));
+        assertEquals("right6", onScreen());
+        plays("插件每集都推", "第7集");
+        answers(last(), item("另一部 第7集", "right7"));
+        assertFalse(session.push(pushed("push7"), false));
+        assertEquals("right7", onScreen());
+        assertEquals("listed", 1, spec.getDanmakus(Danmaku.PUSH).size());
+        // One the user chose in the plugin's own window is shown, and stays when the search answers late.
+        assertTrue(session.push(pushed("chosen7"), true));
+        assertEquals("chosen7", onScreen());
+        plays("插件每集都推", "第8集");
+        assertTrue(session.push(pushed("chosen8"), true));
+        answers(last(), item("另一部 第8集", "right8"));
+        assertEquals("chosen8", onScreen());
+        // Nor does the plugin's own take its place after a retry.
+        plays("插件每集都推", "第8集");
+        assertFalse(session.push(pushed("push8"), false));
+        assertEquals("chosen8", onScreen());
+    }
+
+    @Test
+    public void onePushedAgainAfterItFailedIsLoadedAgain() {
+        plays("再推一次", "第5集", false);
+        session.push(pushed("push"), true);
+        assertFalse(spec.replaceEmptyDanmaku());
+        assertTrue(session.push(pushed("push"), true));
+        assertEquals("anew push", shown.get(shown.size() - 1));
+        int before = shown.size();
+        assertTrue(session.push(pushed("push"), true));
+        assertEquals("not while it is there", before, shown.size());
+    }
+
+    @Test
+    public void openingTheListAgainAsksAgainAfterAFailure() {
+        plays("上次搜索失败", "第5集");
+        fails(last());
+        session.open(() -> {});
+        assertEquals(2, asked.size());
+        assertTrue(session.isSearching());
+        assertFalse(session.isFailed());
+        answers(last(), item("上次搜索失败 第5集", "found"));
+        assertEquals(1, session.getResults().size());
+        assertEquals("a list changes nothing on screen", "-", onScreen());
+    }
+
+    @Test
+    public void aFilmWithoutATitleStillPlays() {
+        plays(null, "正片");
+        session.open(() -> {});
+        answers(last(), item("某片", "found"));
+        assertEquals("found", onScreen());
+        session.restore();
+        assertEquals("found", onScreen());
+    }
+
     @Test
     public void openingTheListChangesNothingOnScreen() {
         plays("打开窗口", "第5集", "own");
-        assertTrue(session.push(pushed("push")));
+        assertTrue(session.push(pushed("push"), false));
         int before = shown.size();
         session.open(() -> {});
         assertTrue(session.isSearching());

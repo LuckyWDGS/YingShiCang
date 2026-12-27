@@ -121,7 +121,7 @@ public class DanmakuApi {
         AtomicInteger asked = new AtomicInteger();
         try {
             Call call = newCall(name, episode);
-            call.enqueue(new ApiCallback<>(asked.get(), asked, response -> parseItems(read(response)), success, error));
+            call.enqueue(new ApiCallback<>(asked.get(), asked, response -> DanmakuMatch.read(parseItems(read(response))), success, error));
             return () -> {
                 asked.incrementAndGet();
                 call.cancel();

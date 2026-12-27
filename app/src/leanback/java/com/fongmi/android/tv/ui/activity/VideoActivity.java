@@ -146,6 +146,9 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private int mDanmakuCount = DANMAKU_LOADING;
     // When the playing episode's address arrived: a plugin's push is logged with its age against it.
     private long mDanmakuAt;
+    // What a plugin pushes by itself lands within a second of the address (users' logs, 386 to 945ms); one the user
+    // picks in the plugin's own window takes longer.
+    private static final long DANMAKU_PUSH_BY_USER_MS = 5_000;
     private static final long PAUSED_HIDE_MS = java.util.concurrent.TimeUnit.MINUTES.toMillis(5);
     private View mFocus2;
     // The action-strip control that last had focus, for Up from the time bar.
@@ -2076,11 +2079,13 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
      * lands right after a change of episode was asked for the episode before. One the user picked in 换弹幕 stays.
      */
     private void onDanmakuPushed(String path) {
+        long age = mDanmakuAt == 0 ? -1 : android.os.SystemClock.elapsedRealtime() - mDanmakuAt;
+        boolean byUser = age >= DANMAKU_PUSH_BY_USER_MS;
         boolean playing = playSpec() != null;
-        boolean shown = playing && mDanmaku.push(Danmaku.from(path).origin(Danmaku.PUSH));
-        DiagnosticLog.write(App.get(), "danmaku_push", "age=" + (mDanmakuAt == 0 ? -1 : android.os.SystemClock.elapsedRealtime() - mDanmakuAt) + "ms shown=" + shown);
+        boolean shown = playing && mDanmaku.push(Danmaku.from(path).origin(Danmaku.PUSH), byUser);
+        DiagnosticLog.write(App.get(), "danmaku_push", "age=" + age + "ms shown=" + shown);
         // Asked for in the plugin's own window, it would otherwise seem to have done nothing.
-        if (playing && !shown && mDanmaku.isByHand()) Notify.show(R.string.danmaku_pick_pushed);
+        if (byUser && playing && !shown && mDanmaku.isByHand()) Notify.show(R.string.danmaku_pick_pushed);
     }
 
     @Override

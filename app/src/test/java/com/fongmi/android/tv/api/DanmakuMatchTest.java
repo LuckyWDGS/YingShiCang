@@ -215,6 +215,11 @@ public class DanmakuMatchTest {
         assertFalse(DanmakuMatch.sameEpisode("神雕侠侣(1995)", "第5集", "神雕侠侣(2006)", "第5集"));
         assertFalse(DanmakuMatch.sameEpisode("某片", "正片", "另一片", "正片"));
         assertFalse(DanmakuMatch.sameEpisode("某片", "国语", "某片", "花絮"));
+        // Each line of a film has its own word for it, which says how it looks and sounds.
+        for (String name : new String[]{"HD中字", "1080P", "4K 国语", "正片（粤语版）", "WEB-DL", "蓝光原画"}) assertTrue(name, DanmakuMatch.sameEpisode("某片", "正片", "某片", name));
+        assertFalse(DanmakuMatch.sameEpisode("某合集", "战狼", "某合集", "流浪地球"));
+        assertFalse(DanmakuMatch.sameEpisode("某片", "正片", "某片", "下集"));
+        assertFalse(DanmakuMatch.sameEpisode("某剧", "蓝光", "某剧", "第5集"));
     }
 
     @Test
