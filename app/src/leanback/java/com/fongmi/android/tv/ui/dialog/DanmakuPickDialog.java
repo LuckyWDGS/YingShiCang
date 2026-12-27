@@ -84,7 +84,7 @@ public final class DanmakuPickDialog extends BaseSideSheetDialog implements Danm
     /** On the row in use, with rows above it in sight: at the very top it hid 自动选择 and 改搜索词 (LDPlayer, 2026-12-26). */
     private void open(int position) {
         focus(position);
-        ((LinearLayoutManager) binding.recycler.getLayoutManager()).scrollToPositionWithOffset(position, ResUtil.dp2px(140));
+        ((LinearLayoutManager) binding.recycler.getLayoutManager()).scrollToPositionWithOffset(position, ResUtil.dp2px(220));
     }
 
     /** Scrolls to a row and puts the remote on it with the layout that shows it. */
