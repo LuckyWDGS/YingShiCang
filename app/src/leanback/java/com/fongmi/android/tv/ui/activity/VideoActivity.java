@@ -360,6 +360,9 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     private void openTitle(Intent intent) {
         mVod.reset();
+        // Other sources looked for or found were for the title before.
+        mViewModel.stopSearch();
+        renderSources(new ArrayList<>());
         setIntent(intent);
         // Not what the title before was called: a first season without a number took over 第二季 from it, in the history too.
         mBinding.name.setText(getName());
@@ -894,9 +897,6 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         saveHistory(true);
         clearPreload();
         stopPlaybackForRefresh();
-        // What was being looked for or found was for the season before.
-        mViewModel.stopSearch();
-        renderSources(new ArrayList<>());
         openTitle(intent);
         showProgress();
     }
