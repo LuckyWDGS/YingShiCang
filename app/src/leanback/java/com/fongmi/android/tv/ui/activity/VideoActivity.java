@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
@@ -124,6 +125,9 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private FlagAdapter mFlagAdapter;
     private EpisodeAdapter mEpisodeAdapter;
     private EpisodeRangeAdapter mRangeAdapter;
+    // The seasons are drawn and moved through as the ranges are.
+    private EpisodeRangeAdapter mSeasonAdapter;
+    private int mSeason = RecyclerView.NO_POSITION;
     private QuickAdapter mQuickAdapter;
     private ViewGroup.LayoutParams mFrameParams;
     private CustomKeyDownVod mKeyDown;
@@ -349,6 +353,10 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         super.onNewIntent(intent);
         if (TextUtils.isEmpty(intent.getStringExtra("id")) || isSameVideo(intent)) return;
         saveHistory(true);
+        openTitle(intent);
+    }
+
+    private void openTitle(Intent intent) {
         mVod.reset();
         setIntent(intent);
         updateNavigationKey();
@@ -485,6 +493,26 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
                 mBinding.range.post(VideoActivity.this::settleRangeRow);
             }
         }));
+        mBinding.season.setHorizontalSpacing(ResUtil.dp2px(6));
+        mBinding.season.setRowHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
+        mBinding.season.setItemAnimator(null);
+        mBinding.season.setAdapter(mSeasonAdapter = new EpisodeRangeAdapter(new EpisodeRangeAdapter.Listener() {
+            @Override
+            public void onRangeClick(int season) {
+                if (season == mSeason) leaveSeasons();
+                else mVod.pickSeason(season);
+            }
+
+            @Override
+            public boolean onRangeDown(int season) {
+                return leaveSeasons();
+            }
+
+            @Override
+            public void onRangeLeft() {
+                mBinding.season.post(VideoActivity.this::settleSeasonRow);
+            }
+        }));
         mBinding.quick.setHorizontalSpacing(ResUtil.dp2px(8));
         mBinding.quick.setRowHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
         mBinding.quick.setAdapter(mQuickAdapter = new QuickAdapter(this));
@@ -513,6 +541,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         observeWhenServiceReady(mViewModel.getSearchDone(), generation -> { if (mViewModel.isCurrentSearch(generation)) mVod.onSearchFinished(); });
         observeWhenServiceReady(mViewModel.getPreload(), this::onPreloadObserved);
         observeWhenServiceReady(mViewModel.getPlayback(), this::onPlaybackObserved);
+        observeWhenServiceReady(mViewModel.getSeasons(), mVod::onSeasonResult);
     }
 
     private void onDetailObserved(VodDetailResult result) {
@@ -790,7 +819,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
      * the grid, then reaches below the section: without that the remote on the fifth row pushed the first one up.
      */
     private void spaceCards() {
-        boolean row = isVisible(mBinding.flag) || isVisible(mBinding.range);
+        boolean row = isVisible(mBinding.season) || isVisible(mBinding.flag) || isVisible(mBinding.range);
         ViewGroup.MarginLayoutParams section = (ViewGroup.MarginLayoutParams) mBinding.episodeSection.getLayoutParams();
         int top = row ? mCardsTop : mCardsTop - ResUtil.dp2px(6);
         if (section.topMargin == top) return;
@@ -799,6 +828,82 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         ViewGroup.MarginLayoutParams grid = (ViewGroup.MarginLayoutParams) mBinding.episode.getLayoutParams();
         grid.bottomMargin = row ? 0 : -ResUtil.dp2px(EpisodeGridView.GAP);
         mBinding.episode.setLayoutParams(grid);
+    }
+
+    /**
+     * The row of the title's seasons, above the lines (user 2026-12-26). It comes when the source has answered, after the
+     * film has started: the cards below make room for it, and the remote stays where it is. Resting on a season opens
+     * nothing, since that is another title; OK does.
+     */
+    @Override
+    public void renderSeasons(List<Integer> numbers, int open) {
+        boolean shown = !numbers.isEmpty();
+        // Asked before the row goes, which takes the remote off it at once.
+        if (!shown && mBinding.season.hasFocus()) mBinding.video.requestFocus();
+        mSeason = open;
+        mSeasonAdapter.setItems(numbers.stream().map(number -> getString(R.string.detail_season, number)).toList(), open, open);
+        if (shown && !mBinding.season.hasFocus()) mBinding.season.setSelectedPosition(open);
+        if (shown == isVisible(mBinding.season)) return;
+        mBinding.season.setVisibility(shown ? View.VISIBLE : View.GONE);
+        spaceCards();
+        setR2Callback();
+        if (shown) mBinding.episode.post(this::keepCardInSight);
+    }
+
+    /** The grid is lower now that a row stands above it: the card the remote is on may have been cut off at the bottom. */
+    private void keepCardInSight() {
+        View card = mBinding.episode.getFocusedChild();
+        if (card != null) card.requestRectangleOnScreen(new Rect(0, 0, card.getWidth(), card.getHeight()), true);
+    }
+
+    /** From the seasons to the row below them. */
+    private boolean leaveSeasons() {
+        if (isVisible(mBinding.flag)) return mBinding.flag.requestFocus();
+        if (isVisible(mBinding.range)) return mBinding.range.requestFocus();
+        if (mEpisodeAdapter.getItemCount() == 0) return false;
+        mBinding.episode.focusAfterLayout(mEpisodeAdapter.getPosition());
+        return true;
+    }
+
+    /** The remote left the row without opening the season it was on: the row goes back to the open one. */
+    private void settleSeasonRow() {
+        if (!mBinding.season.hasFocus() && isVisible(mBinding.season)) mBinding.season.setSelectedPosition(mSeason);
+    }
+
+    @Override
+    public boolean linksSeasons() {
+        return isShortDrama();
+    }
+
+    /** As a title pushed to this page opens, but the film goes first: it is not to be heard while the next one is awaited. */
+    @Override
+    public void openSeason(String id, String name, String pic) {
+        // Back leads to where the first season was opened from, so what the page was opened with stays, but not the episode.
+        Intent intent = new Intent(getIntent());
+        intent.putExtra("id", id);
+        intent.putExtra("name", name);
+        intent.removeExtra("mark");
+        putPic(intent, pic);
+        saveHistory(true);
+        clearPreload();
+        stopPlaybackForRefresh();
+        // What was being looked for or found was for the season before.
+        mViewModel.stopSearch();
+        renderSources(new ArrayList<>());
+        mBinding.name.setText(name);
+        openTitle(intent);
+        showProgress();
+    }
+
+    @Override
+    public void showNextSeason(int from, int to) {
+        Notify.show(getString(R.string.play_next_season, from, to));
+    }
+
+    @Override
+    public void awaitSeason(boolean waiting) {
+        if (!waiting && !isBuffering() && !mVod.isAddressAwaited()) hideProgress();
+        else if (waiting && !isVisible(mBinding.widget.error)) showProgress();
     }
 
     @Override
@@ -1139,13 +1244,13 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private int findFocusDown(int index) {
-        List<Integer> orders = Arrays.asList(R.id.flag, R.id.range, R.id.episode, R.id.quick);
+        List<Integer> orders = Arrays.asList(R.id.season, R.id.flag, R.id.range, R.id.episode, R.id.quick);
         for (int i = 0; i < orders.size(); i++) if (i > index) if (isVisible(findViewById(orders.get(i)))) return orders.get(i);
         return 0;
     }
 
     private int findFocusUp(int index) {
-        List<Integer> orders = Arrays.asList(R.id.flag, R.id.range, R.id.episode, R.id.quick);
+        List<Integer> orders = Arrays.asList(R.id.season, R.id.flag, R.id.range, R.id.episode, R.id.quick);
         for (int i = orders.size() - 1; i >= 0; i--) if (i < index) if (isVisible(findViewById(orders.get(i)))) return orders.get(i);
         return R.id.video;
     }
@@ -1155,10 +1260,12 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         for (View view : new View[]{mBinding.video, mBinding.change, mBinding.reverse, mBinding.keep, mBinding.content}) {
             view.setNextFocusDownId(first == 0 ? view.getId() : first);
         }
-        mEpisodeAdapter.setNextFocusUp(findFocusUp(2));
-        mRangeAdapter.setNextFocusUp(findFocusUp(1));
-        mFlagAdapter.setNextFocusDown(findFocusDown(0));
-        mEpisodeAdapter.setNextFocusDown(findFocusDown(2));
+        mSeasonAdapter.setNextFocusUp(findFocusUp(0));
+        mEpisodeAdapter.setNextFocusUp(findFocusUp(3));
+        mRangeAdapter.setNextFocusUp(findFocusUp(2));
+        mFlagAdapter.setNextFocusUp(findFocusUp(1));
+        mFlagAdapter.setNextFocusDown(findFocusDown(1));
+        mEpisodeAdapter.setNextFocusDown(findFocusDown(3));
         notifyItemChanged(mBinding.flag, mFlagAdapter);
     }
 

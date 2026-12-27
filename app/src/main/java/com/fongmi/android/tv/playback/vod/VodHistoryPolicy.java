@@ -54,6 +54,23 @@ public class VodHistoryPolicy {
         return history == null ? "" : history.getVodRemarks();
     }
 
+    /** The title was watched to its end before (VodSeasons). */
+    public boolean isWatched(String key, int cid, Vod item) {
+        return VodSeasons.isWatched(History.find(cid, key), item.getFlags());
+    }
+
+    /** A title that was watched to its end starts again. */
+    public void startOver(History history, Vod item) {
+        for (Flag flag : item.getFlags()) {
+            if (!flag.getFlag().equals(history.getVodFlag()) || flag.getEpisodes().isEmpty()) continue;
+            history.setVodRemarks(flag.getEpisodes().get(0).getName());
+            history.setEpisodeUrl(flag.getEpisodes().get(0).getUrl());
+            history.setPosition(C.TIME_UNSET);
+            history.setDuration(C.TIME_UNSET);
+            return;
+        }
+    }
+
     private History create(String key, int cid, Vod item) {
         History history = new History();
         history.setKey(key);

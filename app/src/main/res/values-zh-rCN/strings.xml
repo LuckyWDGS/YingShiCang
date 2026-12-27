@@ -16,6 +16,7 @@
     <!-- Detail -->
     <string name="detail_title">%1$s：%2$s</string>
     <string name="detail_site">站源：<xliff:g name="name">%s</xliff:g></string>
+    <string name="detail_season">第<xliff:g name="number">%1$d</xliff:g>季</string>
     <string name="detail_year">年份：<xliff:g name="name">%s</xliff:g></string>
     <string name="detail_area">地区：<xliff:g name="name">%s</xliff:g></string>
     <string name="detail_type">类型：<xliff:g name="name">%s</xliff:g></string>
@@ -66,6 +67,7 @@
     <string name="play_switch_flag">正在切换线路至「<xliff:g name="name">%s</xliff:g>」</string>
     <string name="play_switch_site">正在切换站源至「<xliff:g name="name">%s</xliff:g>」</string>
     <string name="play_switch_parse">正在切换解析至「<xliff:g name="name">%s</xliff:g>」</string>
+    <string name="play_next_season">第<xliff:g name="from">%1$d</xliff:g>季已看完，接着播第<xliff:g name="to">%2$d</xliff:g>季</string>
 
     <!-- Playback Setting -->
     <string name="setting_tab_offset">偏移</string>

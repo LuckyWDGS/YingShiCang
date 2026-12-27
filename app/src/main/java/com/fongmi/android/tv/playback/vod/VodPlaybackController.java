@@ -35,6 +35,7 @@ public class VodPlaybackController {
     private final VodHistoryPolicy historyPolicy;
     private final VodFallbackPolicy fallbackPolicy;
     private final VodPreloader preloader;
+    private final VodSeasons seasons;
     private History lastHistory;
     // The episode being watched when the source changed, so the next source opens on it (user 2026-11-14:
     // 第20集 failed and the next source started at 第1集).
@@ -118,6 +119,7 @@ public class VodPlaybackController {
         this.historyPolicy = historyPolicy;
         this.fallbackPolicy = new VodFallbackPolicy(this, state, host, dataSource);
         this.preloader = new VodPreloader(host, dataSource, state);
+        this.seasons = new VodSeasons(this, host, dataSource, state, clock);
     }
 
     public void reset() {
@@ -139,6 +141,10 @@ public class VodPlaybackController {
         leftLine = null;
         leftTimes = 0;
         setHomeLine(null);
+        // Saved by the page before. With another title it is not what is watched: a source tried for that one opened on
+        // the episode of this one (carry).
+        lastHistory = null;
+        seasons.reset();
         state.reset();
         state.clearDetailConfigId();
     }
@@ -167,6 +173,7 @@ public class VodPlaybackController {
         copyAside = null;
         deferredFailure = null;
         deferredError = null;
+        seasons.interrupted();
         // After the wait: a result is checked against the revision of the configuration it was asked under.
         dataSource.awaitConfig(() -> {
             String key = host.getVodKey();
@@ -222,7 +229,7 @@ public class VodPlaybackController {
             return;
         }
         Result result = detail.result();
-        if (detail.cached() && isShort(result.getVod())) {
+        if (detail.cached() && (isShort(result.getVod()) || isWatchedSeason(result.getVod()))) {
             copyAside = result.getVod();
             dataSource.freshDetail(host.getVodKey(), host.getVodId());
             return;
@@ -269,6 +276,11 @@ public class VodPlaybackController {
         return true;
     }
 
+    /** A season opened from another one that was watched to its end starts again (applyDetail), if that is still its end. */
+    private boolean isWatchedSeason(Vod copy) {
+        return seasons.isLinked() && historyPolicy.isWatched(host.getHistoryKey(), getConfigId(), copy);
+    }
+
     /**
      * The configuration was loaded anew, or another put in its place, since anything was last asked for. An answer from
      * before is not used. It was dropped without a word, and so was every one after it: the spinner stayed for good
@@ -282,7 +294,7 @@ public class VodPlaybackController {
      * Another one is in its place, whose sources do not know this title. Loaded anew it has the same ones; a pushed
      * address or a file of the device is of none, and plays under any.
      */
-    private boolean isConfigReplaced() {
+    boolean isConfigReplaced() {
         return isConfigChanged() && !SiteApi.PUSH.equals(host.getVodKey()) && !Objects.equals(state.getDetailConfig(), dataSource.configUrl());
     }
 
@@ -355,6 +367,7 @@ public class VodPlaybackController {
         boolean usable = !result.getList().isEmpty() && ResourceHealth.hasPlayableEntry(result.getVod());
         if (usable) {
             Vod item = result.getVod();
+            seasons.nameOf(item);
             History history = state.getHistory();
             if (history != null) {
                 replaceVodId(history, item.getId());
@@ -431,6 +444,7 @@ public class VodPlaybackController {
                 requestSelectedEpisode();
                 return;
             }
+            seasons.addressAnswered();
             // A call the source speaks of as cancelled has failed too: dropped, it left the spinner for good. It says nothing of the line.
             if (!ResourceHealth.isCancellation(playback.error())) recordPlaybackHealth(playback.request(), health);
             preloader.clear();
@@ -449,6 +463,7 @@ public class VodPlaybackController {
         // The drive answered with an address: the user has logged in since it was refused. (The TV's line row
         // reports every change of line as a pick, the app's own too, so a pick alone cannot clear this.)
         state.loggedIn(playback.request().getFlag());
+        seasons.addressAnswered();
         applyPlaybackResult(playback.result(), playback.request());
     }
 
@@ -540,6 +555,15 @@ public class VodPlaybackController {
 
     public void onSearchResult(Result result) {
         fallbackPolicy.onSearchResult(result);
+    }
+
+    public void onSeasonResult(VodSeasonResult result) {
+        seasons.listed(result);
+    }
+
+    /** OK on a season in the row: that title opens in place of this one. */
+    public void pickSeason(int index) {
+        seasons.pick(index);
     }
 
     /** Every source has answered the search for other sources. */
@@ -854,6 +878,7 @@ public class VodPlaybackController {
         leftTimes = 0;
         setHomeLine(null);
         preloader.clear();
+        seasons.sourceSwitched();
         state.clearPlayRequest();
         // The key is the next source's from here on, its lines come with its detail. The old ones, still on screen,
         // were asked for under the new key when 下集, a card or a line was pressed in between (2026-12-23, found in
@@ -993,7 +1018,7 @@ public class VodPlaybackController {
     }
 
     public void playbackEnded() {
-        nextEpisode(true);
+        nextEpisode(true, true);
     }
 
     public void replay() {
@@ -1026,22 +1051,47 @@ public class VodPlaybackController {
     }
 
     public void nextEpisode(boolean notify) {
-        boolean reversed = state.getHistory() != null && state.getHistory().isRevPlay();
-        moveEpisode(reversed ? -1 : 1, notify, reversed);
+        nextEpisode(notify, false);
+    }
+
+    /** ended: the episode is over, where it is otherwise 下集 that was pressed. */
+    private void nextEpisode(boolean notify, boolean ended) {
+        if (!state.hasEpisode() || moveEpisode(isRevPlay() ? -1 : 1)) return;
+        if (isTitleOver() && seasons.goOn(ended, notify)) return;
+        if (notify) sayNoNext();
+    }
+
+    void sayNoNext() {
+        sayNoEpisode(isRevPlay() ? -1 : 1);
     }
 
     public void prevEpisode(boolean notify) {
-        boolean reversed = state.getHistory() != null && state.getHistory().isRevPlay();
-        moveEpisode(reversed ? 1 : -1, notify, reversed);
+        int offset = isRevPlay() ? 1 : -1;
+        if (state.hasEpisode() && !moveEpisode(offset) && notify) sayNoEpisode(offset);
     }
 
-    private void moveEpisode(int offset, boolean notify, boolean reversed) {
-        if (!state.hasEpisode()) return;
+    private boolean isRevPlay() {
+        return state.getHistory() != null && state.getHistory().isRevPlay();
+    }
+
+    private void sayNoEpisode(int offset) {
+        if (offset > 0) host.showNoNext(isRevPlay());
+        else host.showNoPrev(isRevPlay());
+    }
+
+    /** False at the end of the line. */
+    private boolean moveEpisode(int offset) {
         Episode item = state.getRelativeEpisode(offset);
         DiagnosticLog.write(App.get(), "vod_episode_move", "offset=" + offset + " from=" + state.getFlag().getPosition() + " to=" + state.getFlag().getEpisodes().indexOf(item) + " of=" + state.getFlag().getEpisodes().size());
-        if (!item.isSelected()) selectEpisode(item);
-        else if (notify && offset > 0) host.showNoNext(reversed);
-        else if (notify) host.showNoPrev(reversed);
+        if (item.isSelected()) return false;
+        selectEpisode(item);
+        return true;
+    }
+
+    /** The end of the line is that of the title: under 倒序 it is the first episode, and another line can have more. */
+    private boolean isTitleOver() {
+        History history = state.getHistory();
+        return history != null && history.isRevSort() == history.isRevPlay() && VodSeasons.isWhole(state.getFlag(), state.getFlags());
     }
 
     public void reverseEpisode(boolean scroll) {
@@ -1079,7 +1129,7 @@ public class VodPlaybackController {
         VodPlayRequest playing = state.getPlayingRequest();
         if (playing == null || playing.matches(endingAdvanced)) return;
         endingAdvanced = playing;
-        nextEpisode(false);
+        nextEpisode(false, true);
     }
 
     private VodPlayRequest endingAdvanced;
@@ -1172,6 +1222,7 @@ public class VodPlaybackController {
     private History applyDetail(Vod item) {
         item.checkPic(host.getVodPic());
         item.checkName(host.getVodName());
+        seasons.nameOf(item);
         List<Flag> flags = item.getFlags();
         DriveLogins.prefer(flags);
         state.clearFailedLines();
@@ -1180,7 +1231,10 @@ public class VodPlaybackController {
         // Of the title opened, not of a source tried in its place.
         if (!state.isAutoFallback() || state.getYear().isEmpty()) state.setYear(item.getYear());
         state.setFlags(flags);
+        // Watched to its end before, it would be over at once and lead on to the season after it, or back to where the user came from.
+        boolean again = seasons.takeLinked() && historyPolicy.isWatched(host.getHistoryKey(), getConfigId(), item);
         History history = historyPolicy.findOrCreate(host.getHistoryKey(), getConfigId(), host.getVodMark(), item);
+        if (again) historyPolicy.startOver(history, item);
         carried = applyCarry(history);
         state.setHistory(history);
         lastHistory = history;
@@ -1188,6 +1242,7 @@ public class VodPlaybackController {
         host.renderFlags(flags);
         host.renderHistory(history);
         host.onDetailFallbackCancelled();
+        seasons.opened(item);
         return history;
     }
 

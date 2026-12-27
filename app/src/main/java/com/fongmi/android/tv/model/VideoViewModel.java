@@ -8,6 +8,7 @@ import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.exception.ExtractException;
 import com.fongmi.android.tv.playback.PlaybackResult;
 import com.fongmi.android.tv.diagnostics.DiagnosticLog;
@@ -18,14 +19,20 @@ import com.fongmi.android.tv.playback.vod.VodPlayRequest;
 import com.fongmi.android.tv.playback.vod.VodPlaybackController;
 import com.fongmi.android.tv.playback.vod.VodPlaybackHost;
 import com.fongmi.android.tv.playback.vod.VodPlaybackState;
+import com.fongmi.android.tv.playback.vod.VodSeasonResult;
 import com.fongmi.android.tv.resource.ResourceHealth;
 import com.fongmi.android.tv.utils.Task;
+import com.github.catvod.utils.Trans;
+
+import java.util.List;
+import java.util.function.Consumer;
 
 public class VideoViewModel extends SiteViewModel implements VodDataSource {
 
     private final MutableLiveData<VodDetailResult> detail;
     private final MutableLiveData<PlaybackResult<VodPlayRequest>> preload;
     private final MutableLiveData<PlaybackResult<VodPlayRequest>> playback;
+    private final MutableLiveData<VodSeasonResult> seasons;
     private final ViewModelTaskRunner<TaskType> requestTasks;
     private final VodPlaybackState playbackState;
     private int detailGeneration, fetchGeneration, playbackGeneration, preloadGeneration;
@@ -34,6 +41,7 @@ public class VideoViewModel extends SiteViewModel implements VodDataSource {
         detail = new MutableLiveData<>();
         preload = new MutableLiveData<>();
         playback = new MutableLiveData<>();
+        seasons = new MutableLiveData<>();
         requestTasks = new ViewModelTaskRunner<>(TaskType.class);
         playbackState = new VodPlaybackState();
     }
@@ -48,6 +56,10 @@ public class VideoViewModel extends SiteViewModel implements VodDataSource {
 
     public LiveData<PlaybackResult<VodPlayRequest>> getPlayback() {
         return playback;
+    }
+
+    public LiveData<VodSeasonResult> getSeasons() {
+        return seasons;
     }
 
     public VodPlaybackController createPlaybackController(VodPlaybackHost host) {
@@ -187,6 +199,23 @@ public class VideoViewModel extends SiteViewModel implements VodDataSource {
                 error -> publish.accept(new PlaybackResult<>(request, handleError(error), error)));
     }
 
+    /** The search of one source, as SiteViewModel has it: on the searches' workers, within their time, and only cards that can be opened. */
+    @Override
+    public void seasonContent(String key, String keyword) {
+        // A page made anew is given the last value again: an answer to an earlier question is none to this one.
+        seasons.setValue(null);
+        int detailToken = detailGeneration;
+        Consumer<List<Vod>> publish = items -> App.post(() -> {
+            if (detailToken == detailGeneration) seasons.setValue(new VodSeasonResult(key, keyword, items));
+        });
+        requestTasks.execute(
+                TaskType.SEASONS,
+                Constant.TIMEOUT_SEARCH,
+                SiteApi.searchTask(VodConfig.get().getSite(key), Trans.t2s(keyword), false, "1"),
+                value -> publish.accept(filterSearchResult(value).getList()),
+                error -> publish.accept(null));
+    }
+
     private Result handleError(Throwable error) {
         error.printStackTrace();
         return error instanceof ExtractException ? Result.error(error.getMessage()) : Result.empty();
@@ -201,5 +230,5 @@ public class VideoViewModel extends SiteViewModel implements VodDataSource {
         super.onCleared();
     }
 
-    private enum TaskType {DETAIL, PLAYBACK, PRELOAD}
+    private enum TaskType {DETAIL, PLAYBACK, PRELOAD, SEASONS}
 }
