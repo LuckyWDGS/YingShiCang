@@ -26,7 +26,7 @@ public final class CrashTrail {
     static final int SIZE = 1024;
     private static final int MAX_CALLS = 8;
     private static final Pattern NAME = Pattern.compile("[^A-Za-z0-9_.$-]");
-    private static final Pattern KEY = Pattern.compile("[^A-Za-z0-9]");
+    private static final Pattern KEY = Pattern.compile("[^0-9a-f]");
     // Between a call into a plugin package and which file that is: "csp_X.new#1a2b3c4d5e6f@time".
     private static final char PACK = '#';
     /**
@@ -156,10 +156,14 @@ public final class CrashTrail {
             if (split <= 0) continue;
             int mark = call.indexOf(PACK);
             boolean named = mark > 0 && mark < split;
+            String pack = named ? call.substring(mark + 1, split) : "";
             try {
-                calls.add(new Call(call.substring(0, named ? mark : split), named ? call.substring(mark + 1, split) : "", Long.parseLong(call.substring(split + 1))));
+                long since = Long.parseLong(call.substring(split + 1));
+                // A write cut short leaves the new text over the end of the old one: what neither wrote is no entry, and
+                // no class is left out for it.
+                if (since >= 0 && (!named || pack.matches("[0-9a-f]+"))) calls.add(new Call(call.substring(0, named ? mark : split), pack, since));
             } catch (NumberFormatException ignored) {
-                // A write cut short has no time after the name: not an entry.
+                // No time after the name.
             }
         }
         return calls;

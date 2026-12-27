@@ -94,6 +94,14 @@ public class CrashTrailTest {
         assertEquals(-1, CrashTrail.writtenAt("nonsense"));
     }
 
+    /** The process died while the trail was written: the start of the new text, then the end of the old one. */
+    @Test
+    public void anEntryNobodyWroteIsNone() {
+        String left = CrashTrail.decode(stored("at=9200 screen=HomeActivity calls=5 mem=none csp_A.new@-9000,csp_E.new#@9000,csp_B.new#csp_Wo@9000,csp_C.new#1A2b@9000,csp_D.new#1a2b3c4d5e6f@9000"));
+        assertEquals(java.util.List.of(new CrashTrail.Creating("csp_D", "1a2b3c4d5e6f")), CrashTrail.creating(left));
+        assertEquals("idle=0ms screen=HomeActivity calls=5 csp_D.new#1a2b3c4d5e6f:200ms trim=none", CrashTrail.describe(left, 9_200));
+    }
+
     @Test
     public void anIdleScreenIsStillAnAnswer() {
         CrashTrail.State state = new CrashTrail.State();
