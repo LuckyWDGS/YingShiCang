@@ -60,7 +60,7 @@ public class AddressSafetyTest {
     public void theWordsForAKeyAreKnownInEnglishPinyinAndBothFormsOfChinese() {
         for (String word : new String[]{"accesskey", "access", "bearer", "credential", "credentials", "jwt", "cdk", "cdkey", "license", "licence", "activation", "invite", "card",
                 "kami", "mima", "dingyue", "huiyuan", "yonghu", "accessKey", "kami88", "mydingyue", "密碼", "卡密", "秘钥", "私鑰", "验证码", "密匙", "令牌", "激活", "激活碼", "注册码", "邀请", "专属", "付费", "账户", "帐户",
-                "會員", "賬號", "帳號", "賬戶", "帳戶", "訂閱", "授權", "用戶", "個人", "專屬", "付費", "金鑰"})
+                "會員", "賬號", "帳號", "賬戶", "帳戶", "訂閱", "授權", "用戶", "個人", "專屬", "付費", "金鑰", "提取码", "访问码", "pswd", "beArer", "ToKen", "tiquma"})
             kept("path", "https://example.com/" + word + "/rose/tv.json");
         // The files a public configuration is made of.
         offered("https://example.com/cards/tv.json", "https://example.com/影视/tv.json", "https://example.com/box/live.txt");
@@ -104,10 +104,10 @@ public class AddressSafetyTest {
     @Test
     public void aHostWrittenIntoThePathIsJudgedToo() {
         kept("dynamic", "https://proxy.example.com/box.duckdns.org/tv.json", "https://proxy.example.com/Box.DuckDNS.org./tv.json", "https://proxy.example.com/me.synology.me:5000/tv.json",
-                "https://proxy.example.com/raw/nas.example.com/tv.json", "https://example.com/box.duckdns.org.json");
+                "https://proxy.example.com/raw/nas.example.com/tv.json", "https://example.com/box.duckdns.org.json", "https://proxy.example.com/box.dyndns.org.json");
         kept("ip", "https://proxy.example.com/10.0.0.1/tv.json", "https://proxy.example.com/8.8.8.8/tv.json", "https://proxy.example.com/8.8.8.8:80/tv.json", "https://proxy.example.com/8%2E8.8.8/tv.json");
-        kept("lan", "https://proxy.example.com/fritz.box/tv.json", "https://proxy.example.com/box.local/tv.json");
-        offered("https://proxy.example.com/raw.example.org/tv.json", "https://example.com/home.json", "https://example.com/nas.txt", "https://example.com/tv.example.json", "https://example.com/v1.2.3/tv.json", "https://example.com/nas/tv.json");
+        kept("lan", "https://proxy.example.com/fritz.box/tv.json", "https://proxy.example.com/box.local/tv.json", "https://proxy.example.com/localhost/tv.json", "https://proxy.example.com/localhost:9978/tv.json", "http://my.keenetic.net/tv.json");
+        offered("https://proxy.example.com/raw.example.org/tv.json", "https://example.com/home.json", "https://example.com/nas.txt", "https://example.com/nas.tv.json", "https://example.com/tv.example.json", "https://example.com/v1.2.3/tv.json", "https://example.com/nas/tv.json");
     }
 
     @Test

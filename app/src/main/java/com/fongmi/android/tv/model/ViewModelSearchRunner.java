@@ -338,6 +338,8 @@ final class ViewModelSearchRunner {
 
     /** One failed round per source and search, counted when the search is over (countFailures). */
     private void sourceFailed(Site site, Throwable error) {
+        // A start that was called off says nothing about the source.
+        if (isCalledOff(error)) return;
         int failures = runFailures.merge(site, 1, Integer::sum);
         if (isConnectionFailure(error)) lost.add(site); else lost.remove(site);
         if (failures < RUN_FAILURES) return;
@@ -375,7 +377,7 @@ final class ViewModelSearchRunner {
     private void countFailures(boolean trouble) {
         if (!answered) return;
         if (!trouble) bench.failed(ids(runFailures.keySet()));
-        bench.lost(ids(lost));
+        bench.lost(ids(lost), ids(runFailures.keySet()));
     }
 
     /**
@@ -389,6 +391,12 @@ final class ViewModelSearchRunner {
 
     private List<String> ids(Set<Site> sites) {
         return sites.stream().map(sourceIds::get).collect(Collectors.toList());
+    }
+
+    private static boolean isCalledOff(Throwable error) {
+        for (int depth = 0; error != null && depth < 8; depth++, error = error.getCause())
+            if (error instanceof java.util.concurrent.CancellationException) return true;
+        return false;
     }
 
     private static boolean isConnectionFailure(Throwable error) {

@@ -70,8 +70,6 @@ public class VodConfig extends BaseConfig {
     private volatile String cfg = "";
     /** The configuration's own plugin package, as it names it. */
     private volatile String spider;
-    /** The plugins of the configuration before, kept until this one has loaded; none when it goes on with them. */
-    private final AtomicReference<BaseLoader> pluginsBefore = new AtomicReference<>();
     /** What a load that ended while another configuration was in use still has for the live and wallpaper side. */
     final AtomicReference<Runnable> untold = new AtomicReference<>();
 
@@ -105,13 +103,12 @@ public class VodConfig extends BaseConfig {
 
     /**
      * Load a new aggregate without discarding the previous working object on failure. fresh: its plugins are made anew,
-     * as load(Config, Callback) does; those in use are kept aside and come back with the configuration before.
+     * as load(Config, Callback) does; the configuration before then has its own started again when it comes back.
      */
     public static void switchWithRollback(Config config, boolean fresh, Callback callback) {
         VodConfig previous = get();
         VodConfig next = new VodConfig().config(config);
-        // Not while they are being made: a packed package started twice at once ends the process (PackedLoaders).
-        if (fresh && !previous.isLoading()) next.pluginsBefore.set(BaseLoader.renew());
+        if (fresh) BaseLoader.renew();
         Loader.INSTANCE = next;
         try {
             next.load(rollback(previous, next, callback));
@@ -163,19 +160,30 @@ public class VodConfig extends BaseConfig {
     private void takeBack(VodConfig failed) {
         discoveryChanging();
         Loader.INSTANCE = this;
-        BaseLoader plugins = failed.pluginsBefore.getAndSet(null);
-        if (plugins != null) BaseLoader.restore(plugins);
         if (!TextUtils.isEmpty(spider)) BaseLoader.get().setMain(spider);
         if (home != null) BaseLoader.get().setRecent(home.getKey(), home.getApi(), home.getJar());
         RuleConfig.get().invalidate();
-        if (untold.get() != null) Task.submit(this::catchUp);
+        // Called off by the switch while it was still being fetched, it would leave the app without any.
+        if (config != null && !config.isEmpty()) startIfNeeded();
+        Config held = config;
+        String jar = spider;
+        if (untold.get() != null || !TextUtils.isEmpty(jar)) Task.submit(() -> catchUp(held, jar));
     }
 
-    /** Its load ended while the other one was in use: the live and wallpaper side and its place as the newest were left out. */
-    private void catchUp() {
-        if (!isCurrent()) return;
-        tell();
-        getConfig().update();
+    /**
+     * What was left out while the other one was in use: the live and wallpaper side and its place as the newest, when its
+     * load ended meanwhile, and its plugin package, when the switch had the plugins made anew.
+     */
+    private void catchUp(Config held, String jar) {
+        // Another load on this instance since (a cast): its configuration has not shown yet that it loads.
+        if (!isCurrent() || config != held) return;
+        if (tell()) held.update();
+        if (TextUtils.isEmpty(jar)) return;
+        try {
+            BaseLoader.get().parseJar(jar, this::isCurrent, true);
+        } catch (RuntimeException ignored) {
+            // Its sources ask for it again.
+        }
     }
 
     @Override
@@ -186,11 +194,6 @@ public class VodConfig extends BaseConfig {
     /** This is the configuration in use, and no other load has been started on it since that one. */
     public boolean isOn(int load) {
         return isCurrent() && getLoad() == load;
-    }
-
-    private void releasePlugins() {
-        BaseLoader plugins = pluginsBefore.getAndSet(null);
-        if (plugins != null) plugins.clear();
     }
 
     public VodConfig init() {
@@ -217,7 +220,6 @@ public class VodConfig extends BaseConfig {
         parses = null;
         spider = null;
         untold.set(null);
-        releasePlugins();
         BaseLoader.get().clear();
         RuleConfig.get().invalidate();
         return this;
@@ -281,7 +283,6 @@ public class VodConfig extends BaseConfig {
         try {
             loadGuarded(config);
             StartupGuard.loaded();
-            releasePlugins();
             trace.ended("ok", "from=" + (startedSaved ? "saved" : fetchFailure == null ? "network" : "kept"));
         } catch (Throwable e) {
             StartupGuard.failed();
@@ -457,9 +458,10 @@ public class VodConfig extends BaseConfig {
     }
 
     /** The live and wallpaper side are the whole app's: only the configuration in use sets them. */
-    private void tell() {
+    private boolean tell() {
         Runnable shared = untold.getAndSet(null);
         if (shared != null) shared.run();
+        return shared != null;
     }
 
     private void initLive(Config config, JsonObject object) {
@@ -570,7 +572,10 @@ public class VodConfig extends BaseConfig {
     }
 
     public ConfigFacts getFacts() {
-        return facts;
+        ConfigFacts held = facts;
+        String jar = spider;
+        // Its package can have come later than the configuration, with the first source that asked for it again.
+        return held == null || !held.plugin().isEmpty() || TextUtils.isEmpty(jar) ? held : held.plugin(BaseLoader.get().loadedHash(jar));
     }
 
     public List<Site> getSites() {

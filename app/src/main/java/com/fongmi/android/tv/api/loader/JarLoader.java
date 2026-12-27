@@ -63,7 +63,6 @@ public class JarLoader {
      * aggregate searches do not repeatedly initialize the same broken source.
      */
     private final ConcurrentHashMap<String, String> deterministicFailures;
-    private final ConcurrentHashMap<String, Object> locks;
     private final JarFailures jarFailures = new JarFailures();
     // The package behind each loader, its hash (of the file as it was loaded),
     // the packages that have given at least one source class, and classes found missing before that.
@@ -73,8 +72,10 @@ public class JarLoader {
     // Sources (package + key + api + ext) whose own class was not in the package, in this process.
     private final Set<String> missingHere = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String, Set<String>> unproven = new ConcurrentHashMap<>();
-    // Not emptied by clear(), and one for all loaders (BaseLoader.renew): a packed package stays loaded in the process.
+    // Not emptied by clear(), and one for all loaders (BaseLoader.renew): a packed package stays loaded in the process,
+    // and a package under way in the loader before must be neither fetched nor started a second time beside it.
     private static final PackedLoaders<DexClassLoader> packed = new PackedLoaders<>();
+    private static final ConcurrentHashMap<String, Object> locks = new ConcurrentHashMap<>();
     private volatile String recent;
     private volatile String main;
 
@@ -214,7 +215,6 @@ public class JarLoader {
         methods = new ConcurrentHashMap<>();
         spiders = new ConcurrentHashMap<>();
         deterministicFailures = new ConcurrentHashMap<>();
-        locks = new ConcurrentHashMap<>();
     }
 
     public void clear() {
@@ -224,7 +224,6 @@ public class JarLoader {
         spiders.clear();
         deterministicFailures.clear();
         missingHere.clear();
-        locks.clear();
         jarFailures.clear();
         files.clear();
         hashes.clear();
@@ -270,10 +269,12 @@ public class JarLoader {
         boolean isPacked = isPacked(loader);
         invokeInit(loader, pack);
         long ms = android.os.SystemClock.elapsedRealtime() - started;
-        checkCancellation();
         PluginPackage.Inner inner = PluginPackage.inner(loader, DexClassLoader.class);
         describe(key, file, pack, isPacked, inner, ms);
         Log.d("PluginNotice", PluginNoticeCompatibility.install(inner.loader()).name());
+        // Its native side has started, whatever becomes of this load: called off here it would be started twice.
+        if (isPacked) packed.add(path, sha, loader);
+        checkCancellation();
         invokeProxy(key, loader);
         checkCancellation();
         files.put(key, file);
@@ -281,7 +282,6 @@ public class JarLoader {
         if (sha == null) hashes.remove(key);
         else hashes.put(key, sha);
         loaders.put(key, loader);
-        if (isPacked) packed.add(path, sha, loader);
     }
 
     /** One line for each package file this process loads, whatever its address. */

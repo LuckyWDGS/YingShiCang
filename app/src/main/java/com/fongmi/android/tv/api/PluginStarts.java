@@ -50,7 +50,22 @@ final class PluginStarts {
     private static final class Start<T> {
         Future<T> running;
         int askers;
-        boolean begun, permit;
+        boolean begun, permit, ahead;
+    }
+
+    /**
+     * Started before anyone needs it, while the word is still being typed; ends when the start does. It waits for a turn
+     * like the others, but a search does not wait for it: started ahead, four slow plugins had all the turns when the
+     * search came, and its own sources ran out of time (2026-12-26, found in review).
+     */
+    <T> void ahead(Object plugin, Callable<T> start) throws InterruptedException, ExecutionException {
+        Future<?> running;
+        synchronized (this) {
+            Start<?> under = starts.get(plugin);
+            if (under != null && !under.running.isDone()) return;
+            running = submit(plugin, start, true).running;
+        }
+        running.get();
     }
 
     /** plugin: what tells it from the others. */
@@ -77,20 +92,24 @@ final class PluginStarts {
         Start<T> asked = (Start<T>) starts.get(plugin);
         // Over and still here: it was cut short in the queue without having been left (the limit of the start before it on
         // that thread came late). Kept, it would answer for its plugin until the next load of the configuration.
-        if (asked == null || asked.running.isDone()) {
-            Start<T> fresh = new Start<>();
-            fresh.running = workers.submit(() -> run(plugin, fresh, start));
-            starts.put(plugin, fresh);
-            asked = fresh;
-        }
+        if (asked == null || asked.running.isDone()) asked = submit(plugin, start, false);
         asked.askers++;
+        for (Start<?> other : starts.values()) if (extra < spare && other.permit && other.askers == 0 && !overdue.contains(other)) goOnWithout(other);
         return asked;
+    }
+
+    private <T> Start<T> submit(Object plugin, Callable<T> start, boolean ahead) {
+        Start<T> fresh = new Start<>();
+        fresh.ahead = ahead;
+        fresh.running = workers.submit(() -> run(plugin, fresh, start));
+        starts.put(plugin, fresh);
+        return fresh;
     }
 
     private synchronized void leave(Object plugin, Start<?> asked) {
         asked.askers--;
         if (!asked.begun) {
-            if (asked.askers > 0) return;
+            if (asked.askers > 0 || asked.ahead) return;
             starts.remove(plugin, asked);
             // Only its wait for a turn is interrupted: under this lock it cannot begin meanwhile.
             asked.running.cancel(true);
@@ -107,7 +126,12 @@ final class PluginStarts {
     }
 
     private <T> T run(Object plugin, Start<T> asked, Callable<T> start) throws Exception {
-        permits.acquire();
+        try {
+            permits.acquire();
+        } catch (InterruptedException cut) {
+            forget(plugin, asked);
+            throw cut;
+        }
         if (!begin(asked)) {
             permits.release();
             throw new CancellationException("Search cancelled");
@@ -120,7 +144,11 @@ final class PluginStarts {
     }
 
     private synchronized boolean begin(Start<?> asked) {
-        return asked.begun = asked.permit = asked.askers > 0;
+        return asked.begun = asked.permit = asked.askers > 0 || asked.ahead;
+    }
+
+    private synchronized void forget(Object plugin, Start<?> asked) {
+        starts.remove(plugin, asked);
     }
 
     private synchronized void ended(Object plugin, Start<?> start) {

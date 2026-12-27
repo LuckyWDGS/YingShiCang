@@ -61,7 +61,7 @@ abstract class BaseConfig {
         return isLoaded() && (loading == null || loading.isDone());
     }
 
-    private synchronized void startIfNeeded() {
+    protected synchronized void startIfNeeded() {
         if (isLoaded() || (future != null && !future.isDone())) return;
         if (config == null) config = defaultConfig();
         onDemand();

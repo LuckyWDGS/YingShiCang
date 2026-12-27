@@ -118,12 +118,22 @@ public class SourceBenchTest {
     public void aSourceIsLostUntilItAnswers() {
         SourceBench bench = bench();
         assertFalse(bench.wasLost("a"));
-        bench.lost(List.of("a", "b"));
+        bench.lost(List.of("a", "b"), List.of("a", "b"));
         assertTrue(bench.wasLost("a"));
         bench.answered("a");
         assertFalse(bench.wasLost("a"));
         assertTrue(bench.wasLost("b"));
         assertFalse("in memory only", bench().wasLost("b"));
+    }
+
+    /** Reached again, though what it said was of no use: the next time it is cut off is a new one. */
+    @Test
+    public void aSourceThatFailsInAnotherWayIsNoLongerLost() {
+        SourceBench bench = bench();
+        bench.lost(List.of("a", "b"), List.of("a", "b"));
+        bench.lost(List.of("b"), List.of("a", "b"));
+        assertFalse(bench.wasLost("a"));
+        assertTrue(bench.wasLost("b"));
     }
 
     @Test

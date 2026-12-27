@@ -172,7 +172,7 @@ public class SiteApi {
         if (site == null || !isSpider(site) || site.cachedSpider() != null) return;
         SEARCH_WARMUP.execute(() -> {
             if (revision != VodConfig.getDiscoveryRevision() || site.cachedSpider() != null || site.knownMissing()) return;
-            try { withPermit(CRAWLER_INIT_GATE, site::spider); }
+            try { SEARCH_STARTS.ahead(plugin(site), site::spider); }
             catch (Throwable ignored) { /* The search reports its own failure. */ }
         });
     }
@@ -183,8 +183,8 @@ public class SiteApi {
     private static final long PLUGIN_START_MS = 30_000;
 
     private static PluginStarts searchStarts() {
-        // One for each source searched at once, and for the starts that go on without one.
-        int threads = com.fongmi.android.tv.utils.Task.SEARCH_CRAWLER_PARALLELISM + CRAWLER_STARTS;
+        // One for each source searched at once, for the starts that go on without one and for those ahead (SEARCH_WARMUP).
+        int threads = com.fongmi.android.tv.utils.Task.SEARCH_CRAWLER_PARALLELISM + 2 * CRAWLER_STARTS;
         java.util.concurrent.ThreadPoolExecutor workers = new java.util.concurrent.ThreadPoolExecutor(threads, threads, 30, TimeUnit.SECONDS,
                 new java.util.concurrent.LinkedBlockingQueue<>(), com.fongmi.android.tv.utils.BackgroundThreads.factory("search-start"));
         workers.allowCoreThreadTimeOut(true);
@@ -194,9 +194,12 @@ public class SiteApi {
     private static Spider searchSpider(Site site, SearchRequestScope scope) throws Exception {
         Spider cached = site.cachedSpider();
         if (cached != null) return cached;
-        // The loader keeps a plugin by the same four, until the configuration is loaded anew.
-        List<Object> plugin = List.of(VodConfig.getDiscoveryRevision(), site.getKey(), site.getApi(), site.getExt(), site.getJar());
-        return SEARCH_STARTS.start(plugin, scope.remainingMillis(), site::spider);
+        return SEARCH_STARTS.start(plugin(site), scope.remainingMillis(), site::spider);
+    }
+
+    /** The loader keeps a plugin by the same four, until the configuration is loaded anew. */
+    private static List<Object> plugin(Site site) {
+        return List.of(VodConfig.getDiscoveryRevision(), site.getKey(), site.getApi(), site.getExt(), site.getJar());
     }
 
     /**

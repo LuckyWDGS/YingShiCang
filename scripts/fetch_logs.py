@@ -261,8 +261,8 @@ def read_json(store, key):
 
 def describe(info):
     device = (info or {}).get("device") or {}
-    model = " ".join(part for part in (device.get("brand"), device.get("model")) if part) or "?"
-    return model, device.get("android", "?"), device.get("app", "")
+    model = " ".join(str(part) for part in (device.get("brand"), device.get("model")) if part) or "?"
+    return printable(model), printable(device.get("android", "?")), printable(device.get("app", ""))
 
 
 def show(rows):
@@ -274,7 +274,7 @@ def show(rows):
         model, android, app = describe(row["info"])
         when = datetime.datetime.fromtimestamp(row["modified"]).strftime("%Y-%m-%d %H:%M:%S")
         route = ((row["info"] or {}).get("device") or {}).get("upload") or {}
-        fell = f"  （R2 失败：{route.get('why', '?')}）" if route.get("from") == "r2" else ""
+        fell = f"  （R2 失败：{printable(route.get('why', '?'))}）" if route.get("from") == "r2" else ""
         fell += "  有配置地址" if route.get("address") == "attached" else ""
         print(f"{when}  {row['store'].label:<3}  {row['device']:<9}  {model}  Android {android}  App {app or row['version']}"
               f"  {row['size'] / 1024:.0f} KB  报告 {row['batch']}{fell}")
@@ -410,6 +410,8 @@ def users_of(rows, wanted, read):
     for row in rows:
         config = ((read(row) or {}).get("device") or {}).get("config")
         if not isinstance(config, dict):
+            # What an earlier upload said is not what is in use now.
+            newest.setdefault(row["device"], "untold")
             continue
         newest.setdefault(row["device"], state(config))
         if (config.get("cfg") == wanted or told(config, "load", "before")) and row["device"] not in found:
@@ -417,7 +419,7 @@ def users_of(rows, wanted, read):
     return found
 
 
-STATES = {"held": "最近一次上传还在用", "tried": "最近一次加载的是它，没有载入成功", "other": "最近一次上传没有在用"}
+STATES = {"untold": "最近一次上传没有写配置", "held": "最近一次上传还在用", "tried": "最近一次加载的是它，没有载入成功", "other": "最近一次上传没有在用"}
 
 
 def print_users(found, wanted):
@@ -483,7 +485,7 @@ def routes(rows, profile_of, since):
                 private.add(row["device"])
                 continue
             entry = devices.setdefault(row["device"], {"r2": 0, "fallback": {}, "info": None})
-            why = route.get("why", "?")
+            why = printable(route.get("why", "?"))
             entry["fallback"][why] = entry["fallback"].get(why, 0) + 1
             entry["info"] = entry["info"] or info
         else:
@@ -622,7 +624,7 @@ def main():
             if profiles:
                 profile = max(profiles, key=lambda item: item.get("uploadedAt", ""))
                 model, android, app = describe(profile)
-                print(f"设备 {device_id}：{model}，Android {android}，App {app}，最近上传 {profile.get('uploadedAt', '?')}")
+                print(f"设备 {device_id}：{model}，Android {android}，App {app}，最近上传 {plain(profile.get('uploadedAt', '?'))}")
             rows = uploads(stores, f"logs/{device_id}/")[:args.n]
         else:
             rows = [row for row in uploads(stores) if row["batch"] == args.report_id.lower()]

@@ -75,7 +75,8 @@ class VodFallbackPolicy {
 
     /** For a page made anew over the kept state (the font size changed): the page before it has taken these from the queue. */
     void showSources() {
-        if (state.hasSources()) host.renderSources(state.getSources());
+        // Those of another configuration cannot be opened in this one: a key can stand for another source there.
+        if (state.hasSources() && !(state.isSearchOutdated() && isSearchReplaced())) host.renderSources(state.getSources());
     }
 
     /**

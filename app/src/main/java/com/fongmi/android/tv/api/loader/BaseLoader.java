@@ -36,17 +36,15 @@ public class BaseLoader {
         return Loader.INSTANCE;
     }
 
-    /** From here on every plugin is made anew. Hands over the ones there are, to be put back (restore) or let go (clear). */
-    public static synchronized BaseLoader renew() {
+    /**
+     * From here on every plugin is made anew, and those there are end at once. They are not kept for a load that may
+     * fail: an old plugin would then be ended while the new one of the same packed package, which shares its classes,
+     * is already in use.
+     */
+    public static synchronized void renew() {
         BaseLoader before = Loader.INSTANCE;
         Loader.INSTANCE = new BaseLoader();
-        return before;
-    }
-
-    public static synchronized void restore(BaseLoader before) {
-        BaseLoader dropped = Loader.INSTANCE;
-        Loader.INSTANCE = before;
-        dropped.clear();
+        before.clear();
     }
 
     private static boolean isJs(String api) {

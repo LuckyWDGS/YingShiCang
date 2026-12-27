@@ -58,6 +58,21 @@ public final class SourceManager {
     public static void activate(Config item, Callback callback) { activate(item, false, callback); }
     /** For 手动配置地址, which is also how the configuration in use is loaded again: its plugins are made anew. */
     public static void reload(Config item, Callback callback) { activate(item, true, callback); }
+    /**
+     * For what brings its own configuration, a cast or a phone's history: the one in use stays when that one does not
+     * load. While a switch is under way it takes that one's place, as before.
+     */
+    public static void open(Config item, Callback callback) {
+        if (!busy()) { activate(item, callback); return; }
+        VodConfig here = VodConfig.get();
+        VodConfig.load(item, new Callback() {
+            @Override public void start() { callback.start(); }
+            // Not once the user has gone on to another one: the phone's records would be written into that one's.
+            @Override public void success() { if (VodConfig.get() == here) callback.success(); }
+            @Override public void error() { callback.error(); }
+            @Override public void error(String message) { callback.error(message); }
+        });
+    }
     private static void activate(Config item, boolean fresh, Callback callback) {
         Switch last = switching.get(), mine = new Switch();
         if (last != null && last.running() || !switching.compareAndSet(last, mine)) { callback.error("正在切换线路，请稍候"); return; }

@@ -180,7 +180,8 @@ public class ConfigDialog extends BaseAlertDialog {
 
     private void setConfig(Uri uri) {
         if (!isAdded()) return;
-        ((ConfigListener) requireActivity()).setConfig(Config.find(UrlUtil.toLocalUrl(uri), type));
+        String file = UrlUtil.toLocalUrl(uri);
+        ((ConfigListener) requireActivity()).setConfig(edit && type == 0 ? Config.moved(url, file, type) : Config.find(file, type));
         dismiss();
     }
 }

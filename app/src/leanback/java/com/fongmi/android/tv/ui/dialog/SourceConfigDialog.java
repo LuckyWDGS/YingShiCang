@@ -17,6 +17,7 @@ import com.fongmi.android.tv.source.CatalogStore;
 import com.fongmi.android.tv.source.SourceManager;
 import com.fongmi.android.tv.utils.QRCode;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.event.ConfigEvent;
 import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
@@ -24,7 +25,7 @@ import org.greenrobot.eventbus.ThreadMode;
 /** Compact add surface: a newly added line becomes active right away; Lines still switches between saved ones. */
 public class SourceConfigDialog extends DialogFragment {
     private DialogSourceConfigBinding binding;
-    private boolean saving;
+    private boolean saving, switching;
     private String shownAddress;
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable refreshAddress = new Runnable() {
@@ -77,16 +78,17 @@ public class SourceConfigDialog extends DialogFragment {
         if (!isAdded() || binding == null) { saving = false; return; }
         if (item.getUrl().equals(VodConfig.getUrl())) { saving = false; status("正在使用「" + item.getDesc() + "」",false); idle(); closeSoon(); return; }
         status("已添加，正在切换到「" + item.getDesc() + "」…",false);
+        switching = true;
         SourceManager.activate(item,new Callback(){
             @Override public void success(){
-                saving = false;
+                saving = switching = false;
                 if(!isAdded()) return;
                 boolean catalog = CatalogStore.contains(item.getUrl());
                 status(catalog ? "已导入「"+item.getDesc()+"」，正在使用「"+VodConfig.getDesc()+"」，可在「线路」里换" : "已切换至「"+VodConfig.getDesc()+"」",false);
                 idle(); closeSoon();
             }
             @Override public void error(String message){
-                saving = false;
+                saving = switching = false;
                 if(!isAdded()) return;
                 // A catalog's first line failed (#57: try one, then let the user pick): its lines are shown.
                 if (CatalogStore.contains(item.getUrl())) {
@@ -110,6 +112,12 @@ public class SourceConfigDialog extends DialogFragment {
         if (binding == null) return;
         binding.status.setTextColor(error ? 0xFFF2B4AE : ResUtil.getColor(com.fongmi.android.tv.R.color.tv_theme_text_secondary));
         binding.status.setText(text);
+    }
+    /** A cast or a phone's history took the switch's place: that one no longer answers. */
+    @Subscribe(threadMode=ThreadMode.MAIN) public void onLoaded(ConfigEvent event) {
+        if (!switching || event.type() != ConfigEvent.Type.COMMON || SourceManager.busy()) return;
+        saving = switching = false;
+        status("已添加，切换没有完成，已改为加载其他配置",false); idle();
     }
     @Subscribe(threadMode=ThreadMode.MAIN) public void onSourceSaved(SourceManager.Saved event) {
         // This dialog reports its own save+switch progress. A line added elsewhere (the LAN page reached

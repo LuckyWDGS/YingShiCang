@@ -581,6 +581,41 @@ public class ViewModelSearchRunnerTest {
         } finally { runner.stop(); workers.shutdownNow(); timer.shutdownNow(); }
     }
 
+    /** A start that was called off, a Python source's for one, says nothing about the source. */
+    @Test public void whatWasCalledOffIsNoFailureOfTheSource() throws Exception {
+        var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
+        var timer = Executors.newScheduledThreadPool(1);
+        var bench = new com.fongmi.android.tv.resource.SourceBench();
+        var runner = new ViewModelSearchRunner(workers, workers, timer, 2000, 1, 1, bench);
+        Site good = named("good"), off = named("off");
+        try {
+            for (int i = 0; i < 4; i++) search(runner, java.util.List.of(good, off), 1, (site, query) -> () -> {
+                if (site == good) return result("hit");
+                throw new IllegalStateException("not started", new java.util.concurrent.CancellationException());
+            });
+            assertFalse(bench.resting(com.fongmi.android.tv.resource.SourceIdentity.of("", off)));
+        } finally { runner.stop(); workers.shutdownNow(); timer.shutdownNow(); }
+    }
+
+    /** Lost once, reached again since, and cut off with the others now: that is the line. */
+    @Test public void aSourceReachedSinceSpeaksForTheLineAgain() throws Exception {
+        var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
+        var timer = Executors.newScheduledThreadPool(1);
+        var bench = new com.fongmi.android.tv.resource.SourceBench();
+        var runner = new ViewModelSearchRunner(workers, workers, timer, 2000, 1, 1, bench);
+        Site good = named("good");
+        var weak = java.util.List.of(named("a"), named("b"), named("c"));
+        var all = new ArrayList<Site>(weak); all.add(good);
+        try {
+            for (boolean broken : new boolean[]{true, false, false, true}) search(runner, all, 1, (site, query) -> () -> {
+                if (site == good) return result("hit");
+                if (broken) throw new java.net.UnknownHostException("no line");
+                throw new java.io.IOException("source refused");
+            });
+            for (Site site : weak) assertFalse(bench.resting(com.fongmi.android.tv.resource.SourceIdentity.of("", site)));
+        } finally { runner.stop(); workers.shutdownNow(); timer.shutdownNow(); }
+    }
+
     /** A search left early counts its failures too, as it did when they were counted one by one. */
     @Test public void aSearchLeftEarlyStillCountsWhatFailed() throws Exception {
         var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());

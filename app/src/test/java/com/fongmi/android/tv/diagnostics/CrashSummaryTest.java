@@ -51,6 +51,27 @@ public class CrashSummaryTest {
         assertTrue(DiagnosticLog.crashSummary(new SecurityException("Permission Denial: dat=content://media/片名 cmp=a.b/.C")).startsWith("java.lang.SecurityException: Permission Denial: dat=[url] cmp=a.b/.C at "));
     }
 
+    private static <T extends Throwable> T thrownIn(String name, T error) {
+        error.setStackTrace(new StackTraceElement[]{new StackTraceElement(name, "homeContent", "SourceFile", 12), new StackTraceElement("java.lang.Thread", "run", "Thread.java", 1012)});
+        return error;
+    }
+
+    /** A plugin's own words in the runtime's type, and the runtime's words about the plugin's code. */
+    @Test
+    public void whatAPluginThrowsItselfStaysOut() {
+        String plugin = "com.qa.spider.Titles";
+        for (Throwable error : new Throwable[]{new IllegalStateException("Dune /sdcard/Movies/Dune.mkv"), new SecurityException("Dune"), new NullPointerException("Dune")}) {
+            String summary = DiagnosticLog.crashSummary(thrownIn(plugin, error));
+            assertTrue(summary, summary.startsWith(error.getClass().getName() + " at " + plugin));
+            assertFalse(summary, summary.contains("Dune"));
+            assertFalse(DiagnosticLog.crashSummary(new IllegalStateException(error)).contains("Dune"));
+        }
+        for (Throwable error : new Throwable[]{new NullPointerException("Attempt to invoke virtual method 'int a.b.c()' on a null object reference"), new ClassCastException("a.b cannot be cast to a.c"),
+                new ArrayIndexOutOfBoundsException("length=3; index=3"), new IndexOutOfBoundsException("Index: 5, Size: 0"), new StringIndexOutOfBoundsException("begin 0, end -1, length 4"), new NoSuchMethodError("No virtual method a()")})
+            assertTrue(DiagnosticLog.crashSummary(thrownIn(plugin, error)).contains(error.getMessage()));
+        assertTrue(DiagnosticLog.crashSummary(thrownIn("android.app.ContextImpl", new IllegalStateException("Not allowed to start service"))).contains("Not allowed to start service"));
+    }
+
     /** Gson says what it was given, all of it, in the runtime's own type. */
     @Test
     public void theValueGsonWasGivenStaysOut() {

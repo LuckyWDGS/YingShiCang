@@ -130,8 +130,9 @@ public final class SourceBench {
         if (entries.remove(id) != null) save();
     }
 
-    /** Cut off or refused in a round in which another source answered. */
-    public synchronized void lost(Collection<String> ids) {
+    /** ids: cut off or refused in a round in which another source answered; failed: all that failed in it, some in another way. */
+    public synchronized void lost(Collection<String> ids, Collection<String> failed) {
+        lost.removeAll(failed);
         lost.addAll(ids);
     }
 

@@ -130,14 +130,24 @@ public final class DiagnosticLog {
         return name.matches("(java|android|dalvik|libcore)\\..*") && TOLD.stream().anyMatch(type -> type.isInstance(error));
     }
 
+    /** What the runtime says of code that went wrong begins like this, whoever's code it is. */
+    private static final java.util.regex.Pattern OF_CODE = java.util.regex.Pattern.compile("Attempt to |length=|(?i:index)[ :]|begin |start |\\S+ cannot be cast to |divide by zero|No (virtual|static|direct|interface|instance|field)|"
+            + "Failed resolution|Didn't find class|dlopen |pthread_create|stack size|Rejecting class|Expected |-?\\d+$");
+
+    /** Thrown by a plugin in words of its own, although the type is the runtime's: IllegalStateException("Some Title"). */
+    private static boolean ofPlugin(Throwable error) {
+        StackTraceElement[] frames = error.getStackTrace();
+        return frames.length > 0 && PluginCrashGuard.isPluginClass(frames[0].getClassName()) && !OF_CODE.matcher(error.getMessage()).lookingAt();
+    }
+
     /** The message, when it names code; "" otherwise. One made from its cause (new IllegalStateException(error)) repeats that one's words. */
     private static String words(Throwable error) {
         String message = error.getMessage();
-        if (message == null || !told(error)) return "";
+        if (message == null || !told(error) || ofPlugin(error)) return "";
         Throwable cause = error.getCause();
         for (int depth = 0; cause != null && depth < 8; depth++, cause = cause.getCause()) {
             String inner = cause.getMessage();
-            if (inner != null && !inner.isEmpty() && !told(cause) && message.contains(inner)) return "";
+            if (inner != null && !inner.isEmpty() && (!told(cause) || ofPlugin(cause)) && message.contains(inner)) return "";
         }
         // Gson writes the value it was given behind its own words: IllegalStateException: Not a JSON Object: "…"
         String text = message.replaceFirst("(?s)(Not a JSON \\w+):.*", "$1").replaceAll("[A-Za-z][A-Za-z0-9+.-]*://\\S+", "[url]");

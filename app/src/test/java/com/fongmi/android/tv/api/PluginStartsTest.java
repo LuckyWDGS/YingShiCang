@@ -254,4 +254,50 @@ public class PluginStartsTest {
         }
         assertAllBack(1, permits);
     }
+
+    /** Four slow plugins started while the word was typed: the search's own sources begin at once. */
+    @Test
+    public void aSearchDoesNotWaitForWhatWasStartedAheadOfIt() throws Exception {
+        Semaphore permits = new Semaphore(2, true);
+        PluginStarts starts = starts(permits, 2);
+        Slow[] slow = {new Slow(), new Slow()};
+        for (Slow plugin : slow) { workers.submit(() -> { starts.ahead(plugin, plugin); return null; }); plugin.awaitBegun(); }
+        assertEquals("own", starts.start("own", 2_000, () -> "own"));
+        for (Slow plugin : slow) {
+            plugin.end();
+            assertFalse(plugin.interrupted.get());
+        }
+        assertAllBack(2, permits);
+    }
+
+    /** A plugin the search needs and that was started ahead is started once, and is not given up with the search. */
+    @Test
+    public void aStartAheadIsSharedWithTheSearch() throws Exception {
+        Semaphore permits = new Semaphore(1, true);
+        PluginStarts starts = starts(permits, 1);
+        Slow slow = new Slow();
+        workers.submit(() -> { starts.ahead("a", slow); return null; });
+        slow.awaitBegun();
+        outOfTime(starts, "a", slow);
+        slow.end();
+        assertEquals(1, slow.times.get());
+        assertAllBack(1, permits);
+    }
+
+    /** One waiting for its turn keeps its place when a search that wanted it too has gone. */
+    @Test
+    public void aStartAheadStillInTheQueueStaysThere() throws Exception {
+        Semaphore permits = new Semaphore(1, true);
+        PluginStarts starts = starts(permits, 0);
+        Slow first = new Slow(), ahead = new Slow();
+        leftUnderWay(starts, "first", first);
+        Future<?> waiting = workers.submit(() -> { starts.ahead("ahead", ahead); return null; });
+        for (int i = 0; i < 100 && permits.getQueueLength() == 0; i++) Thread.sleep(10);
+        outOfTime(starts, "ahead", ahead);
+        first.end();
+        ahead.awaitBegun();
+        ahead.end();
+        waiting.get(2, TimeUnit.SECONDS);
+        assertAllBack(1, permits);
+    }
 }

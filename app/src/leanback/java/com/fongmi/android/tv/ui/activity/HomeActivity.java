@@ -524,18 +524,19 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
     private void askClearHistory() {
         // That of the cards on screen: a configuration that is just being loaded is not it.
         int cid = mAdapter.size() > 1 && mAdapter.get(1) instanceof History item ? item.getCid() : VodConfig.getCid();
+        long revision = VodConfig.getDiscoveryRevision();
         android.widget.Button cancel = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("清空全部观看历史？")
                 .setMessage("当前配置的观看记录和进度都会删除，不能撤回。只删一部的话，选中它按确认键。")
-                .setNegativeButton("取消", null).setPositiveButton("清空", (d, w) -> clearHistory(cid))
+                .setNegativeButton("取消", null).setPositiveButton("清空", (d, w) -> clearHistory(cid, revision))
                 .show().getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
         // Opened by a finger's long press, the remote's next key has to find it (as in RestoreDialog).
         cancel.setFocusableInTouchMode(true);
         cancel.requestFocus();
     }
 
-    private void clearHistory(int cid) {
-        // Another configuration since the question: its history is not the one that was asked about.
-        if (cid != VodConfig.getCid()) {
+    private void clearHistory(int cid, long revision) {
+        // Another configuration since the question, or this one again with what a phone sent along: not what was asked about.
+        if (cid != VodConfig.getCid() || revision != VodConfig.getDiscoveryRevision()) {
             if (mPresenter.isDelete()) setHistoryDelete(false);
             getHistory();
             return;
@@ -619,7 +620,7 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         if (VodConfig.get().getConfig().equals(event.config())) {
             VideoActivity.cast(this, event.history());
         } else {
-            VodConfig.load(event.config(), getCallback(event));
+            com.fongmi.android.tv.source.SourceManager.open(event.config(), getCallback(event));
         }
     }
 

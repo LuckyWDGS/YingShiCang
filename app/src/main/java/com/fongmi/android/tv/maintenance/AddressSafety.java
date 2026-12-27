@@ -29,17 +29,17 @@ public final class AddressSafety {
     /** A path that has one of these names whose it is, or is followed by what must not be passed on. */
     private static final Set<String> PRIVATE = Set.of("token", "tokens", "key", "keys", "apikey", "auth", "oauth", "sign", "signature", "sig",
             "user", "users", "uid", "uuid", "account", "accounts", "member", "members", "vip", "subscribe", "subscription", "sub", "password",
-            "passwd", "pass", "pwd", "pw", "pin", "code", "secret", "secrets", "private", "personal", "login", "session", "cookie", "ticket", "share",
+            "passwd", "pass", "pwd", "pswd", "psw", "pw", "pin", "redeem", "coupon", "code", "secret", "secrets", "private", "personal", "login", "session", "cookie", "ticket", "share",
             "access", "bearer", "credential", "credentials", "jwt", "cdk", "cdkey", "license", "licence", "activation", "activate", "invite", "invitation", "card",
             "authorization", "authkey", "authcode", "passkey", "passcode", "appkey", "username", "userid", "invitecode",
-            "kami", "mima", "dingyue", "huiyuan", "yonghu", "zhanghao", "zhanghu", "kouling", "miyao", "shouquan", "jihuo", "jihuoma", "yaoqingma", "fufei", "zhuanshu");
+            "kami", "mima", "tiquma", "fangwenma", "duihuanma", "yanzhengma", "dingyue", "huiyuan", "yonghu", "zhanghao", "zhanghu", "kouling", "miyao", "shouquan", "jihuo", "jihuoma", "yaoqingma", "fufei", "zhuanshu");
     /** And these also in the middle of a word: mytoken, usersecret. */
     private static final List<String> PRIVATE_PARTS = List.of("token", "secret", "passw", "apikey", "subscri", "accesskey", "credential", "cdkey", "licens", "licenc",
             "activation", "dingyue", "huiyuan", "yonghu");
     /** The simplified and the traditional forms. */
     private static final List<String> PRIVATE_HAN = List.of("口令", "密码", "密碼", "密钥", "密鑰", "秘钥", "秘鑰", "私钥", "私鑰", "密匙", "金钥", "金鑰", "令牌", "卡密", "凭证", "憑證",
             "会员", "會員", "私人", "私有", "个人", "個人", "专属", "專屬", "付费", "付費", "账号", "帐号", "賬號", "帳號", "账户", "帐户", "賬戶", "帳戶", "用户", "用戶",
-            "订阅", "訂閱", "授权", "授權", "激活", "注册码", "註冊碼", "注冊碼", "验证码", "驗證碼", "邀请", "邀請");
+            "订阅", "訂閱", "授权", "授權", "激活", "注册码", "註冊碼", "注冊碼", "验证码", "驗證碼", "邀请", "邀請", "提取码", "提取碼", "访问码", "訪問碼", "兑换码", "兌換碼", "暗号", "暗號");
     /** Parameters that choose a version or a form; anything else, however short, may be a key (k, code, pin, sig …). */
     private static final Set<String> PARAMETERS = Set.of("v", "ver", "version", "type", "format", "raw", "ref", "ref_type", "inline", "lang", "charset");
     /** The values such a parameter has; eight letters nobody can read are a key under any name (v=kqxzwvbn). */
@@ -49,7 +49,7 @@ public final class AddressSafety {
     private static final Set<String> LOCAL = Set.of("local", "localhost", "localdomain", "lan", "internal", "intranet", "corp", "home", "arpa",
             "private", "test", "invalid", "example", "onion", "router", "repeater", "nas", "wifi", "hotspot", "cpe", "cmcc", "ip");
     /** Names a router answers itself: its own page, or a machine behind it. */
-    private static final List<String> ROUTERS = List.of("fritz.box", "myfritz.box", "easy.box", "o2.box", "routerlogin.net", "routerlogin.com", "orbilogin.net", "orbilogin.com",
+    private static final List<String> ROUTERS = List.of("fritz.box", "myfritz.box", "keenetic.net", "easy.box", "o2.box", "routerlogin.net", "routerlogin.com", "orbilogin.net", "orbilogin.com",
             "mywifiext.net", "tplinkwifi.net", "tplinklogin.net", "tplinkrepeater.net", "tplinkmodem.net", "tplogin.cn", "melogin.cn", "falogin.cn", "tendawifi.com", "miwifi.com", "hiwifi.com",
             "asusrouter.com", "router.asus.com", "repeater.asus.com", "linksyssmartwifi.com", "phicomm.me", "p.to", "luyou.360.cn", "hi.link");
     /** A label that says the machine stands at home, whoever owns the name; the last ones are services with many endings. */
@@ -218,8 +218,12 @@ public final class AddressSafety {
     private static String inside(String segment) {
         String name = segment.toLowerCase(Locale.ROOT).replaceFirst(":\\d{1,5}$", "").replaceFirst("\\.+$", "");
         if (name.matches("\\d{1,3}(\\.\\d{1,3}){3}")) return "ip";
-        // home.json is a file, not a machine at home; box.duckdns.org.json is named after one.
-        if (extension(name)) return dynamic(name.substring(0, name.lastIndexOf('.'))) ? "dynamic" : "";
+        if (name.equals("localhost")) return "lan";
+        // home.json and nas.tv.json are files, not machines at home; box.duckdns.org.json is named after one.
+        if (extension(name)) {
+            String bare = name.substring(0, name.lastIndexOf('.'));
+            return dynamic(bare) || bare.split("\\.").length > 2 && where(bare).equals("dynamic") ? "dynamic" : "";
+        }
         if (name.indexOf('.') < 0) return "";
         String where = where(name);
         return where.equals("lan") || where.equals("dynamic") ? where : "";
@@ -257,7 +261,8 @@ public final class AddressSafety {
         if (digits(segment) > 4 || switches(segment.replaceAll("[^A-Za-z0-9]", "")) > 3) return false;
         for (String part : segment.split("[^A-Za-z0-9]+")) {
             if (part.isEmpty() || WORDS.contains(part.toLowerCase(Locale.ROOT))) continue;
-            // Numbered or run together they are the same words: user12, vip8, myToken, mytoken.
+            // Numbered, run together or in odd letters they are the same words: user12, vip8, myToken, mytoken, beArer.
+            if (PRIVATE.contains(part.replaceAll("[0-9]", "").toLowerCase(Locale.ROOT))) return false;
             for (String name : part.split("[0-9]+|(?<=[a-z])(?=[A-Z])")) if (PRIVATE.contains(name.toLowerCase(Locale.ROOT))) return false;
             for (String name : PRIVATE_PARTS) if (part.toLowerCase(Locale.ROOT).contains(name)) return false;
             String number = part.replaceAll("[^0-9]", "");

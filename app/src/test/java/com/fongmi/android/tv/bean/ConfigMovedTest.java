@@ -67,8 +67,22 @@ public class ConfigMovedTest {
         assertEquals(1, written.size());
     }
 
+    /** Under this id the line of that address would be pushed out, and its history would belong to nothing. */
+    @Test
+    public void anAddressThatIsALineAlreadyIsThatLine() {
+        Config taken = Config.moved("http://qa/old", "http://qa/taken", 0);
+        assertEquals(9, taken.getId());
+        assertEquals("http://qa/taken", taken.getUrl());
+        assertEquals(List.of(), written);
+    }
+
     private final class Rows extends ConfigDao {
         @Override public Config find(String url, int type) {
+            if ("http://qa/taken".equals(url)) {
+                Config other = Config.create(0).url(url).name("别人");
+                other.setId(9);
+                return other;
+            }
             if (!"http://qa/old".equals(url) || type != 0) return null;
             Config row = Config.create(0).url(url).name("家");
             row.setId(7);

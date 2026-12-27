@@ -116,6 +116,8 @@ public final class HomeDiscovery {
     private boolean busy, failed, pendingRefresh, more = true;
     private boolean activeScreen = true;
     private Runnable autoRetry;
+    /** What goes on when the page is in sight again (goOn). */
+    private Runnable onReturn;
     private Runnable statusAction;
     private Runnable continueAction;
 
@@ -1542,11 +1544,20 @@ public final class HomeDiscovery {
                 outcome(message, () -> loadAiDrama(false, 0), () -> loadAiDrama(false, 0));
             } else outcome(scanMore && items.isEmpty() ? "" : message,
                     () -> loadAiDrama(true, 0), () -> loadAiDrama(false, 0));
-            if (scanMore) binding.recycler.post(() -> {
-                if (token != generation || active != AI_DRAMA || busy || !activeScreen) return;
-                if (items.isEmpty()) loadAiDrama(false);
-                else loadNearEnd();
-            });
+            if (scanMore) goOn(token, () -> loadAiDrama(false));
+        });
+    }
+
+    /**
+     * The round after one that found nothing, or not enough to fill the page. Out of sight it waits for the page to come
+     * back: it was dropped, and a page left empty in the background stayed empty without a word (2026-12-26, found in review).
+     */
+    private void goOn(int token, Runnable round) {
+        binding.recycler.post(() -> {
+            if (token != generation || busy) return;
+            if (!activeScreen) onReturn = () -> goOn(token, round);
+            else if (items.isEmpty()) round.run();
+            else loadNearEnd();
         });
     }
 
@@ -1633,11 +1644,7 @@ public final class HomeDiscovery {
                 else status("");
             } else outcome(scanMore && !failed && items.isEmpty() ? "" : message,
                     () -> loadSource(false, true, true), () -> { settleCards(); loadSource(false, false); });
-            if (scanMore) binding.recycler.post(() -> {
-                if (token != generation || busy || !activeScreen) return;
-                if (items.isEmpty()) loadSource(false, false);
-                else loadNearEnd();
-            });
+            if (scanMore) goOn(token, () -> loadSource(false, false));
         };
         if (manual) sourceRunner.retryFailed(callback);
         else sourceRunner.next(retry, callback);
@@ -1760,6 +1767,7 @@ public final class HomeDiscovery {
         cancelAutoRetry();
         App.removeCallbacks(recallLate);
         recall.stop();
+        onReturn = null;
         statusAction = null;
         continueAction = null;
         if (aiDramaRunner != null) aiDramaRunner.cancel();
@@ -1799,6 +1807,11 @@ public final class HomeDiscovery {
         if (autoRetry != null) {
             App.removeCallbacks(autoRetry);
             if (value) App.post(autoRetry, AUTO_RETRY_DELAY_MS);
+        }
+        if (value && onReturn != null) {
+            Runnable next = onReturn;
+            onReturn = null;
+            next.run();
         }
         recallLate();
     }
