@@ -1258,13 +1258,19 @@ public class VodPlaybackController {
     public void saveHistory(boolean exit, long time, long position, long duration) {
         History history = exit ? historyForExit() : currentHistory();
         if (host.isLivePlayback()) historyPolicy.saveVisit(history, exit, time);
-        else historyPolicy.saveProgress(history, exit, time, position, duration);
+        else if (hasBegun(history)) historyPolicy.saveProgress(history, exit, time, position, duration);
+        else historyPolicy.save(history, exit);
+    }
+
+    /** A film tells its length before it plays. Until it does, the card of the source its place was brought from stands. */
+    private boolean hasBegun(History history) {
+        return history == null || !history.isCarried() || state.getPlayingRequest() != null && startedRequest == state.getPlayingRequest();
     }
 
     public void onTimeChanged(long time, long position, long duration) {
         History history = currentHistory();
         normalizeSkipWindow(history, duration);
-        historyPolicy.updateProgress(history, time, position, duration);
+        if (hasBegun(history)) historyPolicy.updateProgress(history, time, position, duration);
         if (history == null || !VodSkipPolicy.shouldAdvance(position, duration, history.getLineOpening(), history.getLineEnding())) return;
         // Once per episode: in the last episode's credits there is no next one, and asking every second
         // went on for 5.5 hours on a Xiaomi TV left on it (5,437 vod_episode_move lines, 2026-11-14 log).
@@ -1616,6 +1622,8 @@ public class VodPlaybackController {
         if (flag.getEpisodes().size() > 1 && episode.getScore(history.getVodRemarks(), Util.getNumber(history.getVodRemarks())) == 0) {
             history.setPosition(C.TIME_UNSET);
             history.setDuration(C.TIME_UNSET);
+            // Nor with the row it was brought from: it can be a remake with fewer episodes, picked by hand.
+            history.arrived();
         }
         history.setVodRemarks(episode.getName());
         playSelected(episode);

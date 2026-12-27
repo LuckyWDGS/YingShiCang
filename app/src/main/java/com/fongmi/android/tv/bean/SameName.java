@@ -3,6 +3,7 @@ package com.fongmi.android.tv.bean;
 import com.fongmi.android.tv.db.AppDatabase;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
@@ -33,17 +34,21 @@ public final class SameName {
         return false;
     }
 
-    /** The 短剧 a history is of: itself, or those of its name, one for each such source. An empty key: of two, and not known of which. */
+    /**
+     * The 短剧 a history is of: itself, and those of its name, one for each such source. Of a source that has two of them a
+     * key without an id stands: it is one of these, and not known which.
+     */
     public static List<String> dramasOf(String key, List<String> rows, Predicate<String> drama) {
-        if (drama.test(site(key))) return List.of(key);
-        if (isShared(key, rows, drama)) return List.of("");
-        return rows.stream().filter(row -> drama.test(site(row))).distinct().toList();
+        Map<String, String> ids = new LinkedHashMap<>();
+        if (drama.test(site(key))) ids.put(site(key), key);
+        for (String row : rows) if (drama.test(site(row)) && !site(row).equals(site(key))) ids.merge(site(row), row, (held, other) -> held.equals(other) ? held : site(row) + AppDatabase.SYMBOL);
+        return List.copyOf(ids.values());
     }
 
     /** Whether what is watched as these 短剧 goes on under that key: anywhere but under another id of one of their sources. */
     public static boolean goesOn(List<String> watched, String key, Predicate<String> drama) {
         if (watched.contains(key) || !drama.test(site(key))) return true;
-        return watched.stream().noneMatch(item -> item.isEmpty() || site(item).equals(site(key)));
+        return watched.stream().noneMatch(item -> site(item).equals(site(key)));
     }
 
     /** What is watched, now also as the 短剧 of that key; or as that one alone, when it does not go on there. */

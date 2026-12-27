@@ -72,7 +72,8 @@ class VodFallbackPolicy {
         controller.offerLeft();
         if (state.isSelectFirstSource() && hasReadySource()) nextSource();
         else host.renderSources(state.getSources());
-        if (items.isEmpty()) return;
+        // Tells the page that another one is on its way. For a namesake alone, which is not taken by itself, it waited for good.
+        if (items.stream().allMatch(controller::isOtherDrama)) return;
         host.onSearchResult();
     }
 

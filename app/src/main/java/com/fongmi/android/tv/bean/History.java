@@ -532,9 +532,14 @@ public class History implements Diffable<History> {
         return this;
     }
 
+    /** The title has another id from now on. Its row goes over as it is: this one may have come along and never play. */
     public void replace(String key) {
+        History row = AppDatabase.get().getHistoryDao().find(getCid(), getKey());
         delete();
         setKey(key);
+        if (row == null) return;
+        row.setKey(key);
+        AppDatabase.get().getHistoryDao().insert(row);
     }
 
     public History save() {

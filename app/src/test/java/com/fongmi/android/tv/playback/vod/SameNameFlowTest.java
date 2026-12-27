@@ -1,6 +1,7 @@
 package com.fongmi.android.tv.playback.vod;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import androidx.media3.common.C;
@@ -12,6 +13,7 @@ import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.History;
+import com.fongmi.android.tv.bean.Keep;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Track;
@@ -56,6 +58,7 @@ public class SameNameFlowTest {
     private final Map<String, History> table = Collections.synchronizedMap(new LinkedHashMap<>());
     private final List<VodPlayRequest> requests = new ArrayList<>();
     private final List<String> searches = new ArrayList<>();
+    private final List<String> told = new ArrayList<>();
     private String key = "ai";
     private String id = ONE;
     private long now = 1_000_000_000_000L;
@@ -65,6 +68,7 @@ public class SameNameFlowTest {
     private VodPlaybackController controller;
 
     private final VodPlaybackHost page = (VodPlaybackHost) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{VodPlaybackHost.class}, (proxy, method, args) -> {
+        told.add(method.getName());
         switch (method.getName()) {
             case "getVodKey": return key;
             case "getVodId": return id;
@@ -75,6 +79,7 @@ public class SameNameFlowTest {
             case "getPlayerPosition": return position;
             case "getPlayerDuration": return duration;
             case "prepareSource": key = ((Vod) args[0]).getSiteKey(); id = ((Vod) args[0]).getId(); return null;
+            case "setVodId": id = (String) args[0]; return null;
             case "stopPlaybackForRefresh": position = 0; return null;
         }
         Class<?> type = method.getReturnType();
@@ -782,6 +787,89 @@ public class SameNameFlowTest {
         assertEquals("ai81=40 ai93=7 m1=2", cards());
     }
 
+    /** The source of a card has nothing, and the search finds only the other one: the page's wait for a next source is not ended. */
+    @Test
+    public void aNamesakeAloneIsNoSourceToWaitFor() throws Exception {
+        open("ai", TWO);
+        watch(7, 30_000);
+        leave();
+        open("ai", ONE);
+        watch(40, 60_000);
+        leave();
+        page("ai", ONE);
+        hasNothing();
+        told.clear();
+        found(title("ai", TWO, 0));
+        assertFalse(told.contains("onSearchResult"));
+        found(title("m", "1", 0));
+        assertTrue(told.contains("onSearchResult"));
+    }
+
+    /** Its length is known while it loads, and then it is left: it has not played. */
+    @Test
+    public void aFilmThatOnlyLoadedTakesNoCardAway() throws Exception {
+        open("n", "1");
+        watch(7, 60_000);
+        pick("m", "1");
+        opens();
+        Result result = new Result();
+        result.setUrl("http://127.0.0.1/m");
+        controller.onPlaybackResult(new PlaybackResult<>(requests.get(requests.size() - 1), result));
+        position = 60_000;
+        controller.onTimeChanged(now += 10_000, position, duration);
+        leave();
+        assertEquals("n1=7", cards());
+    }
+
+    /** Picked by hand, of the same name, with ten episodes: the 30th of the other one stays. */
+    @Test
+    public void aRemakeWithFewerEpisodesTakesNoCardAway() throws Exception {
+        open("n", "1");
+        watch(30, 60_000);
+        pick("m", "1");
+        controller.onDetailResult(new VodDetailResult(key, id, Result.vod(title(key, id, 10))));
+        duration = 25 * 60_000;
+        play();
+        watch(2, 1_000);
+        leave();
+        assertEquals("m1=2 n1=30", cards());
+    }
+
+    /** A source gives the title a new id before it has played: its older record goes over to that. */
+    @Test
+    public void aRecordGoesOverToANewId() throws Exception {
+        duration = 20 * 60_000;
+        open("m", "1");
+        play();
+        watch(3, 9_000);
+        leave();
+        duration = EPISODE_MS;
+        open("n", "1");
+        watch(7, 60_000);
+        pick("m", "1");
+        opens();
+        controller.updateVod(title("m", "2", 60));
+        assertEquals("2", id);
+        leave();
+        assertEquals("m2=3 n1=7", cards());
+    }
+
+    /** The second source of 短剧漫剧 is opened by its own card another day: it is still the first one's title. */
+    @Test
+    public void anotherSourceOfThoseIsKnownToBeOfTheFirst() throws Exception {
+        sites(new ArrayList<>(List.of(site("ai", "csp_AiDj"), site("aj", "csp_AiDjGuard"), site("m", "csp_M"))));
+        open("ai", ONE);
+        watch(40, 60_000);
+        goesOnWith("aj", "5");
+        watch(41, 5_000);
+        leave();
+        open("aj", "5");
+        play();
+        fails();
+        found(title("ai", TWO, 0), title("m", "1", 0));
+        assertEquals("m", key);
+    }
+
     /** A configuration being loaded anew, or another one in its place: nobody can tell which source is which. */
     @Test
     public void withoutTheSourcesAtHandNothingOfThatNameIsDeleted() throws Exception {
@@ -953,12 +1041,28 @@ public class SameNameFlowTest {
         @Override public void delete(String key) {}
     }
 
+    private static final class Keeps extends KeepDao {
+        @Override public List<Keep> findAll() { return List.of(); }
+        @Override public List<Keep> getVod() { return List.of(); }
+        @Override public List<Keep> getLive() { return List.of(); }
+        @Override public Keep find(int cid, String key) { return null; }
+        @Override public Keep find(String key) { return null; }
+        @Override public Long insert(Keep item) { return 1L; }
+        @Override public List<Long> insert(List<Keep> items) { return List.of(); }
+        @Override public void update(Keep item) {}
+        @Override public void update(List<Keep> items) {}
+        @Override public void delete(String key) {}
+        @Override public void delete(int cid, String key) {}
+        @Override public void delete(int cid) {}
+        @Override public void delete() {}
+    }
+
     private final class Database extends AppDatabase {
         private final HistoryDao histories = new Rows();
         private final TrackDao tracks = new Tracks();
         @Override public HistoryDao getHistoryDao() { return histories; }
         @Override public TrackDao getTrackDao() { return tracks; }
-        @Override public KeepDao getKeepDao() { return null; }
+        @Override public KeepDao getKeepDao() { return new Keeps(); }
         @Override public SiteDao getSiteDao() { return null; }
         @Override public LiveDao getLiveDao() { return null; }
         @Override public ConfigDao getConfigDao() { return null; }
