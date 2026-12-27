@@ -362,6 +362,7 @@ public class VodPlaybackController {
 
     private void freshAfterCached(Result result) {
         cachedDetail = false;
+        drawKept();
         PlaybackResult<VodPlayRequest> failed = deferredFailure;
         String error = deferredError;
         boolean refused = deferredRefused;
@@ -1416,6 +1417,8 @@ public class VodPlaybackController {
         return item;
     }
 
+    // The lines there were when the detail in hand came.
+    private List<Flag> standing = List.of();
     // This page has drawn the title.
     private boolean drawn;
 
@@ -1437,6 +1440,7 @@ public class VodPlaybackController {
         seasons.nameOf(item);
         state.setUnopened(false);
         List<Flag> flags = item.getFlags();
+        standing = List.copyOf(state.getFlags());
         DriveLogins.prefer(flags);
         state.clearFailedLines();
         // A source tried in place of a failed one meets the same drives: what they need is kept.
@@ -1472,7 +1476,11 @@ public class VodPlaybackController {
             // one, and this detail is not the one it is waiting for.
             if (settling != null) settled();
         }
-        if (history.isRevSort()) reverseEpisode(true);
+        if (history.isRevSort()) {
+            // The very lines of the page before (drawKept, or its last answer again) stand the other way round already.
+            for (Flag flag : state.getFlags()) if (standing.stream().noneMatch(item -> item == flag)) reverseEpisodes(flag);
+            host.renderReverseEpisodes(state.getFlag().getEpisodes(), true);
+        }
         if (state.getPlayingRequest() != null && !host.hasPlaybackSession()) requestSelectedEpisode();
     }
 

@@ -2198,6 +2198,26 @@ public class VodLineFlowTest {
         }
     }
 
+    /** The lines are the very ones that were turned round for the page before. */
+    @Test
+    public void aPageMadeAnewKeepsTheOrderOfTheEpisodes() {
+        for (boolean empty : new boolean[]{false, true}) {
+            controller.reset();
+            saved("线路一", "第5集");
+            saved.setRevSort(true);
+            Vod item = vodOf(line("线路一", 12));
+            controller.onDetailResult(new VodDetailResult(key, ID, Result.vod(item)));
+            assertEquals("第12集", state.getFlag().getEpisodes().get(0).getName());
+            controller.release();
+            makePage();
+            if (empty) openNothing();
+            else controller.onDetailResult(new VodDetailResult(key, ID, Result.vod(item)));
+            assertEquals("第12集", state.getFlag().getEpisodes().get(0).getName());
+            assertEquals("第5集", state.getEpisode().getName());
+        }
+        saved.setRevSort(false);
+    }
+
     /** 第20集 was looked for elsewhere when a line of this source was picked: what is watched since goes along to the next one. */
     @Test
     public void anEpisodeNoLongerLookedForIsNotTakenAlong() {

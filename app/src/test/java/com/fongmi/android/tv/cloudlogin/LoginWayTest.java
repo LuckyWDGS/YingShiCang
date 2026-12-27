@@ -78,6 +78,9 @@ public class LoginWayTest {
         assertFalse(LoginWay.isKept(code, script, sites));
         // Nor does one that plays with a login of its own say that the other is good again.
         assertTrue(LoginWay.usesKept(GUARD, sites));
+        Site guard = site("玩偶二", "csp_WoGGGuard", "c.jar");
+        assertTrue("another package, the same place", LoginWay.usesKept(guard, sites) && LoginWay.isKept(code, guard, sites));
+        assertFalse("marked by none that could not clear it", LoginWay.isKept(code, OTHER, sites));
         assertFalse(LoginWay.usesKept(OTHER, sites));
         assertFalse(LoginWay.usesKept(script, sites));
         assertTrue("without 我的云盘 nothing speaks against it", LoginWay.isKept(expired, OTHER, List.of(OTHER)));

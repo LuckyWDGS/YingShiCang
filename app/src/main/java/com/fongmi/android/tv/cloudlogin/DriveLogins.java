@@ -357,8 +357,9 @@ public final class DriveLogins {
     /** The source's sentence without its tags ([quark](auth)), addresses or line breaks, nor where in its script it was thrown. */
     static String readable(String said) {
         String text = said.replaceFirst("(?s)\\n\\s*at\\s.*", "").replaceAll("https?://\\S+", "…").replaceAll("\\s+", " ").trim();
-        // What wraps an error puts the name of its class before the words, and so does a script's own Error.
-        text = text.replaceFirst("^(?:(?:Uncaught )?[\\w.$]{0,80}(?:Error|Exception): ?)+", "");
+        // What wraps an error puts the name of its class before the words, and so does a script's own Error. Not \w: on
+        // Android that is a Chinese character too, and the words before an Error: went with it.
+        text = text.replaceFirst("^(?:(?:Uncaught )?[A-Za-z0-9_.$]{0,80}(?:Error|Exception): ?)+", "");
         text = text.replaceFirst("^(\\[[^\\]]*\\]|\\([^)]*\\)|\\s)+", "");
         return text.length() > 60 ? text.substring(0, 60) + "…" : text;
     }

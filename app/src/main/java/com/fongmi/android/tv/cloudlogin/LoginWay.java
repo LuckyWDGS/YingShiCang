@@ -48,15 +48,15 @@ public record LoginWay(String path, String verb, String hint, String label) {
      * of another package speaks of its own: its 请先去配置中心登录 marked a login as expired in Settings that worked.
      */
     public static boolean isKept(DriveLogins.LoginNeeded login, Site refuser, List<Site> sites) {
-        if (login.asks() == DriveLogins.Asks.CENTER) return false;
-        // The code not scanned in time is that of the plugins that share the login, whichever package they come in.
-        return login.asks() == DriveLogins.Asks.SCAN ? isPlugin(refuser) : usesKept(refuser, sites);
+        return login.asks() != DriveLogins.Asks.CENTER && usesKept(refuser, sites);
     }
 
-    /** Whether a source plays its drives with that login. */
+    /** Whether a source plays its drives with that login. What it says marks the login, and what it plays clears it: both or neither. */
     static boolean usesKept(Site source, List<Site> sites) {
         // A script or a plain address keeps none there, with 我的云盘 in the configuration or without.
         if (!isPlugin(source)) return false;
+        // These keep it in one place, the app's own files, whichever package they come in.
+        if (source.getApi().endsWith("Guard")) return true;
         for (Site site : sites) if (DriveLoginEntry.API.equals(site.getApi())) return samePackage(source, site);
         return true;
     }
