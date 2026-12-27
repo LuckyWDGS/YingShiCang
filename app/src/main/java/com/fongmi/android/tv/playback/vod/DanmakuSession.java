@@ -5,6 +5,7 @@ import com.fongmi.android.tv.api.DanmakuMatch.TitleKey;
 import com.fongmi.android.tv.bean.Danmaku;
 import com.fongmi.android.tv.player.media.PlaySpec;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -255,7 +256,8 @@ public final class DanmakuSession {
     public void pick(Danmaku item) {
         if (spec == null) return;
         forget();
-        if (results != null && results.contains(item)) HINTS.put(key, new Hint(word, DanmakuMatch.show(results, item, episode)));
+        // The source's own at an address the search has found too is no show of the search.
+        if (Danmaku.API.equals(item.getOrigin()) && results != null && results.contains(item)) HINTS.put(key, new Hint(word, DanmakuMatch.show(results, item, title, episode)));
         player.sync(spec, spec.pickDanmaku(item));
         listener.run();
     }
@@ -268,6 +270,7 @@ public final class DanmakuSession {
         asked = false;
         followed = false;
         if (!nameOf(title).equals(word)) clearList(nameOf(title));
+        else if (answer != null) show(word, answer, choose(getHint(), word, answer));
         player.sync(spec, spec.resetDanmaku());
         if ((automatic || spec.getSelectedDanmaku() == null) && allowed && search.ready()) searchAuto(NOTHING);
         if (open) list();
@@ -313,15 +316,29 @@ public final class DanmakuSession {
         return said == null || DanmakuMatch.isAddress(said) ? "" : said;
     }
 
-    /** What was picked for this title last; one of another year is another title. */
     private Hint getHint() {
-        TitleKey kept = null;
-        if (key != null) for (TitleKey it : HINTS.keySet()) if (it.is(key)) kept = it;
+        TitleKey kept = getKept();
         return kept == null ? null : HINTS.get(kept);
     }
 
+    /**
+     * What was picked for this title is kept under: the title itself, else the last one that says its year where this one
+     * does not, or the other way round. Null when several of these are of different years: nothing says which of them this is.
+     */
+    private TitleKey getKept() {
+        if (key == null || HINTS.containsKey(key)) return key;
+        TitleKey kept = null;
+        for (TitleKey it : HINTS.keySet()) {
+            if (!it.is(key)) continue;
+            if (kept != null && !it.is(kept)) return null;
+            kept = it;
+        }
+        return kept;
+    }
+
+    /** The one in use, and no other version's. */
     private void forget() {
-        HINTS.keySet().removeIf(it -> it.is(key));
+        HINTS.remove(getKept());
     }
 
     /** With other words, for the list alone. */
@@ -358,9 +375,10 @@ public final class DanmakuSession {
         listener.run();
     }
 
+    /** Another search with these words may have brought the list already: that stays. */
     private void fail(String words) {
         word = words;
-        failed = true;
+        failed = answer == null;
         listener.run();
     }
 
@@ -408,8 +426,13 @@ public final class DanmakuSession {
         return word == null ? "" : word;
     }
 
-    /** This episode's first; empty while nothing has been found. */
+    /** This episode's first; empty while nothing has been found. Without what the source or a plugin has brought itself, which is listed there. */
     public List<Danmaku> getResults() {
-        return results == null ? List.of() : results;
+        if (results == null || spec == null) return List.of();
+        List<Danmaku> brought = new ArrayList<>(spec.getDanmakus(Danmaku.SOURCE));
+        brought.addAll(spec.getDanmakus(Danmaku.PUSH));
+        List<Danmaku> found = new ArrayList<>(results);
+        found.removeAll(brought);
+        return found;
     }
 }

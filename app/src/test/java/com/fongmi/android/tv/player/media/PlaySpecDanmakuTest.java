@@ -190,4 +190,23 @@ public class PlaySpecDanmakuTest {
         spec.toggleDanmaku(spec.getDanmakus().get(0));
         assertEquals(API.getUrl(), spec.getSelectedDanmaku().getUrl());
     }
+
+    /** The search finds the very address the source has: it stays the source's, whoever chooses it. */
+    @Test
+    public void oneAddressIsOneDanmakuAndTheSourcesOwn() {
+        PlaySpec spec = spec();
+        spec.addDanmaku(Danmaku.from("api", SOURCE.getUrl()).origin(Danmaku.API));
+        spec.selectDanmaku(Danmaku.from("api", SOURCE.getUrl()).origin(Danmaku.API));
+        spec.pickDanmaku(Danmaku.from("api", SOURCE.getUrl()).origin(Danmaku.API));
+        assertEquals(1, spec.getDanmakus().size());
+        assertEquals(Danmaku.SOURCE, spec.getSelectedDanmaku().getOrigin());
+        // Automatic again leaves out what the search had found, and not this one.
+        spec.resetDanmaku();
+        assertEquals(SOURCE.getUrl(), spec.getSelectedDanmaku().getUrl());
+        PlaySpec after = spec();
+        spec.pickDanmaku(Danmaku.from("api", SOURCE.getUrl()).origin(Danmaku.API));
+        after.keepDanmaku(spec);
+        assertEquals(1, after.getDanmakus().size());
+        assertEquals(Danmaku.SOURCE, after.getSelectedDanmaku().getOrigin());
+    }
 }

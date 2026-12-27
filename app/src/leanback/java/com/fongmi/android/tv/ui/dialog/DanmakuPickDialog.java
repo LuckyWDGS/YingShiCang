@@ -103,9 +103,9 @@ public final class DanmakuPickDialog extends BaseSideSheetDialog implements Danm
         else OneShotPreDrawListener.add(binding.recycler, this::keepFocus);
     }
 
-    /** The row the remote was on is gone (other words, a shorter list): it goes to the one nearest to where that was. */
+    /** The row the remote was on is gone (other words, a shorter list), whatever has the focus now: it goes to the one nearest to where that was. */
     private void keepFocus() {
-        if (binding != null && binding.recycler.isFocused() && !binding.recycler.isInTouchMode() && adapter.getItemCount() > 0) focus(adapter.getNearest(focused));
+        if (binding != null && binding.recycler.getFocusedChild() == null && !binding.recycler.isInTouchMode() && adapter.getItemCount() > 0) focus(adapter.getNearest(focused));
     }
 
     private String getStatus() {

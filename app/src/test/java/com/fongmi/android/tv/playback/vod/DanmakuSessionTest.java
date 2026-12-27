@@ -718,4 +718,208 @@ public class DanmakuSessionTest {
         session.release();
         assertFalse(session.isSearching());
     }
+
+    /** The player has nothing to play then, and used to keep the switch to itself. */
+    @Test
+    public void switchingOffWhileARetryIsAwaitedStopsTheSearch() {
+        plays("等地址时关掉", "第5集");
+        Asked search = last();
+        session.await("等地址时关掉", "第5集");
+        on = false;
+        session.checkSwitch();
+        assertTrue(search.stopped);
+        plays("等地址时关掉", "第5集", false);
+        assertEquals(1, asked.size());
+        assertEquals("-", onScreen());
+    }
+
+    @Test
+    public void aNewSeasonIsNotTheOneThatWasPicked() {
+        plays("新一季", "S01E05.mkv", "own5");
+        session.open(() -> {});
+        answers(last(), item("另一部 第5集", "right5"));
+        session.pick(session.getResults().get(0));
+        session.close();
+        plays("新一季", "S02E06.mkv", "own6");
+        answers(last(), item("另一部 第一季 第6集", "first6"));
+        assertEquals("own6", onScreen());
+        plays("新一季", "S01E06.mkv", "own6");
+        answers(last(), item("另一部 第一季 第6集", "first6"));
+        assertEquals("first6", onScreen());
+        // The season of the title goes along as well: the names of its episodes do not say it.
+        plays("新一季 第二季", "第5集", "own5");
+        session.open(() -> {});
+        answers(last(), item("另一部 第5集", "right5"));
+        session.pick(session.getResults().get(0));
+        session.close();
+        plays("新一季 第二季", "第6集", "own6");
+        answers(last(), item("另一部 第一季 第6集", "first6"));
+        assertEquals("own6", onScreen());
+    }
+
+    /** A service that signs its addresses gives the same film another one each time. */
+    @Test
+    public void aFilmPickedInACollectionIsNotFollowedUnderANewAddress() {
+        plays("签名合集", "战狼2");
+        session.open(() -> {});
+        session.search("战狼2");
+        answers(last(), item("战狼2(2017) - 正片", "wolf?sign=1"));
+        session.pick(session.getResults().get(0));
+        session.close();
+        plays("签名合集", "流浪地球2", "own");
+        answers(last(), item("战狼2(2017) - 正片", "wolf?sign=2"));
+        assertEquals("own", onScreen());
+        plays("签名合集", "战狼2 4K.mkv", "own");
+        answers(last(), item("战狼2(2017) - 正片", "wolf?sign=3"));
+        assertEquals("wolf?sign=3", onScreen());
+    }
+
+    @Test
+    public void whatIsShownForOneHalfOfAFilmIsNotForTheOther() {
+        plays("两部片(上)", "正片");
+        session.open(() -> {});
+        answers(last(), item("两部片(下) 正片", "second"), item("两部片(上) 正片", "first"), item("两部片传奇 正片", "other"));
+        assertEquals("first", onScreen());
+        session.pick(session.getResults().get(0));
+        session.close();
+        plays("两部片(下)", "正片");
+        assertEquals("-", onScreen());
+        assertFalse(session.isFollowing());
+        answers(last(), item("两部片(上) 正片", "first"), item("两部片(下) 正片", "second"));
+        assertEquals("second", onScreen());
+        plays("两部片(上)", "HD", "own");
+        answers(last(), item("两部片(下) 正片", "second"), item("两部片(上) 正片", "first"));
+        assertEquals("first", onScreen());
+    }
+
+    /** On again before the address of a retry has come: searched at once, and what is found goes along to that address. */
+    @Test
+    public void offAndOnWhileARetryIsAwaited() {
+        plays("关了又开", "第5集");
+        Asked first = last();
+        session.await("关了又开", "第5集");
+        on = false;
+        session.checkSwitch();
+        on = true;
+        session.checkSwitch();
+        assertTrue(first.stopped);
+        assertEquals(2, asked.size());
+        answers(last(), item("关了又开 第5集", "right"));
+        plays("关了又开", "第5集");
+        assertEquals("right", onScreen());
+        assertEquals(2, asked.size());
+        // The next episode's: nothing is asked before it is there.
+        session.await("关了又开", "第6集");
+        on = false;
+        session.checkSwitch();
+        on = true;
+        session.checkSwitch();
+        assertEquals(2, asked.size());
+        plays("关了又开", "第6集");
+        assertEquals("第6集", last().episode);
+        assertEquals(3, asked.size());
+    }
+
+    @Test
+    public void whatTheSourceHasItselfIsNoRowOfTheSearch() {
+        plays("两边都有", "第5集", "both", "own");
+        session.open(() -> {});
+        answers(last(), item("两边都有 第5集", "both"), item("另一部 第5集", "other"));
+        assertEquals(List.of("other"), session.getResults().stream().map(Danmaku::getUrl).toList());
+        session.pick(spec.getDanmakus(Danmaku.SOURCE).get(0));
+        assertEquals("both", onScreen());
+        assertEquals(Danmaku.SOURCE, spec.getSelectedDanmaku().getOrigin());
+        assertFalse("the source's own is no show of the search", session.isFollowing());
+        // Nor is what a plugin handed over.
+        session.push(pushed("other"), false);
+        assertTrue(session.getResults().isEmpty());
+        assertFalse(session.isFailed());
+        plays("两边都有", "第6集", "both6");
+        assertEquals("both6", onScreen());
+        assertEquals(1, asked.size() - 1);
+    }
+
+    @Test
+    public void aTitleWithoutAYearFollowsNoneOfSeveral() {
+        for (String year : new String[]{"1995", "2006"}) {
+            plays("几版都有(" + year + ")", "第5集", "own");
+            session.open(() -> {});
+            session.search("几版都有 " + year + "版");
+            answers(last(), item("几版都有 " + year + "版 第5集", "pick" + year));
+            session.pick(session.getResults().get(0));
+            session.close();
+        }
+        plays("几版都有", "第6集", "own");
+        assertFalse(session.isFollowing());
+        assertEquals("own", onScreen());
+        session.restore();
+        // Each of them has kept its own.
+        for (String year : new String[]{"1995", "2006"}) {
+            plays("几版都有(" + year + ")", "第7集", "own");
+            assertTrue(year, session.isFollowing());
+            assertEquals("几版都有 " + year + "版", last().word);
+        }
+        // Automatic again for the one, and the other is the only one left.
+        session.restore();
+        assertFalse(session.isFollowing());
+        plays("几版都有(1995)", "第8集", "own");
+        assertEquals("几版都有 1995版", last().word);
+        plays("几版都有", "第9集", "own");
+        assertEquals("几版都有 1995版", last().word);
+    }
+
+    @Test
+    public void aPickForTheTitleItselfGoesBeforeThoseOfItsYears() {
+        for (String title : new String[]{"自己先算(1995)", "自己先算(2006)", "自己先算"}) {
+            plays(title, "第5集", "own");
+            session.open(() -> {});
+            session.search(title + " 选的");
+            answers(last(), item(title + " 选的 第5集", "pick"));
+            session.pick(session.getResults().get(0));
+            session.close();
+        }
+        for (String title : new String[]{"自己先算(1995)", "自己先算(2006)", "自己先算"}) {
+            plays(title, "第6集", "own");
+            assertEquals(title + " 选的", last().word);
+        }
+    }
+
+    /** Two requests with the same words, the list's and automatic's: the later one's failure is nobody's concern. */
+    @Test
+    public void aFailedSearchTakesNothingAwayThatIsThere() {
+        on = false;
+        plays("一好一坏", "第5集", false);
+        session.open(() -> {});
+        Asked list = last();
+        on = true;
+        session.restore();
+        Asked automatic = last();
+        answers(automatic, item("一好一坏 第5集", "found"));
+        assertEquals("found", onScreen());
+        fails(list);
+        assertFalse(session.isFailed());
+        assertEquals("found", session.getResults().get(0).getUrl());
+        assertEquals("found", onScreen());
+        // With other words there is nothing else to show, and the failure is said.
+        session.search("别的词");
+        fails(last());
+        assertTrue(session.isFailed());
+        assertEquals("found", onScreen());
+    }
+
+    /** With 自动搜索 off nothing is searched again: the list is put in order all the same. */
+    @Test
+    public void automaticAgainPutsTheListInOrder() {
+        plays("重新排", "第5集", "own5");
+        session.open(() -> {});
+        answers(last(), item("重新排 第5集", "right5"), item("另一部 第5集", "other5"));
+        session.pick(session.getResults().get(1));
+        session.close();
+        plays("重新排", "第6集", "own6");
+        answers(last(), item("重新排 第6集", "right6"), item("另一部 第6集", "other6"));
+        assertEquals("other6", session.getResults().get(0).getUrl());
+        session.restore();
+        assertEquals("own6", onScreen());
+        assertEquals(List.of("right6", "other6"), session.getResults().stream().map(Danmaku::getUrl).toList());
+    }
 }

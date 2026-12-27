@@ -41,7 +41,8 @@ public final class DanmakuSearchDialog extends BaseBottomSheetDialog implements 
     private PlayerManager player;
     // What played when the search began: the results are for this episode.
     private PlaySpec asked;
-    private boolean searched;
+    // The words last searched with; null before the first search.
+    private String sent;
     private Runnable stop = () -> {};
 
     public DanmakuSearchDialog() {
@@ -62,9 +63,9 @@ public final class DanmakuSearchDialog extends BaseBottomSheetDialog implements 
         show(activity.getSupportFragmentManager(), null);
     }
 
-    /** Another address plays: when it is another episode's, what was found for the one before is asked for again. */
+    /** Another address plays: when it is another episode's, the search is made again, with the words it was made with. What stands in the field since has not been sent by the user. */
     public static void playChanged(FragmentActivity activity) {
-        for (Fragment f : activity.getSupportFragmentManager().getFragments()) if (f instanceof DanmakuSearchDialog dialog && dialog.binding != null && dialog.searched && !dialog.isCurrent()) dialog.search();
+        for (Fragment f : activity.getSupportFragmentManager().getFragments()) if (f instanceof DanmakuSearchDialog dialog && dialog.binding != null && dialog.sent != null && !dialog.isCurrent()) dialog.search(dialog.sent);
     }
 
     private boolean isCurrent() {
@@ -149,29 +150,36 @@ public final class DanmakuSearchDialog extends BaseBottomSheetDialog implements 
         binding.emptyHint.setText(R.string.media_search_empty);
         binding.progress.setVisibility(GONE);
         binding.recycler.setVisibility(empty ? GONE : VISIBLE);
-        if (!empty) binding.recycler.requestFocus();
+        // Not out of the field while other words are being typed.
+        if (!empty && getKeyword().equals(sent)) binding.recycler.requestFocus();
     }
 
+    /** By the user, with what stands in the field. */
     private void search() {
+        if (search(getKeyword())) Util.hideKeyboard(binding.keyword);
+    }
+
+    /** False when nothing was sent. */
+    private boolean search(String word) {
         stop.run();
-        if (getKeyword().isEmpty() || DanmakuMatch.isAddress(getKeyword())) {
+        if (word.isEmpty() || DanmakuMatch.isAddress(word)) {
             adapter.clear();
             showResults(true);
             binding.emptyHint.setText(R.string.media_danmaku_name_required);
-            return;
+            return false;
         }
         if (DanmakuSetting.getEffectiveApiUrl().isEmpty()) {
             binding.emptyHint.setText(R.string.media_danmaku_api_required);
             binding.emptyHint.setVisibility(VISIBLE);
             DanmakuApiDialog.show(this);
-            return;
+            return false;
         }
         showProgress();
         adapter.clear();
-        Util.hideKeyboard(binding.keyword);
         asked = player.getPlaySpec();
-        searched = true;
-        stop = DanmakuApi.search(getKeyword(), getEpisode(), this::onSuccess, this::onError);
+        sent = word;
+        stop = DanmakuApi.search(word, getEpisode(), this::onSuccess, this::onError);
+        return true;
     }
 
     @Override
