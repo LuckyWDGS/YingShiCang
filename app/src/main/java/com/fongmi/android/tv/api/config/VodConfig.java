@@ -75,7 +75,7 @@ public class VodConfig extends BaseConfig {
     /** The plugins of the configuration before, kept until this one has loaded; none when it goes on with them. */
     private final AtomicReference<BaseLoader> pluginsBefore = new AtomicReference<>();
     /** What a load that ended while another configuration was in use still has for the live and wallpaper side. */
-    private final AtomicReference<Runnable> untold = new AtomicReference<>();
+    final AtomicReference<Runnable> untold = new AtomicReference<>();
 
     public static VodConfig get() {
         return Loader.INSTANCE;
@@ -170,7 +170,14 @@ public class VodConfig extends BaseConfig {
         if (!TextUtils.isEmpty(spider)) BaseLoader.get().setMain(spider);
         if (home != null) BaseLoader.get().setRecent(home.getKey(), home.getApi(), home.getJar());
         RuleConfig.get().invalidate();
-        if (untold.get() != null) Task.submit(this::tell);
+        if (untold.get() != null) Task.submit(this::catchUp);
+    }
+
+    /** Its load ended while the other one was in use: the live and wallpaper side and its place as the newest were left out. */
+    private void catchUp() {
+        if (!isCurrent()) return;
+        tell();
+        getConfig().update();
     }
 
     @Override

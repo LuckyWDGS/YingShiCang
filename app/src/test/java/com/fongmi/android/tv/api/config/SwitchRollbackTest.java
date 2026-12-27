@@ -9,9 +9,12 @@ import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -78,6 +81,16 @@ public class SwitchRollbackTest {
         assertFalse(before.isCurrent());
         assertFalse(BaseConfig.stored(one, one, before.isCurrent()));
         assertTrue(BaseConfig.stored(one, one, next.isCurrent()));
+    }
+
+    /** It ended during the switch and is in use again after all: the live side it left alone is its own once more. */
+    @Test
+    public void whatALateLoadLeftOutIsDoneWhenItIsInUseAgain() throws Exception {
+        CountDownLatch done = new CountDownLatch(1);
+        before.untold.set(done::countDown);
+        answer.error("没有连上");
+        assertTrue(done.await(5, TimeUnit.SECONDS));
+        assertNull(before.untold.get());
     }
 
     /** An address edited into a catalog that leads back to the old address: one id, and the catalog's own is no line. */
