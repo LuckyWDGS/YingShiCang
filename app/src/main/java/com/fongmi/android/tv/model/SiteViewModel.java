@@ -27,6 +27,9 @@ public class SiteViewModel extends ViewModel {
 
     private static final long CONFIG_WAIT_MS = 45_000;
 
+    /** Handed over by homeContent(key) and categoryContent for a source that did not answer; one that has nothing gives an empty result. */
+    public static final Result NO_ANSWER = Result.empty();
+
     private final MutableLiveData<Result> result;
     private final MutableLiveData<Result> search;
     private final SearchBatches batches = new SearchBatches();
@@ -34,6 +37,7 @@ public class SiteViewModel extends ViewModel {
     private final MutableLiveData<String> searchStatus = new MutableLiveData<>();
     private int searchGeneration;
     private int configWait;
+    private int pageRequest;
     private java.util.concurrent.CompletableFuture<Void> configWaiting;
 
     public LiveData<String> getSearchStatus() { return searchStatus; }
@@ -142,8 +146,25 @@ public class SiteViewModel extends ViewModel {
         execute(TaskType.RESULT, result, () -> SiteApi.homeContent(VodConfig.get().getHome()));
     }
 
+    /** What a source's own page shows, the home source or not. */
+    public void homeContent(String key) {
+        page(() -> SiteApi.homeContent(VodConfig.get().getSite(key), true));
+    }
+
     public void categoryContent(String key, String tid, String page, boolean filter, HashMap<String, String> extend) {
-        execute(TaskType.RESULT, result, () -> SiteApi.categoryContent(key, tid, page, filter, extend));
+        page(() -> SiteApi.categoryContent(key, tid, page, filter, extend));
+    }
+
+    /** The answer to a request that another has taken the place of is dropped, also when it was on its way here already: a list would show both. */
+    private void page(Callable<Result> callable) {
+        int request = ++pageRequest;
+        Consumer<Result> deliver = value -> App.post(() -> {
+            if (request == pageRequest) result.setValue(value);
+        });
+        tasks.execute(TaskType.RESULT, Constant.TIMEOUT_VOD, callable, deliver, error -> {
+            error.printStackTrace();
+            deliver.accept(NO_ANSWER);
+        });
     }
 
     public void action(String key, String act) {

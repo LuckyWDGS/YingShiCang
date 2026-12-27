@@ -473,17 +473,29 @@ public class SiteApi {
 
     @NonNull
     public static Result homeContent(@NonNull Site site) throws Exception {
+        return homeContent(site, false);
+    }
+
+    /**
+     * After a crash the first plugin asked is left out once, so that Home, which asks by itself, does not end the same way
+     * again. A page the user opened ({@code opened}) is not Home: left out, it said that the source had nothing.
+     */
+    @NonNull
+    public static Result homeContent(@NonNull Site site, boolean opened) throws Exception {
         if (isSpider(site)) {
+            long started = SystemClock.elapsedRealtime();
             Spider spider = recentCrawler(site);
-            boolean crash = Prefers.getBoolean("crash");
+            boolean crash = !opened && Prefers.getBoolean("crash");
             String home = crash ? "" : spiderCall(spider, "home", Constant.TIMEOUT_VOD, () -> spider.homeContent(true));
-            String video = crash ? "" : spiderCall(spider, "homeVideo", Constant.TIMEOUT_VOD, spider::homeVideoContent);
+            // On a thread of its own, so that one without an answer can be given up; not of the pool this call came from.
+            long left = HomeCards.videoMs(SystemClock.elapsedRealtime() - started);
+            String video = crash ? "" : HomeCards.video(com.fongmi.android.tv.utils.Task.largeExecutor(), left,
+                    () -> spiderCall(spider, "homeVideo", left, spider::homeVideoContent));
             Prefers.put("crash", false);
             SpiderDebug.log("home", home);
             SpiderDebug.log("homeVideo", video);
             Result result = Result.fromJson(home);
-            List<Vod> list = Result.fromJson(video).getList();
-            if (!list.isEmpty()) result.setList(list);
+            result.setList(HomeCards.merge(result.getList(), Result.fromJson(video).getList()));
             setTypes(site, result);
             return result;
         } else if (site.getType() == 4) {
@@ -618,7 +630,8 @@ public class SiteApi {
                 + " ms=" + (SystemClock.elapsedRealtime() - start) + " outcome=" + outcome);
     }
 
-    static String apiLabel(String api) {
+    /** A source's name for the log: its plugin class, or only its kind; never an address. */
+    public static String apiLabel(String api) {
         if (api == null || api.isEmpty()) return "none";
         if (api.startsWith("csp_")) return api;
         if (api.contains(".js")) return "js";
@@ -940,6 +953,8 @@ public class SiteApi {
     }
 
     private static void setTypes(@NonNull Site site, @NonNull Result result) {
+        // A list of categories that ends in a comma has an empty place in it.
+        if (result.getTypes().contains(null)) result.setTypes(result.getTypes().stream().filter(Objects::nonNull).toList());
         result.getTypes().stream().filter(type -> result.getFilters().containsKey(type.getTypeId())).forEach(type -> type.setFilters(result.getFilters().get(type.getTypeId())));
         if (site.getCategories().isEmpty()) return;
         Map<String, Class> typeByName = new HashMap<>();

@@ -47,11 +47,24 @@ public class SiteAdapter extends RecyclerView.Adapter<SiteAdapter.ViewHolder> {
     }
 
     private void addAll() {
-        for (Site site : VodConfig.get().getSites()) if (!site.isHide()) mItems.add(site);
+        mItems.addAll(shown(VodConfig.get().getSites()));
+    }
+
+    static List<Site> shown(List<Site> sites) {
+        return sites.stream().filter(site -> !site.isHide()).toList();
     }
 
     public List<Site> getItems() {
         return mItems;
+    }
+
+    public int indexOf(Site item) {
+        return position(mItems, item);
+    }
+
+    /** Where a source stands in the list shown, which leaves the hidden ones out; one that is not there gives the first row. */
+    static int position(List<Site> items, Site item) {
+        return Math.max(0, items.indexOf(item));
     }
 
     @Override

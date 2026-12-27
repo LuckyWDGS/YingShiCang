@@ -36,7 +36,6 @@ public class Func implements Diffable<Func> {
         if (resId == R.string.home_config) this.drawable = R.drawable.ic_home_config;
         else if (resId == R.string.home_lines) this.drawable = R.drawable.ic_home_lines;
         else if (resId == R.string.home_recent) this.drawable = R.drawable.ic_home_history;
-        else if (resId == R.string.home_vod) this.drawable = R.drawable.ic_home_vod;
         else if (resId == R.string.home_live) this.drawable = R.drawable.ic_home_live;
         else if (resId == R.string.home_keep) this.drawable = R.drawable.ic_home_keep;
         else if (resId == R.string.home_push) this.drawable = R.drawable.ic_home_push;

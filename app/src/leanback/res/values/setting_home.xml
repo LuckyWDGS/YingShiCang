@@ -37,7 +37,7 @@
     <string name="setting_home_lines">配置线路</string>
     <string name="setting_home_lines_hint">切换、添加或删除配置。配置决定有哪些片源可以看。</string>
     <string name="setting_home_vod_home">主页站源</string>
-    <string name="setting_home_vod_home_hint">主页显示哪个站源的内容。在主页按菜单键也能换。</string>
+    <string name="setting_home_vod_home_hint">主页左上角显示哪个站源。想看某个站源自己的分类和配置，在主页按菜单键，选中它，再选「打开站源」。</string>
     <string name="setting_home_live">直播配置</string>
     <string name="setting_home_live_hint">直播频道从哪个配置地址来。</string>
     <string name="setting_home_live_home">默认直播源</string>
