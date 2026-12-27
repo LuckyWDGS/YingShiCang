@@ -26,7 +26,7 @@ final class ViewModelSearchRunner {
     private static final long RETRY_DELAY_MS = 700;
     // A letters search asks every source up to eight times; a source failing twice running is not asked again.
     private static final int RUN_FAILURES = 2;
-    // With this share of the sources (and at least three) cut off or refused, it is the network and not the sources.
+    // With this share of the sources (and at least three) newly cut off or refused, it is the network and not the sources.
     private static final int LOST_SHARE = 5, LOST_LEAST = 3;
     private final com.google.common.util.concurrent.ListeningExecutorService workers;
     private final com.google.common.util.concurrent.ListeningExecutorService crawlerWorkers;
@@ -206,14 +206,15 @@ final class ViewModelSearchRunner {
     private void closeRound(String outcome) {
         if (!roundOpen) return;
         roundOpen = false;
-        countFailures();
+        boolean trouble = networkTrouble();
+        countFailures(trouble);
         StringBuilder line = new StringBuilder("outcome=").append(outcome).append(" asked=").append(completed).append('/').append(total)
                 .append(" hits=").append(hits).append(" failed=").append(failed).append(" missing=").append(leftOut)
                 .append(" ms=").append((System.nanoTime() - roundStart) / 1_000_000)
                 .append(" with=").append(withCards.size()).append(" empty=").append(empty.size())
                 .append(" waited=").append(waitedMs);
         if (neverRan > 0) line.append(" unasked=").append(neverRan);
-        if (networkTrouble()) line.append(" lost=").append(lost.size());
+        if (trouble) line.append(" lost=").append(lost.size());
         if (!origin.isEmpty()) line.append(" by=").append(origin);
         if (!errors.isEmpty()) line.append(" errors=").append(errors.entrySet().stream()
                 .sorted((a, b) -> b.getValue().equals(a.getValue()) ? a.getKey().compareTo(b.getKey()) : b.getValue() - a.getValue())
@@ -371,13 +372,23 @@ final class ViewModelSearchRunner {
      * at once: a line that broke for a moment rested 20 sources and more in one search, and the next ones were asked of
      * what was left (53 searches in the logs up to 3.8.1).
      */
-    private void countFailures() {
-        if (!answered || networkTrouble()) return;
-        runFailures.keySet().forEach(site -> bench.failed(sourceIds.get(site)));
+    private void countFailures(boolean trouble) {
+        if (!answered) return;
+        if (!trouble) bench.failed(ids(runFailures.keySet()));
+        bench.lost(ids(lost));
     }
 
+    /**
+     * Those already lost when they were last asked do not speak for the line: with a fifth of the sources gone for good
+     * every search was taken for a broken line, and nothing was rested any more (2026-12-26, found in review).
+     */
     private boolean networkTrouble() {
-        return lost.size() >= LOST_LEAST && lost.size() * LOST_SHARE >= sourceIds.size();
+        long now = lost.stream().filter(site -> !bench.wasLost(sourceIds.get(site))).count();
+        return now >= LOST_LEAST && now * LOST_SHARE >= sourceIds.size();
+    }
+
+    private List<String> ids(Set<Site> sites) {
+        return sites.stream().map(sourceIds::get).collect(Collectors.toList());
     }
 
     private static boolean isConnectionFailure(Throwable error) {
