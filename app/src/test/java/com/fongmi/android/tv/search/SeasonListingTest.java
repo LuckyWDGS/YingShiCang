@@ -45,7 +45,36 @@ public class SeasonListingTest {
         // From one list, whichever of them asked for it.
         assertEquals("1:old1 2:old2", seasons(listing, true, "old1", "流星花园"));
         assertEquals("1:old1 2:old2", seasons(listing, true, "old2", "流星花园2"));
-        assertEquals("the year is not known", "1:elsewhere 2:old2", seasons(listing, true, "elsewhere", "流星花园"));
+        assertEquals("not in the answer its year is not known", "none", seasons(listing, true, "elsewhere", "流星花园"));
+        // Both versions with a second season: each its own, from either end.
+        SeasonListing both = SeasonListing.of(List.of(title("old1", "流星花园", "全27集", "2001"), title("old2", "流星花园2", "全31集", "2002"), title("new1", "流星花园", "全49集", "2018"), title("new2", "流星花园第二季", "全40集", "2019")));
+        assertEquals("1:new1 2:new2", seasons(both, true, "new1", "流星花园"));
+        assertEquals("1:new1 2:new2", seasons(both, true, "new2", "流星花园第二季"));
+        assertEquals("1:old1 2:old2", seasons(both, true, "old1", "流星花园"));
+        assertEquals("1:old1 2:old2", seasons(both, true, "old2", "流星花园2"));
+    }
+
+    @Test
+    public void theYearIsHeldAgainstTheNumberInTheGroup() {
+        SeasonListing listing = SeasonListing.of(List.of(title("a", "代号", "全30集", "2018"), title("b", "代号2", "全20集", "2002"), title("c", "代号2第二季", "全20集", "2003")));
+        assertEquals("none", seasons(listing, true, "a", "代号"));
+        assertEquals("1:b 2:c", seasons(listing, true, "b", "代号2"));
+    }
+
+    @Test
+    public void theFirstSeasonNeedsNoCountOfEpisodes() {
+        SeasonListing listing = SeasonListing.of(List.of(title("a", "庆余年", "已完结", "2019"), title("b", "庆余年第二季", "4K", "2024")));
+        assertEquals("1:a 2:b", seasons(listing, true, "a", "庆余年"));
+        assertEquals("1:a 2:b", seasons(listing, true, "b", "庆余年第二季"));
+    }
+
+    @Test
+    public void aLongAnswerIsJudgedAtOnce() {
+        List<Vod> many = new java.util.ArrayList<>(List.of(title("own", "剧场", "全30集", "2030")));
+        for (int i = 2; i < 100; i++) for (int k = 0; k < 5; k++) many.add(title("t" + i + "-" + k, "剧场" + i, "全20集", String.valueOf(1990 + i % 30)));
+        long start = System.nanoTime();
+        assertEquals("none", seasons(SeasonListing.of(many), true, "own", "剧场"));
+        assertTrue((System.nanoTime() - start) / 1_000_000 < 2_000);
     }
 
     @Test
@@ -59,6 +88,7 @@ public class SeasonListingTest {
     public void filmsAreNoSeasons() {
         SeasonListing listing = SeasonListing.of(List.of(title("w1", "战狼", "HD", "2015"), title("w2", "战狼2", "已完结", "2017")));
         assertEquals("none", seasons(listing, true, "w1", "战狼"));
+        assertEquals("nor from the second one", "none", seasons(listing, true, "w2", "战狼2"));
         assertEquals("a source of short dramas has none", "1:w1 2:w2", seasons(listing, false, "w1", "战狼"));
     }
 

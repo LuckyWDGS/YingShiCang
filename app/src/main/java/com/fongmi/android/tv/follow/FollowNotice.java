@@ -23,8 +23,7 @@ final class FollowNotice {
         }
         // A new season is the rarer news: it goes first, by the name all seasons share.
         Map.Entry<String, Integer> first = out.entrySet().iterator().next();
-        String title = names.getOrDefault(first.getKey(), ""), name = SeasonTitles.keyword(title);
-        String said = "《" + (name.isEmpty() ? title : name) + "》出第" + first.getValue() + "季了";
+        String said = "《" + SeasonTitles.series(names.getOrDefault(first.getKey(), "")) + "》出第" + first.getValue() + "季了";
         return all.size() == 1 ? said : said + "，另有 " + (all.size() - 1) + " 部有更新";
     }
 }

@@ -93,19 +93,23 @@ public final class SeasonList {
         Series series = new Series(title.place());
         series.seasons = new TreeMap<>(seasons);
         series.due = now + CHECK_EVERY_MS;
-        boolean before = false;
+        boolean before = false, had = false;
         for (Series held : List.copyOf(all)) {
             if (!held.place.equals(title.place()) || held.seasons.values().stream().noneMatch(seasons::containsValue)) continue;
             before |= held.known > 0;
+            // Followed by itself, under a number of its own: 某剧2 is no news with 某剧.
+            had |= held.seasons.containsValue(series.seasons.lastEntry().getValue());
             series.known = Math.max(series.known, held.known);
             series.untold = Math.max(series.untold, held.untold);
             series.fresh = Math.max(series.fresh, held.fresh);
             all.remove(held);
         }
-        boolean more = before && series.last() > series.known && series.last() > series.numberOf(title.id());
+        boolean more = before && !had && series.last() > series.known && series.last() > series.numberOf(title.id());
         series.known = Math.max(series.known, series.last());
         if (more) series.untold = series.fresh = series.last();
-        if (shown) series.untold = series.fresh = 0;
+        // What was news of a season before the last one known is none any more.
+        if (shown || series.untold < series.known) series.untold = 0;
+        if (shown || series.fresh < series.known) series.fresh = 0;
         all.add(series);
         return more && !shown;
     }
@@ -165,8 +169,14 @@ public final class SeasonList {
 
     private void load(String saved) {
         if (saved == null || saved.isEmpty()) return;
+        JsonArray array;
         try {
-            for (JsonElement element : JsonParser.parseString(saved).getAsJsonArray()) {
+            array = JsonParser.parseString(saved).getAsJsonArray();
+        } catch (RuntimeException broken) {
+            return;
+        }
+        for (JsonElement element : array) {
+            try {
                 JsonObject item = element.getAsJsonObject();
                 Series series = new Series(item.get("place").getAsString());
                 item.getAsJsonObject("seasons").entrySet().forEach(season -> series.seasons.put(Integer.parseInt(season.getKey()), season.getValue().getAsString()));
@@ -174,10 +184,10 @@ public final class SeasonList {
                 series.due = item.get("due").getAsLong();
                 series.untold = item.get("untold").getAsInt();
                 series.fresh = item.get("fresh").getAsInt();
-                all.add(series);
+                if (!series.seasons.isEmpty()) all.add(series);
+            } catch (RuntimeException ignored) {
+                // One that cannot be read is looked at anew; the others stay.
             }
-        } catch (RuntimeException ignored) {
-            all.clear();
         }
     }
 

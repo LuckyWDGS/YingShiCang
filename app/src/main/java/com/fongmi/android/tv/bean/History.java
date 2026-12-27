@@ -14,6 +14,7 @@ import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.db.AppDatabase;
+import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.Diffable;
 import com.fongmi.android.tv.utils.Task;
 import com.google.gson.annotations.SerializedName;
@@ -120,7 +121,11 @@ public class History implements Diffable<History> {
     }
 
     public static void clear(int cid) {
-        Task.executeSerial(() -> delete(cid));
+        Task.executeSerial(() -> {
+            delete(cid);
+            // A page drawn anew in between still found them.
+            RefreshEvent.history();
+        });
     }
 
     /** cid: the configuration the records belong to, not whichever is in use by the time each one is written. */
@@ -466,6 +471,6 @@ public class History implements Diffable<History> {
 
     @Override
     public boolean isSameContent(History other) {
-        return getVodName().equals(other.getVodName()) && getVodPic().equals(other.getVodPic()) && getCreateTime() == other.getCreateTime();
+        return Objects.equals(getVodName(), other.getVodName()) && Objects.equals(getVodPic(), other.getVodPic()) && getCreateTime() == other.getCreateTime();
     }
 }

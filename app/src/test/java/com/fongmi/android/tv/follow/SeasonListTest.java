@@ -127,6 +127,21 @@ public class SeasonListTest {
         assertEquals(3, list.later(S1, Set.of(S1)));
         assertEquals(0, list.untold(S1, Set.of(S1)));
         assertFalse(list.fresh(S1));
+        // And with the third one off the list for a day the second is no news again.
+        list.listed(S1, Map.of(1, "a", 2, "b"), false, NOW + 3 * DAY);
+        assertEquals(2, list.later(S1, Set.of(S1)));
+        assertEquals(0, list.untold(S1, Set.of(S1)));
+        assertFalse(list.fresh(S1));
+    }
+
+    @Test
+    public void aSeasonFollowedByItselfIsNoNews() {
+        SeasonList list = new SeasonList("");
+        list.listed(S1, Map.of(1, "a"), false, NOW);
+        list.listed(S2, Map.of(1, "b"), false, NOW);
+        assertFalse(list.listed(S1, Map.of(1, "a", 2, "b"), false, NOW + DAY));
+        assertFalse(list.fresh(S1));
+        assertEquals(2, list.later(S1, Set.of(S1)));
     }
 
     @Test
@@ -141,6 +156,9 @@ public class SeasonListTest {
         assertEquals(List.of(), again.due(List.of(S1), NOW + DAY, 5));
         assertEquals(List.of(S1), new SeasonList("not json").due(List.of(S1), NOW, 5));
         assertEquals(List.of(S1), new SeasonList("{}").due(List.of(S1), NOW, 5));
+        String saved = list.save();
+        SeasonList partly = new SeasonList("[{\"place\":\"x\"}," + saved.substring(1));
+        assertTrue("one that cannot be read takes no other with it", partly.links(S1));
         assertEquals("the clock moved back", List.of(S1), again.due(List.of(S1), NOW - 30 * DAY, 5));
     }
 

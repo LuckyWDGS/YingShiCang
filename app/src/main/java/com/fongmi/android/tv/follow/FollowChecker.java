@@ -160,7 +160,9 @@ public final class FollowChecker {
     }
 
     public static void pause() {
-        generation.incrementAndGet();
+        synchronized (FollowChecker.class) {
+            generation.incrementAndGet();
+        }
         notice = null;
         App.removeCallbacks(START);
         Future<?> future = roundTask;
@@ -180,6 +182,13 @@ public final class FollowChecker {
     private static boolean current(long token, long revision) {
         return token == generation.get() && revision == VodConfig.getDiscoveryRevision()
                 && notice != null && Setting.isFollow() && !Thread.currentThread().isInterrupted();
+    }
+
+    /** Writes down what a source answered only while its round goes on: the title may be open by now, and say more. */
+    private static synchronized boolean keep(long token, long revision, Runnable change) {
+        if (!current(token, revision)) return false;
+        change.run();
+        return true;
     }
 
     private static void round(long token, long revision) {
@@ -211,21 +220,24 @@ public final class FollowChecker {
             } catch (Exception failure) {
                 count = 0;
             }
-            if (!current(token, revision)) break;
-            if (list().checked(key, count, System.currentTimeMillis())) updated++;
+            boolean[] more = new boolean[1];
+            int episodes = count;
+            if (!keep(token, revision, () -> more[0] = list().checked(key, episodes, System.currentTimeMillis()))) break;
+            if (more[0]) updated++;
         }
         boolean answers = !blocked && seasons(titles, token, revision);
         save();
         DiagnosticLog.write(App.get(), "follow_round", "titles=" + titles.size() + " due=" + due.size() + " asked=" + asked + " answered=" + answered + " updated=" + updated);
+        if (!current(token, revision)) return;
+        // A title deleted meanwhile is not followed any more.
+        List<String> followed = new ArrayList<>(titles().keySet());
+        followed.retainAll(titles.keySet());
+        Set<SeasonList.Title> watched = watched(History.get());
         // Even when nothing is due, an earlier undelivered notice must be offered again.
         App.post(() -> {
             if (!current(token, revision)) return;
-            // A title deleted meanwhile is not followed any more.
-            List<String> followed = new ArrayList<>(titles().keySet());
-            followed.retainAll(titles.keySet());
             Map<String, Integer> pending = list().pending(followed);
             Map<String, Integer> out = new LinkedHashMap<>();
-            Set<SeasonList.Title> watched = watched(History.get());
             for (String key : followed) {
                 int season = seasons().untold(title(key), watched);
                 if (season > 0) out.put(key, season);
@@ -267,15 +279,16 @@ public final class FollowChecker {
                 Result result = DETAIL.call(() -> FollowCheckScope.call(search::call), SEASONS_TIMEOUT_MS, value -> {});
                 SeasonListing listing = SeasonListing.of(result.getList());
                 SeasonTitles.Group group = listing.group(!isShortDrama(site), title.vodId(), title.name(), "");
-                if (!current(token, revision)) break;
+                boolean tells = listing.tells(title.vodId(), group);
+                boolean[] more = new boolean[1];
+                if (!keep(token, revision, () -> {
+                    if (tells) more[0] = listed(key, title.name(), group, false);
+                    else seasons().unanswered(key, System.currentTimeMillis(), SeasonList.CHECK_EVERY_MS);
+                })) break;
                 answered++;
-                if (!listing.tells(title.vodId(), group)) {
-                    seasons().unanswered(key, System.currentTimeMillis(), SeasonList.CHECK_EVERY_MS);
-                    continue;
-                }
                 if (group != null) linked++;
-                if (listed(key, title.name(), group, false)) out++;
-                App.post(() -> {
+                if (more[0]) out++;
+                if (tells) App.post(() -> {
                     if (current(token, revision)) VodSeasons.remember(VodConfig.getUrl(), revision, title.siteKey(), title.name(), listing, SystemClock.elapsedRealtime());
                 });
             } catch (InterruptedException cancelled) {
@@ -318,7 +331,7 @@ public final class FollowChecker {
         for (Keep item : Keep.getVod()) if (item.getCid() == cid) add(titles, item.getKey(), item.getSiteKey(), item.getVodId(), item.getVodName());
         long oldest = System.currentTimeMillis() - RECENT_MS;
         for (History item : History.get()) {
-            if (item.getCreateTime() < oldest || item.getVodName().equals(item.getVodRemarks())) continue;
+            if (item.getCreateTime() < oldest || item.getVodName() == null || item.getVodName().equals(item.getVodRemarks())) continue;
             add(titles, item.getKey(), item.getSiteKey(), item.getVodId(), item.getVodName());
         }
         return titles;

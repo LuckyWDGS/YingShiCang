@@ -59,12 +59,17 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
 
     private void getKeep() {
         List<Keep> items = Keep.getVod();
-        // The favorites are those of every configuration, each with a history of its own.
-        mAdapter.setWatched(FollowChecker.watched(items.stream().map(Keep::getCid).distinct().flatMap(cid -> History.get(cid).stream()).toList()));
+        setWatched(items);
         mAdapter.setItems(items, () -> {
             mBinding.progressLayout.showContent(true, mAdapter.getItemCount());
+            if (mAdapter.getItemCount() == 0) mAdapter.setDelete(false);
             mAdapter.redrawUpdated();
         });
+    }
+
+    /** The favorites are those of every configuration, each with a history of its own. */
+    private void setWatched(List<Keep> items) {
+        mAdapter.setWatched(FollowChecker.watched(items.stream().map(Keep::getCid).distinct().flatMap(cid -> History.get(cid).stream()).toList()));
     }
 
     private void loadConfig(Config config, Keep item) {
@@ -103,8 +108,11 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onRefreshEvent(RefreshEvent event) {
-        // The history tells which season was watched last, and with it what a card says.
-        if (event.getType() == RefreshEvent.Type.KEEP || event.getType() == RefreshEvent.Type.HISTORY) getKeep();
+        if (event.getType() == RefreshEvent.Type.KEEP) getKeep();
+        // The history tells which season was watched last, and with it what a card says. The favorites are the same.
+        if (event.getType() != RefreshEvent.Type.HISTORY) return;
+        setWatched(mAdapter.getItems());
+        mAdapter.redrawUpdated();
     }
 
     @Override

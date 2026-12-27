@@ -66,11 +66,11 @@ class DocumentTests(unittest.TestCase):
     def test_notes_have_the_form_of_the_release_page(self):
         good = "### 新功能\n- **换弹幕** 播放时可以换。\n\n### 问题修复\n- **搜索** 说明见[文档](https://example.com)。\n<!-- 备注 -->\n### 安装说明\n- **安装包** 直接覆盖。"
         self.assertEqual(release.style_problems(good), [])
-        self.assertEqual(release.style_problems("### 新功能\n- **数字** x<y 时可用，a > b 也行。"), [])
+        self.assertEqual(release.style_problems("### 新功能\n- **数字** x<b 时可用，a > b 也行。"), [])
         for empty in ("### 新功能", "<!-- 备注 -->", "### 新功能\n### 问题修复\n- **搜索** 好了。", "### 新功能\n- **搜索** 好了。\n### 问题修复"):
             self.assertEqual(len(release.style_problems(empty)), 1, empty)
         for bad in ("## 影视仓 3.8.2\n" + good, good + "\n沿用原签名。", good + "\n- 没有加粗", good + "\n  - **下一层** 不行", good + "\n| 表 | 格 |",
-                    good + "\n- **图** ![截图](a.png)", good + "\n- **标签** <b>粗</b>", good + "\n### 别的", good + "\n### 新功能", "- **搜索** 前面没有分组"):
+                    good + "\n- **图** ![截图](a.png)", good + "\n- **标签** <b>粗</b>", good + "\n- **标签** <font color='red'>红</font>", good + "\n- **标签** 换行<br/>", good + "\n### 别的", good + "\n### 新功能", "- **搜索** 前面没有分组"):
             self.assertEqual(len(release.style_problems(bad)), 1, bad)
 
     def test_the_example_in_the_guide_passes(self):

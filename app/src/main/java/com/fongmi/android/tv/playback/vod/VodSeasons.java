@@ -198,6 +198,8 @@ public final class VodSeasons {
         Listed listed = LISTED.get(listKey());
         if (listed == null || clock.getAsLong() - listed.at() > KEPT_MS) return false;
         String id = host.getVodId();
+        // Another version of the same name asked: its answer is no word on this one.
+        if (host.listsFilms() && !listed.listing().has(id)) return false;
         // With what this page knows of its own title, for the pages of the other seasons.
         LISTED.put(listKey(), new Listed(listed.listing().with(id, name, pic), listed.at()));
         group = listed.listing().group(host.listsFilms(), id, name, pic);

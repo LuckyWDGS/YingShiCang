@@ -5,6 +5,7 @@ import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.resource.ResourceHealth;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -48,26 +49,41 @@ public record SeasonListing(List<Item> items) {
     }
 
     /**
-     * The seasons the title is one of, or null. films: the source has films as well, so that only what is said to be a
-     * series counts (SeasonTitles.isSerial), and nothing older than the season before it: 流星花园2 (2002) follows no
-     * 流星花园 of 2018.
+     * The seasons the title is one of, or null. films: the source has films as well, so that only what can be a series counts
+     * (SeasonTitles.isSerial), and nothing older than the season before it: 流星花园2 (2002) follows no 流星花园 of 2018. That
+     * is judged by the title's own year, so it has to be in the answer there.
      */
     public SeasonTitles.Group group(boolean films, String id, String name, String pic) {
         SeasonListing all = with(id, name, pic);
         if (!films) return SeasonTitles.group(id, all.entries());
+        if (!has(id)) return null;
         Item own = all.items().stream().filter(item -> item.entry().id().equals(id)).findFirst().orElseThrow();
-        List<String> names = all.entries().stream().map(SeasonTitles.Entry::name).toList();
-        int number = SeasonTitles.number(own.entry().name(), names);
-        return SeasonTitles.group(id, all.items().stream().filter(item -> item == own
-                || SeasonTitles.isSerial(item.entry()) && isInOrder(SeasonTitles.number(item.entry().name(), names), item.year(), number, own.year())).map(Item::entry).toList());
+        // 战狼2 with nothing that calls it a series: 战狼 is no first season of it either.
+        if (!SeasonTitles.isSerial(own.entry())) return null;
+        List<Item> left = new ArrayList<>(all.items());
+        left.removeIf(item -> item != own && !SeasonTitles.isSerial(item.entry()));
+        // Of two titles for one season the first is taken: that of the version nearer in time.
+        left.sort(Comparator.comparingInt(item -> item == own ? -1 : item.year() == 0 || own.year() == 0 ? 1000 : Math.abs(item.year() - own.year())));
+        while (true) {
+            SeasonTitles.Group group = SeasonTitles.group(id, left.stream().map(Item::entry).toList());
+            if (group == null || !left.removeIf(item -> isOutOfOrder(item, own, group))) return group;
+        }
     }
 
-    private static boolean isInOrder(int number, int year, int ownNumber, int ownYear) {
-        return year == 0 || ownYear == 0 || Integer.signum(year - ownYear) * Integer.signum(number - ownNumber) >= 0;
+    /** By the numbers the seasons have in the group, not by those their names seem to tell. */
+    private static boolean isOutOfOrder(Item item, Item own, SeasonTitles.Group group) {
+        if (item.year() == 0 || own.year() == 0) return false;
+        for (SeasonTitles.Season season : group.seasons())
+            if (season.entry().id().equals(item.entry().id())) return Integer.signum(item.year() - own.year()) * Integer.signum(season.number() - group.open().number()) < 0;
+        return false;
+    }
+
+    public boolean has(String id) {
+        return items.stream().anyMatch(item -> item.entry().id().equals(id));
     }
 
     /** Whether the answer says something of the title: one that lacks it, and has no season of it, may lack anything. */
     public boolean tells(String id, SeasonTitles.Group group) {
-        return group != null || items.stream().anyMatch(item -> item.entry().id().equals(id));
+        return group != null || has(id);
     }
 }

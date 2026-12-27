@@ -72,17 +72,17 @@ public final class SeasonTitles {
 
     /**
      * What a source that has films as well lists of a series (user 2026-12-27: a second season is to be told of any series
-     * in the history). 战狼2 is a film after a film: a title counts there when its name says 季 or its remarks count episodes.
+     * in the history). 战狼2 is a film after a film: a title with a number counts there when its name says 季 or its remarks
+     * count episodes. The plain name is the first season of whatever has a second one.
      */
     public static boolean isSerial(Entry entry) {
-        return entry.counted() || SERIAL_NAME.matcher(SearchResultRanker.simplified(entry.name())).find();
+        return entry.counted() || read(entry.name()).kind() == Kind.NONE || SERIAL_NAME.matcher(SearchResultRanker.simplified(entry.name())).find();
     }
 
-    /** The number of the season the title tells among the names listed: 重返90 is no 90th one where there is 重返90第二季. */
-    public static int number(String name, List<String> listed) {
-        Title title = read(name);
-        boolean named = title.kind() == Kind.LOOSE && listed.stream().map(SeasonTitles::read).anyMatch(other -> other.kind() == Kind.TOLD && other.base().equals(title.whole()));
-        return named ? 1 : Math.max(1, title.number());
+    /** What to call the series in a sentence: 重返90 is not 重返, but 庆余年第一季 is 庆余年. */
+    public static String series(String name) {
+        String keyword = read(name).kind() == Kind.TOLD ? keyword(name) : "";
+        return keyword.isEmpty() ? name : keyword;
     }
 
     /** The number of a title that stands alone: only what is told in words, since any other can belong to the name. */
