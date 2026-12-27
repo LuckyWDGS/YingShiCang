@@ -384,6 +384,8 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
 
     // Above every candidate's score: from the fifth candidate on it passes SearchResultRanker's UNRELATED.
     private static final int TERM_STEP = 60_000, NOT_RELATED = 10_000_000;
+    // Behind every card of another source, whatever its score (LastSources).
+    private static final int LAST = 1_000_000_000;
 
     /** By relevance alone; which source it is from only counts for those that come last (LastSources). */
     private int rank(Vod item) {
@@ -400,7 +402,7 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
                 int rank = target != null ? target.score(item.getName(), item.getYear()) : rank(item);
                 if (ResourceHealth.isSearchCard(item) && (target == null || target.accepts(rank)) && lettersMatch(item.getName())) {
                     items.add(item);
-                    ranks.put(item, rank);
+                    ranks.put(item, LastSources.isLast(item.getSite()) ? LAST + rank : rank);
                     if (listed.add(item.getSiteKey())) sourceChanged = true;
                 }
             }
@@ -408,7 +410,7 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         }
         // Stable sorting lets slow exact hits rise above unrelated fast-source
         // rows while retaining arrival order for equally relevant resources.
-        items.sort(LastSources.ORDER.thenComparingInt(ranks::get));
+        items.sort(Comparator.comparingInt(ranks::get));
         if (sourceChanged) rebuildSources();
         // Paging compares the visible count right after appending, so it cannot wait.
         if (immediate) display(false);
@@ -540,14 +542,16 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         // The penalty is 0 or 1: a stable partition equals the former stable sort
         // and keeps relevance/arrival order, with one health lookup per card.
         List<Vod> visible = new ArrayList<>();
-        List<Vod> penalized = new ArrayList<>();
+        List<Vod> penalized = new ArrayList<>(), last = new ArrayList<>();
         for (Vod item : items) {
             if (!selected.isEmpty() && !selected.equals(item.getSiteKey())) continue;
             if (ResourceHealth.isFiltered(revision, item.getSiteKey(), item.getId())) continue;
-            if (ResourceHealth.searchPenalty(revision, item.getSiteKey(), item.getId()) > 0) penalized.add(item);
+            if (ranks.get(item) >= LAST) last.add(item);
+            else if (ResourceHealth.searchPenalty(revision, item.getSiteKey(), item.getId()) > 0) penalized.add(item);
             else visible.add(item);
         }
         visible.addAll(penalized);
+        visible.addAll(last);
         binding.results.setContentDescription(keyword() + "，影片列表，共" + visible.size() + "项");
         cards.setItems(visible, new DiffCallback<Vod>() {
             @Override public boolean areItemsTheSame(Vod oldItem, Vod newItem) {

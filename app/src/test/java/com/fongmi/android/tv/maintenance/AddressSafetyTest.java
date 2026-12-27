@@ -140,5 +140,8 @@ public class AddressSafetyTest {
         kept("malformed", "https://example.com/a b", "https://example.com/a\nb", "https://example.com/a\u202eb", "https://example.com/\u0430", "http://１９２.１６８.１.８/tv", "https://", "http://a..com/tv", "http://.com/tv");
         kept("length", "https://example.com/" + "天".repeat(200));
         assertNotEquals("", AddressSafety.problem("https://example.com/" + "a/".repeat(30) + "1234567890"));
+        for (String path : new String[]{"mypwd/rose/tv.json", "mycookie/rose/tv.json"}) assertEquals("path", AddressSafety.problem("https://example.com/" + path));
+        assertEquals("ip", AddressSafety.problem("https://example.com/8.8.8.8.json"));
+        assertEquals("lan", AddressSafety.problem("https://example.com/box.local.json"));
     }
 }

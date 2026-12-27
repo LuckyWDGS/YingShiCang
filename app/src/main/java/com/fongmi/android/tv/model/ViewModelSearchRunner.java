@@ -146,8 +146,9 @@ final class ViewModelSearchRunner {
         for (Site site : sites) if (!leftOut(site)) usable.add(site);
         leftOut = sites.size() - usable.size();
         for (Site site : usable) sourceIds.put(site, SourceIdentity.of(scope, site));
-        List<Site> active = LastSources.behind(bench.active(usable, sourceIds::get));
-        for (int query = 0; query < queries; query++) for (Site site : active) pending.add(new Attempt(site, 0, query));
+        List<Site> active = bench.active(usable, sourceIds::get);
+        for (boolean last : new boolean[]{false, true})
+            for (int query = 0; query < queries; query++) for (Site site : active) if (LastSources.isLast(site) == last) pending.add(new Attempt(site, 0, query));
         total = active.size() * queries; completed = failed = hits = 0; lastError = ""; status = progress;
         runFailures.clear(); answered = false;
         lost.clear(); withCards.clear(); empty.clear(); waitedMs = 0; neverRan = 0;

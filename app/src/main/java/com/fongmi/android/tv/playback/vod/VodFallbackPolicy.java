@@ -162,6 +162,8 @@ class VodFallbackPolicy {
     private void fallbackToNextSource(boolean force) {
         if (!force) state.addFailedId(host.getVodKey(), host.getVodId());
         forgetOutdatedSearch();
+        // Once a source was picked by hand the list holds whatever has the name in its title: by itself only the same film is taken.
+        if (!force) state.setAutoFallback(true);
         state.getSources().removeIf(this::mismatch);
         if (hasReadySource() || force && state.hasSources()) nextSource();
         else if (!state.hasFallbackSearchStarted() || force) search(host.getVodName(), true);

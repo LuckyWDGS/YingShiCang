@@ -109,12 +109,12 @@ public class ViewModelSearchRunnerTest {
         var timer = Executors.newSingleThreadScheduledExecutor();
         var runner = new ViewModelSearchRunner(workers, timer, 5000, 1);
         var asked = new java.util.concurrent.CopyOnWriteArrayList<String>();
-        var done = new CountDownLatch(4);
+        var done = new CountDownLatch(8);
         try {
             var sites = java.util.stream.Stream.of("哔哩┃合集", "甲", "B站", "乙").map(name -> Site.get(name, name)).toList();
-            runner.start(sites, site -> () -> { asked.add(site.getName()); done.countDown(); return null; }, result -> {}, status -> {});
+            runner.start(sites, 2, (site, query) -> () -> { asked.add(site.getName() + query); done.countDown(); return null; }, result -> {}, status -> {});
             assertTrue(done.await(5, TimeUnit.SECONDS));
-            assertEquals(java.util.List.of("甲", "乙", "哔哩┃合集", "B站"), asked);
+            assertEquals(java.util.List.of("甲0", "乙0", "甲1", "乙1", "哔哩┃合集0", "B站0", "哔哩┃合集1", "B站1"), asked);
         } finally {
             runner.stop(); workers.shutdownNow(); timer.shutdownNow();
         }

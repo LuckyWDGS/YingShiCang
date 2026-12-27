@@ -1198,7 +1198,8 @@ public class VodPlaybackController {
 
     private void detailEmpty(boolean shouldFinish) {
         settling = null;
-        if (shouldFinish || host.isFromCollect()) {
+        // A source tried in place of a failed one that has nothing either is no reason to close the page: the next one is tried.
+        if (!state.isAutoFallback() && (shouldFinish || host.isFromCollect())) {
             host.finishVod();
             return;
         }

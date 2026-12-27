@@ -56,6 +56,7 @@ public class VodLineFlowTest {
     // A film started on this page and not stopped since, failed or not (player().hasPlaySpec()).
     private boolean session;
     private int finished;
+    private boolean fromCollect;
     // The configuration's address, whether it is there, and what waits for it: one at a time, as SiteViewModel.awaitConfig has it.
     private String config = "配置一";
     private boolean configReady = true;
@@ -1671,6 +1672,28 @@ public class VodLineFlowTest {
         assertEquals("哔哩", key);
     }
 
+    /** Opened from the search, whose page closes over a title without a detail: not over a source tried in place of a failed one (2026-12-26, found in review). */
+    @Test
+    public void aSourceTriedInPlaceOfAFailedOneThatHasNothingDoesNotCloseThePage() {
+        fromCollect = true;
+        saved("线路", "第2集");
+        open(line("线路", 5));
+        addressFails();
+        otherSource("qb");
+        assertEquals("qb", key);
+        openNothing();
+        assertEquals(0, finished);
+        otherSource("other");
+        assertEquals("other", key);
+    }
+
+    @Test
+    public void aTitleOpenedFromTheSearchThatHasNothingStillClosesThePage() {
+        fromCollect = true;
+        openNothing();
+        assertEquals(1, finished);
+    }
+
     /** The user picks another source of the same title from the list. */
     private void pickSource(String site) {
         Vod vod = new Vod() {
@@ -2619,7 +2642,7 @@ public class VodLineFlowTest {
         boolean isOwner() { return getHistoryKey().equals(filmKey); }
         @Override public String getHistoryKey() { return key + "@@@" + ID + "@@@" + controller.getConfigId(); }
         @Override public boolean isSiteChangeable() { return changeable; }
-        @Override public boolean isFromCollect() { return false; }
+        @Override public boolean isFromCollect() { return fromCollect; }
         @Override public boolean isHostFinishing() { return false; }
         @Override public boolean isPlayerEmpty() { return false; }
         @Override public boolean hasPlaybackSession() { return session; }

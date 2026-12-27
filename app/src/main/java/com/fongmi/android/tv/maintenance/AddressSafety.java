@@ -33,7 +33,7 @@ public final class AddressSafety {
             "authorization", "authkey", "authcode", "passkey", "passcode", "appkey", "username", "userid", "invitecode",
             "kami", "mima", "tiquma", "fangwenma", "duihuanma", "yanzhengma", "dingyue", "huiyuan", "yonghu", "zhanghao", "zhanghu", "kouling", "miyao", "shouquan", "jihuo", "jihuoma", "yaoqingma", "fufei", "zhuanshu");
     /** And these also in the middle of a word: mytoken, usersecret. */
-    private static final List<String> PRIVATE_PARTS = List.of("token", "secret", "passw", "pswd", "apikey", "subscri", "accesskey", "credential", "cdkey", "licens", "licenc",
+    private static final List<String> PRIVATE_PARTS = List.of("token", "secret", "passw", "pswd", "apikey", "subscri", "accesskey", "credential", "cdkey", "licens", "licenc", "pwd", "cookie",
             "activation", "dingyue", "huiyuan", "yonghu");
     /** The simplified and the traditional forms. */
     private static final List<String> PRIVATE_HAN = List.of("口令", "密码", "密碼", "密钥", "密鑰", "秘钥", "秘鑰", "私钥", "私鑰", "密匙", "金钥", "金鑰", "令牌", "卡密", "凭证", "憑證",
@@ -221,7 +221,7 @@ public final class AddressSafety {
     /** A proxy also takes an address without its scheme: https://proxy/box.duckdns.org/tv.json. "" for a public host, and for no host. */
     private static String inside(String segment) {
         String name = segment.toLowerCase(Locale.ROOT).replaceFirst(":\\d{1,5}$", "").replaceFirst("\\.+$", "");
-        if (name.matches("\\d{1,3}(\\.\\d{1,3}){3}")) return "ip";
+        if (name.matches("\\d{1,3}(\\.\\d{1,3}){3}(\\.[a-z][a-z0-9]*)?")) return "ip";
         // Written short they still are addresses: 10.1, 127.1, 192.168.8.
         if (name.matches("(10|127|172|192)(\\.\\d{1,8}){1,2}")) return "ip";
         if (name.equals("localhost")) return "lan";
@@ -229,7 +229,7 @@ public final class AddressSafety {
         if (extension(name)) {
             String bare = name.substring(0, name.lastIndexOf('.'));
             if (dynamic(bare)) return "dynamic";
-            if (router(bare)) return "lan";
+            if (router(bare) || bare.matches(".+\\.(local|lan|localdomain)")) return "lan";
             return bare.split("\\.").length > 2 && where(bare).equals("dynamic") ? "dynamic" : "";
         }
         if (name.indexOf('.') < 0) return "";

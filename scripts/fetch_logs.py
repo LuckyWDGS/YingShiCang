@@ -368,14 +368,19 @@ def report_facts(row, info, show_address=False):
     by = route.get("by", "manual")
     lines = [f"{when}  App {printable(row['version'])}  {'手动' if by == 'manual' else '自动（' + printable(by).removeprefix('auto:') + '）'}  报告 {row['batch']}"]
     if not isinstance(config, dict):
-        return lines + ["  这一版的日志还没有配置情况"]
+        return lines + ["  这一版的日志还没有配置情况"] + address_facts(row, route, show_address)
     for name, title in (("cfg", "正在用的配置"), ("sites", "片源"), ("plugin", "插件包"), ("catalog", "来自目录"), ("paused", "加载已暂停"),
                         ("load", "这次启动的加载"), ("before", "上次启动的加载"), ("error", "没有取到")):
         if config.get(name):
             lines.append(f"  {title}：{printable(config[name])}")
     if not config.get("cfg") and not config.get("error"):
         lines.append("  上传时没有载入任何配置")
-    address = route.get("address", "")
+    return lines + address_facts(row, route, show_address)
+
+
+def address_facts(row, route, show_address):
+    """What became of the configuration's address with that upload."""
+    lines, address = [], str(route.get("address", ""))
     if address == "attached":
         if show_address:
             lines.append("  配置地址：" + (address_in(unpacked(row["store"].read(row["key"])).decode("utf-8", errors="replace")) or "日志里没有找到"))
