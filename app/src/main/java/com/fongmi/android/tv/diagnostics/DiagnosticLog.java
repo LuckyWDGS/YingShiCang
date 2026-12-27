@@ -132,12 +132,16 @@ public final class DiagnosticLog {
 
     /** What the runtime says of code that went wrong begins like this, whoever's code it is. */
     private static final java.util.regex.Pattern OF_CODE = java.util.regex.Pattern.compile("Attempt to |length=|(?i:index)[ :]|begin |start |\\S+ cannot be cast to |divide by zero|No (virtual|static|direct|interface|instance|field)|"
-            + "Failed resolution|Didn't find class|dlopen |pthread_create|stack size|Rejecting class|Expected |-?\\d+$");
+            + "Failed resolution|Didn't find class|dlopen |pthread_create|stack size|Rejecting class|-?\\d+$");
 
     /** Thrown by a plugin in words of its own, although the type is the runtime's: IllegalStateException("Some Title"). */
     private static boolean ofPlugin(Throwable error) {
-        StackTraceElement[] frames = error.getStackTrace();
-        return frames.length > 0 && PluginCrashGuard.isPluginClass(frames[0].getClassName()) && !OF_CODE.matcher(error.getMessage()).lookingAt();
+        for (StackTraceElement frame : error.getStackTrace()) {
+            // Objects.requireNonNull(film, "Some Title") throws in the plugin's name.
+            if (frame.getClassName().equals("java.util.Objects")) continue;
+            return PluginCrashGuard.isPluginClass(frame.getClassName()) && !OF_CODE.matcher(error.getMessage()).lookingAt();
+        }
+        return false;
     }
 
     /** The message, when it names code; "" otherwise. One made from its cause (new IllegalStateException(error)) repeats that one's words. */

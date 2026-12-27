@@ -1556,6 +1556,8 @@ public final class HomeDiscovery {
         binding.recycler.post(() -> {
             if (token != generation || busy) return;
             if (!activeScreen) onReturn = () -> goOn(token, round);
+            // Another round can have come in between, a source's retry for one, and have ended the looking.
+            else if (!more || scanBudget.paused()) return;
             else if (items.isEmpty()) round.run();
             else loadNearEnd();
         });

@@ -1333,6 +1333,30 @@ public class VodLineFlowTest {
         assertEquals("what comes from now on is added to them", List.of(2, 3), drawnSources);
     }
 
+    /** A phone put another configuration in place while the found sources were on screen: a key of theirs can be another source now. */
+    @Test
+    public void sourcesOfAnotherConfigurationAreNeitherDrawnNorOpened() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        controller.search("QA");
+        otherSource("qb");
+        assertEquals(List.of(1), drawnSources);
+        configReplaced();
+        otherSource("qc");
+        assertEquals("a batch from before is not added", List.of(1), drawnSources);
+        int asked = requests.size();
+        Vod vod = new Vod() {
+            @Override public String getName() { return "QA"; }
+            @Override public String getId() { return ID; }
+        };
+        vod.setSite(Site.get("qb", "QB"));
+        controller.selectSource(vod);
+        assertEquals(KEY, key);
+        assertEquals(asked, requests.size());
+        assertEquals("they leave the page", List.of(1, 0), drawnSources);
+        assertEquals(List.of("站源已变更，请重新选择"), notices);
+    }
+
     @Test
     public void aPageWithoutOtherSourcesDrawsNone() {
         saved("线路一", "第5集");

@@ -276,7 +276,7 @@ def show(rows):
         route = ((row["info"] or {}).get("device") or {}).get("upload") or {}
         fell = f"  （R2 失败：{printable(route.get('why', '?'))}）" if route.get("from") == "r2" else ""
         fell += "  有配置地址" if route.get("address") == "attached" else ""
-        print(f"{when}  {row['store'].label:<3}  {row['device']:<9}  {model}  Android {android}  App {app or row['version']}"
+        print(f"{when}  {row['store'].label:<3}  {row['device']:<9}  {model}  Android {android}  App {app or printable(row['version'])}"
               f"  {row['size'] / 1024:.0f} KB  报告 {row['batch']}{fell}")
 
 
@@ -408,7 +408,8 @@ def users_of(rows, wanted, read):
 
     newest, found = {}, {}
     for row in rows:
-        config = ((read(row) or {}).get("device") or {}).get("config")
+        # A build before CONFIG_FROM, gone back to, says nothing either: its facts are not worth a request.
+        config = ((read(row) or {}).get("device") or {}).get("config") if version_of(row["version"]) >= CONFIG_FROM else None
         if not isinstance(config, dict):
             # What an earlier upload said is not what is in use now.
             newest.setdefault(row["device"], "untold")
@@ -596,8 +597,7 @@ def main():
     stores = open_stores()
     try:
         if args.command == "match":
-            rows = [row for row in uploads(stores) if version_of(row["version"]) >= CONFIG_FROM]
-            print_users(users_of(rows, wanted, lambda row: read_json(row["store"], row["key"][:-4] + ".device.json")), wanted)
+            print_users(users_of(uploads(stores), wanted, lambda row: read_json(row["store"], row["key"][:-4] + ".device.json")), wanted)
             return
         if args.command == "config":
             if DEVICE.fullmatch(args.which.upper()):

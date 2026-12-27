@@ -60,7 +60,10 @@ public class CrashSummaryTest {
     @Test
     public void whatAPluginThrowsItselfStaysOut() {
         String plugin = "com.qa.spider.Titles";
-        for (Throwable error : new Throwable[]{new IllegalStateException("Dune /sdcard/Movies/Dune.mkv"), new SecurityException("Dune"), new NullPointerException("Dune")}) {
+        NullPointerException required = new NullPointerException("Dune");
+        required.setStackTrace(new StackTraceElement[]{new StackTraceElement("java.util.Objects", "requireNonNull", "Objects.java", 259), new StackTraceElement(plugin, "homeContent", "SourceFile", 12)});
+        assertFalse(DiagnosticLog.crashSummary(required).contains("Dune"));
+        for (Throwable error : new Throwable[]{new IllegalStateException("Dune /sdcard/Movies/Dune.mkv"), new IllegalStateException("Expected Dune /sdcard/Movies/Dune.mkv"), new SecurityException("Dune"), new NullPointerException("Dune")}) {
             String summary = DiagnosticLog.crashSummary(thrownIn(plugin, error));
             assertTrue(summary, summary.startsWith(error.getClass().getName() + " at " + plugin));
             assertFalse(summary, summary.contains("Dune"));

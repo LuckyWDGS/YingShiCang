@@ -144,7 +144,15 @@ final class PluginStarts {
     }
 
     private synchronized boolean begin(Start<?> asked) {
-        return asked.begun = asked.permit = asked.askers > 0 || asked.ahead;
+        asked.begun = asked.permit = asked.askers > 0 || asked.ahead;
+        // One started ahead that was in the queue before a search: it takes no turn from what the search waits for.
+        if (asked.begun && asked.askers == 0 && extra < spare && isWaitedFor()) goOnWithout(asked);
+        return asked.begun;
+    }
+
+    private boolean isWaitedFor() {
+        for (Start<?> other : starts.values()) if (other.askers > 0 && !other.begun) return true;
+        return false;
     }
 
     private synchronized void forget(Object plugin, Start<?> asked) {

@@ -284,6 +284,26 @@ public class PluginStartsTest {
         assertAllBack(1, permits);
     }
 
+    /** Queued before the search came, four slow ones had the next turns all the same. */
+    @Test
+    public void aStartAheadThatWasQueuedFirstTakesNoTurnFromASearch() throws Exception {
+        Semaphore permits = new Semaphore(1, true);
+        PluginStarts starts = starts(permits, 1);
+        Slow first = new Slow(), ahead = new Slow();
+        Future<?> other = workers.submit(() -> starts.start("first", 5_000, first));
+        first.awaitBegun();
+        workers.submit(() -> { starts.ahead("ahead", ahead); return null; });
+        for (int i = 0; i < 100 && permits.getQueueLength() == 0; i++) Thread.sleep(10);
+        Future<String> own = workers.submit(() -> starts.start("own", 2_000, () -> "own"));
+        for (int i = 0; i < 100 && permits.getQueueLength() < 2; i++) Thread.sleep(10);
+        first.end();
+        other.get(2, TimeUnit.SECONDS);
+        assertEquals("own", own.get(2, TimeUnit.SECONDS));
+        ahead.awaitBegun();
+        ahead.end();
+        assertAllBack(1, permits);
+    }
+
     /** One waiting for its turn keeps its place when a search that wanted it too has gone. */
     @Test
     public void aStartAheadStillInTheQueueStaysThere() throws Exception {

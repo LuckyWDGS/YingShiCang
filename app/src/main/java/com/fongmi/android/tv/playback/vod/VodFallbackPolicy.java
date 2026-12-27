@@ -62,7 +62,8 @@ class VodFallbackPolicy {
     }
 
     void onSearchResult(Result result) {
-        if (result == null) return;
+        // One waited for is tried all the same: its detail tells, and the search is made anew (searchFinished).
+        if (result == null || isForeign() && !state.isSelectFirstSource()) return;
         List<Vod> items = new ArrayList<>(result.getList());
         items.removeIf(this::mismatch);
         state.getSources().removeIf(this::mismatch);
@@ -76,7 +77,20 @@ class VodFallbackPolicy {
     /** For a page made anew over the kept state (the font size changed): the page before it has taken these from the queue. */
     void showSources() {
         // Those of another configuration cannot be opened in this one: a key can stand for another source there.
-        if (state.hasSources() && !(state.isSearchOutdated() && isSearchReplaced())) host.renderSources(state.getSources());
+        if (state.hasSources() && !isForeign()) host.renderSources(state.getSources());
+    }
+
+    /** The candidates are of a configuration that is no longer in use. */
+    private boolean isForeign() {
+        return state.isSearchOutdated() && isSearchReplaced();
+    }
+
+    /** At the press on one of them: they leave the page, and nothing is asked. */
+    boolean dropForeign() {
+        if (!state.hasSources() || !isForeign()) return false;
+        state.getSources().clear();
+        host.renderSources(state.getSources());
+        return true;
     }
 
     /**

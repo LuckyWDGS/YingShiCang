@@ -500,7 +500,7 @@ public class SiteApi {
             SpiderDebug.log("home", home);
             SpiderDebug.log("homeVideo", video);
             Result result = Result.fromJson(home);
-            result.setList(HomeCards.merge(result.getList(), Result.fromJson(video).getList()));
+            result.setList(HomeCards.merge(result.getList(), cards(video)));
             setTypes(site, result);
             return result;
         } else if (site.getType() == 4) {
@@ -521,6 +521,15 @@ public class SiteApi {
                 setTypes(site, result);
                 return result;
             }
+        }
+    }
+
+    /** The second list of a home page; one that cannot be read does not take the first with it. */
+    private static List<Vod> cards(String video) {
+        try {
+            return Result.fromJson(video).getList();
+        } catch (RuntimeException unreadable) {
+            return new ArrayList<>();
         }
     }
 

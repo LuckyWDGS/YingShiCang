@@ -190,16 +190,17 @@ public class Action implements Process {
             History.sync(config.getId(), targets);
             RefreshEvent.history();
         } else {
-            SourceManager.open(config, getCallback(targets, force));
+            SourceManager.open(config, getCallback(config, targets, force));
         }
     }
 
-    private Callback getCallback(List<History> targets, boolean force) {
+    private Callback getCallback(Config config, List<History> targets, boolean force) {
         return new Callback() {
             @Override
             public void success() {
                 int cid = VodConfig.getCid();
-                if (force) History.delete(cid);
+                // An address that has become a catalog leads to one of its lines, with a history of its own: nothing of that is replaced.
+                if (force && config.getUrl().equals(VodConfig.getUrl())) History.delete(cid);
                 History.sync(cid, targets);
                 RefreshEvent.history();
             }

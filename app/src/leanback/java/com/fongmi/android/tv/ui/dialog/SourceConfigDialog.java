@@ -115,7 +115,11 @@ public class SourceConfigDialog extends DialogFragment {
     }
     /** A cast or a phone's history took the switch's place: that one no longer answers. */
     @Subscribe(threadMode=ThreadMode.MAIN) public void onLoaded(ConfigEvent event) {
-        if (!switching || event.type() != ConfigEvent.Type.COMMON || SourceManager.busy()) return;
+        if (event.type() == ConfigEvent.Type.COMMON) settle();
+    }
+    /** Also on return: what ended meanwhile was told to nobody here. */
+    private void settle() {
+        if (!switching || SourceManager.busy()) return;
         saving = switching = false;
         status("已添加，切换没有完成，已改为加载其他配置",false); idle();
     }
@@ -132,6 +136,7 @@ public class SourceConfigDialog extends DialogFragment {
         getDialog().getWindow().setDimAmount(0.72f);
         getDialog().getWindow().setLayout((int)(ResUtil.getScreenWidth()*.64f),-2);
         EventBus.getDefault().register(this);
+        settle();
         handler.post(refreshAddress);
     }
     @Override public void onStop() { handler.removeCallbacks(refreshAddress); EventBus.getDefault().unregister(this);super.onStop(); }

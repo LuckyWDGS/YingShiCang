@@ -822,6 +822,11 @@ public class VodPlaybackController {
     }
 
     public void selectSource(Vod item) {
+        // Its key can stand for another source in the configuration in use now.
+        if (fallbackPolicy.dropForeign()) {
+            host.showDetailMessage("站源已变更，请重新选择");
+            return;
+        }
         origin = null;
         switchSource(item, false);
     }

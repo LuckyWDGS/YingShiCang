@@ -570,6 +570,8 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
                 if (discovery != null) discovery.configChanged();
                 break;
             case VOD:
+                // Also when another load came in the place of the one at the start, whose callback says nothing then.
+                showContent();
                 RefreshEvent.history();
                 RefreshEvent.home();
                 setLogo();

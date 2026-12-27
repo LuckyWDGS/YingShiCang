@@ -574,8 +574,9 @@ public class VodConfig extends BaseConfig {
     public ConfigFacts getFacts() {
         ConfigFacts held = facts;
         String jar = spider;
-        // Its package can have come later than the configuration, with the first source that asked for it again.
-        return held == null || !held.plugin().isEmpty() || TextUtils.isEmpty(jar) ? held : held.plugin(BaseLoader.get().loadedHash(jar));
+        // Its package can have come later than the configuration, with the first source that asked for it again, and be another one then.
+        String now = held == null || TextUtils.isEmpty(jar) ? null : BaseLoader.get().loadedHash(jar);
+        return TextUtils.isEmpty(now) ? held : held.plugin(now);
     }
 
     public List<Site> getSites() {

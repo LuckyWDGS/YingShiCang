@@ -34,7 +34,7 @@ public final class AddressSafety {
             "authorization", "authkey", "authcode", "passkey", "passcode", "appkey", "username", "userid", "invitecode",
             "kami", "mima", "tiquma", "fangwenma", "duihuanma", "yanzhengma", "dingyue", "huiyuan", "yonghu", "zhanghao", "zhanghu", "kouling", "miyao", "shouquan", "jihuo", "jihuoma", "yaoqingma", "fufei", "zhuanshu");
     /** And these also in the middle of a word: mytoken, usersecret. */
-    private static final List<String> PRIVATE_PARTS = List.of("token", "secret", "passw", "apikey", "subscri", "accesskey", "credential", "cdkey", "licens", "licenc",
+    private static final List<String> PRIVATE_PARTS = List.of("token", "secret", "passw", "pswd", "apikey", "subscri", "accesskey", "credential", "cdkey", "licens", "licenc",
             "activation", "dingyue", "huiyuan", "yonghu");
     /** The simplified and the traditional forms. */
     private static final List<String> PRIVATE_HAN = List.of("口令", "密码", "密碼", "密钥", "密鑰", "秘钥", "秘鑰", "私钥", "私鑰", "密匙", "金钥", "金鑰", "令牌", "卡密", "凭证", "憑證",
@@ -150,7 +150,7 @@ public final class AddressSafety {
         // "192.168.1.2", and the short and hexadecimal forms that still are an address.
         if (last.matches("\\d+|0x[0-9a-f]*")) return "ip";
         if (labels.length < 2 || LOCAL.contains(last)) return "lan";
-        for (String router : ROUTERS) if (host.equals(router) || host.endsWith("." + router)) return "lan";
+        if (router(host)) return "lan";
         if (!last.matches("[a-z]{2,}|xn--[a-z0-9-]+")) return "malformed";
         if (dynamic(host)) return "dynamic";
         for (int i = 0; i < labels.length - 1; i++) {
@@ -159,6 +159,11 @@ public final class AddressSafety {
             if (i < labels.length - 2 && !readable(IDN.toUnicode(labels[i]), true)) return "host";
         }
         return "";
+    }
+
+    private static boolean router(String host) {
+        for (String router : ROUTERS) if (host.equals(router) || host.endsWith("." + router)) return true;
+        return false;
     }
 
     private static boolean dynamic(String host) {
@@ -218,11 +223,15 @@ public final class AddressSafety {
     private static String inside(String segment) {
         String name = segment.toLowerCase(Locale.ROOT).replaceFirst(":\\d{1,5}$", "").replaceFirst("\\.+$", "");
         if (name.matches("\\d{1,3}(\\.\\d{1,3}){3}")) return "ip";
+        // Written short they still are addresses: 10.1, 127.1, 192.168.8.
+        if (name.matches("(10|127|172|192)(\\.\\d{1,8}){1,2}")) return "ip";
         if (name.equals("localhost")) return "lan";
         // home.json and nas.tv.json are files, not machines at home; box.duckdns.org.json is named after one.
         if (extension(name)) {
             String bare = name.substring(0, name.lastIndexOf('.'));
-            return dynamic(bare) || bare.split("\\.").length > 2 && where(bare).equals("dynamic") ? "dynamic" : "";
+            if (dynamic(bare)) return "dynamic";
+            if (router(bare)) return "lan";
+            return bare.split("\\.").length > 2 && where(bare).equals("dynamic") ? "dynamic" : "";
         }
         if (name.indexOf('.') < 0) return "";
         String where = where(name);

@@ -3,6 +3,7 @@ package com.fongmi.android.tv.ui.activity;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.View;
@@ -85,6 +86,7 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
         Intent intent = new Intent(activity, VodActivity.class);
         intent.putExtra("key", key);
         intent.putExtra("result", result);
+        intent.putExtra("config", VodConfig.getUrl());
         activity.startActivity(intent);
     }
 
@@ -92,8 +94,9 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
         return getIntent().getStringExtra("key");
     }
 
+    /** Its categories are of one configuration: under another the page is that one's source's own. */
     private Result getResult() {
-        return getIntent().getParcelableExtra("result");
+        return TextUtils.equals(getIntent().getStringExtra("config"), VodConfig.getUrl()) ? getIntent().getParcelableExtra("result") : null;
     }
 
     private Site findSite() {

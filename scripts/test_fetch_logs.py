@@ -185,6 +185,10 @@ class ConfigCommandTest(unittest.TestCase):
             fetch_logs.print_routes(*fetch_logs.routes([dict(self.row(), store=Store("aliyun"), day="2026-12-26")], lambda row: info, "2026-12-20"), "2026-12-20")
         self.assertIn("[hidden]", out.getvalue())
         self.assertNotIn("example", out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()) as out, mock.patch.object(fetch_logs, "read_json", return_value={"device": {}}):
+            fetch_logs.show([dict(self.row(version="tv.example.com"), size=1024)])
+        self.assertIn("App [hidden]", out.getvalue())
+        self.assertNotIn("example", out.getvalue())
 
     def test_the_address_is_hidden_wherever_it_stands(self):
         for log in (LOG + "2026-12-26T00:00:02Z\tapp_start\tx\n", LOG[:-1],
@@ -216,13 +220,13 @@ class ConfigCommandTest(unittest.TestCase):
                  11: {"before": f"ok cfg={MARK} from=saved"}, 13: {"cfg": MARK, "load": "ok"}}
         rows = [self.row("AAAA-AAAA", 1), self.row("BBBB-BBBB", 2), self.row("BBBB-BBBB", 3), self.row("CCCC-CCCC", 4), self.row("DDDD-DDDD", 5), self.row("EEEE-EEEE", 6), self.row("FFFF-FFFF", 7), self.row("GGGG-GGGG", 8),
                 self.row("HHHH-HHHH", 9), self.row("JJJJ-JJJJ", 10), self.row("KKKK-KKKK", 11),
-                self.row("LLLL-LLLL", 12), self.row("LLLL-LLLL", 13)]
+                self.row("LLLL-LLLL", 12), self.row("LLLL-LLLL", 13), self.row("MMMM-MMMM", 14, version="3.7.7"), self.row("MMMM-MMMM", 13)]
         found = fetch_logs.users_of(rows, MARK, lambda r: self.info(facts[r["modified"]]) if r["modified"] in facts else None)
         # C went on to another one after the cut-off load, G tried this one and kept its own. F and H hold nothing, and this
         # is what they tried last; J tried another since. K has not loaded any, and the one before went well.
-        # The newest upload of L does not say what it has.
+        # The newest upload of L does not say what it has, M went back to a build that never does.
         self.assertEqual({"AAAA-AAAA": "held", "BBBB-BBBB": "other", "CCCC-CCCC": "other", "FFFF-FFFF": "tried", "GGGG-GGGG": "other", "HHHH-HHHH": "tried", "JJJJ-JJJJ": "other",
-                          "KKKK-KKKK": "other", "LLLL-LLLL": "untold"}, {device: entry["now"] for device, entry in found.items()})
+                          "KKKK-KKKK": "other", "LLLL-LLLL": "untold", "MMMM-MMMM": "untold"}, {device: entry["now"] for device, entry in found.items()})
         self.assertEqual(3, found["BBBB-BBBB"]["row"]["modified"])
         with contextlib.redirect_stdout(io.StringIO()) as out:
             fetch_logs.print_users(found, MARK)
