@@ -69,6 +69,7 @@ import com.fongmi.android.tv.ui.dialog.RestoreDialog;
 import com.fongmi.android.tv.ui.dialog.SiteDialog;
 import com.fongmi.android.tv.ui.dialog.SourceLineDialog;
 import com.fongmi.android.tv.source.CatalogStore;
+import com.fongmi.android.tv.source.SourceManager;
 import com.fongmi.android.tv.ui.dialog.UaDialog;
 import com.fongmi.android.tv.ui.dialog.UploadQuestion;
 import com.fongmi.android.tv.utils.FileUtil;
@@ -123,6 +124,8 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     private boolean driveOpening;
     private Drawable updateArrow;
     private boolean resumed;
+    /** The progress notice is up for a switch of the configuration. */
+    private boolean loading;
     private final Runnable updateObserver = this::setUpdateText;
     private EditText mediaUrl;
     /** What 取消当前测速／上传 answered; it holds until something runs or ends again. */
@@ -910,8 +913,10 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     private void load(Config config) {
         switch (config.getType()) {
             case 0:
-                // An address typed wrong leaves the configuration in use as it was.
-                com.fongmi.android.tv.source.SourceManager.activate(config, getCallback());
+                // An address taken out takes its configuration with it; one typed wrong leaves the one in use as it was.
+                if (config.isEmpty()) VodConfig.load(config, getCallback());
+                else SourceManager.reload(config, getCallback());
+                loading = !config.isEmpty();
                 break;
             case 1:
                 LiveConfig.load(config, getLiveCallback(config, LiveConfig.get().getConfig()));
@@ -1064,6 +1069,11 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onConfigEvent(ConfigEvent event) {
         if (event.type() != ConfigEvent.Type.COMMON) return;
+        // Another load (a cast, a phone) in the place of the one asked for here: that one no longer answers.
+        if (loading && !SourceManager.busy()) {
+            loading = false;
+            Notify.dismiss();
+        }
         refresh();
     }
 

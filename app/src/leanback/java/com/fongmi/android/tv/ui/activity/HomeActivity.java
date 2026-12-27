@@ -522,14 +522,22 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
 
     /** A second long press used to clear everything at once, where one held a little too long was enough. */
     private void askClearHistory() {
+        // That of the cards on screen: a configuration that is just being loaded is not it.
+        int cid = mAdapter.size() > 1 && mAdapter.get(1) instanceof History item ? item.getCid() : VodConfig.getCid();
         new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("清空全部观看历史？")
                 .setMessage("当前配置的观看记录和进度都会删除，不能撤回。只删一部的话，选中它按确认键。")
-                .setNegativeButton("取消", null).setPositiveButton("清空", (d, w) -> clearHistory())
+                .setNegativeButton("取消", null).setPositiveButton("清空", (d, w) -> clearHistory(cid))
                 .show().getButton(android.app.AlertDialog.BUTTON_NEGATIVE).requestFocus();
     }
 
-    private void clearHistory() {
-        History.clear(VodConfig.getCid());
+    private void clearHistory(int cid) {
+        // Another configuration since the question: its history is not the one that was asked about.
+        if (cid != VodConfig.getCid()) {
+            if (mPresenter.isDelete()) setHistoryDelete(false);
+            getHistory();
+            return;
+        }
+        History.clear(cid);
         mPresenter.setDelete(false);
         mAdapter.removeItems(1, mAdapter.size() - 1);
         if (discovery != null) discovery.focusCurrentTab();

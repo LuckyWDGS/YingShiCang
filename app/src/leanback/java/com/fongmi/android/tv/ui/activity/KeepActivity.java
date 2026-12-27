@@ -12,6 +12,7 @@ import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Keep;
 import com.fongmi.android.tv.databinding.ActivityKeepBinding;
+import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.source.SourceManager;
@@ -27,6 +28,7 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
 
     private ActivityKeepBinding mBinding;
     private KeepAdapter mAdapter;
+    private boolean switching;
 
     public static void start(Activity activity) {
         activity.startActivity(new Intent(activity, KeepActivity.class));
@@ -62,15 +64,34 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
         // When its configuration does not load, the one in use stays.
         SourceManager.activate(config, new Callback() {
             @Override
+            public void start() {
+                switching = true;
+                Notify.progress(getActivity());
+            }
+
+            @Override
             public void success() {
+                hideProgress();
                 VideoActivity.start(getActivity(), item.getSiteKey(), item.getVodId(), item.getVodName(), item.getVodPic());
             }
 
             @Override
             public void error(String msg) {
+                hideProgress();
                 Notify.show(msg);
             }
         });
+    }
+
+    private void hideProgress() {
+        if (switching) Notify.dismiss();
+        switching = false;
+    }
+
+    /** Another load (a cast, a phone) in the place of the one asked for here: that one no longer answers. */
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onConfigEvent(ConfigEvent event) {
+        if (event.type() == ConfigEvent.Type.COMMON && !SourceManager.busy()) hideProgress();
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
@@ -103,5 +124,11 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
     protected void onBackInvoked() {
         if (mAdapter.isDelete()) mAdapter.setDelete(false);
         else super.onBackInvoked();
+    }
+
+    @Override
+    protected void onDestroy() {
+        hideProgress();
+        super.onDestroy();
     }
 }

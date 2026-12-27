@@ -119,6 +119,15 @@ public class Config {
         return item == null ? create(type, url, name) : item.type(type).name(name);
     }
 
+    /**
+     * The configuration of one address at another one, under its id, on which its history and favourites hang. Nothing
+     * is stored here: that is done once the new address has loaded, so one typed wrong leaves the row as it was.
+     */
+    public static Config moved(String from, String to, int type) {
+        Config item = AppDatabase.get().getConfigDao().find(from, type);
+        return item == null ? find(to, type) : item.type(type).url(to);
+    }
+
     public static Config find(Config config) {
         return find(config, config.getType());
     }
