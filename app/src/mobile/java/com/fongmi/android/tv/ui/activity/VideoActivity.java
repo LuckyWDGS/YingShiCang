@@ -672,6 +672,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         mBinding.progressLayout.showContent();
         if (mBinding.name.getText().length() == 0) mBinding.name.setText(getVodName());
         if (mHistory == null) mHistory = history;
+        checkKeepImg();
     }
 
     @Override

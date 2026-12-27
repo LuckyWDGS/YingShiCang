@@ -820,6 +820,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.progressLayout.showContent();
         if (mBinding.name.getText().length() == 0) mBinding.name.setText(getVodName());
         if (mHistory == null) mHistory = history;
+        checkKeepImg();
         if (!isFullscreen() && getCurrentFocus() == null) mBinding.video.requestFocus();
     }
 
