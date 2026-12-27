@@ -170,14 +170,14 @@ public class History implements Diffable<History> {
     }
 
     /**
-     * What a title that has nothing to play is left with for another source, when two 短剧 have its name: its own place, or
-     * for one of them without any a blank one, while the other is what was watched there. Null: found by the name as ever.
+     * What a title that has nothing to play is left with for another source, when two 短剧 have its name: its own place, or a
+     * blank one when it is new here, as whatever was watched there was the other one. Null: that source's own, if any.
      */
     public static History leftWith(int cid, String key, String name) {
         List<History> rows = findByName(cid, name);
         if (!isShared(cid, key, rows)) return null;
         History own = find(cid, key);
-        if (own != null || !isDrama(cid, key.split(AppDatabase.SYMBOL)[0]) || rows.stream().noneMatch(row -> row.isAside() && !row.isMark())) return own;
+        if (own != null || !isDrama(cid, key.split(AppDatabase.SYMBOL)[0]) || rows.stream().anyMatch(row -> row.getKey().equals(key))) return own;
         History blank = new History();
         blank.setKey(key);
         blank.setVodFlag("");
@@ -495,13 +495,13 @@ public class History implements Diffable<History> {
         return isCarried() ? from : getKey();
     }
 
-    /** Saved as watched here: what it was brought from is merged away with that. */
-    public void arrived() {
-        from = null;
-    }
-
+    /** The row its place was brought from is still there: the first save of it as watched here takes that one in. */
     public boolean isArriving() {
         return from != null;
+    }
+
+    public void arrived() {
+        from = null;
     }
 
     private boolean isFrom(History row) {
@@ -549,12 +549,12 @@ public class History implements Diffable<History> {
         return this;
     }
 
-    /** Its card is deleted. That there are two 短剧 of the name stays known, until the last card of the name is. */
+    /** Its card is deleted. That a 短剧 of the name was watched stays known until the last card of the name goes: another's is its. */
     public History forget() {
         List<History> rows = findByName(getCid(), getVodName());
         delete();
         if (rows.stream().allMatch(row -> row.isAside() || row.equals(this))) rows.stream().filter(History::isAside).forEach(History::delete);
-        else if (isShared(getCid(), getKey(), rows)) mark(getCid(), getKey(), getVodName());
+        else mark(getCid(), getKey(), getVodName());
         return this;
     }
 

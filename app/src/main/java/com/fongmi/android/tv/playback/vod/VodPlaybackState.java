@@ -50,7 +50,8 @@ public class VodPlaybackState {
     // source that did not open, or waited for a retry that nobody made any more (2026-12-27, found in review).
     private Carry carry;
     // The 短剧 that another source goes on with, by their histories' keys, one of each source of those (SameName.dramasOf).
-    private List<String> dramas = List.of();
+    // Null until it matters.
+    private List<String> dramas;
     private boolean inPlace;
     private boolean unopened;
     private Vod left;
@@ -78,7 +79,7 @@ public class VodPlaybackState {
      */
     record Carry(String key, String from, String flag, String remarks, long position, long duration) {
         static Carry of(History history) {
-            return new Carry(history.getKey(), history.placeKey(), history.getVodFlag(), history.getVodRemarks(), history.getPosition(), history.getDuration());
+            return new Carry(history.isCarried() ? "" : history.getKey(), history.placeKey(), history.getVodFlag(), history.getVodRemarks(), history.getPosition(), history.getDuration());
         }
 
         Carry forAny() {
@@ -119,7 +120,7 @@ public class VodPlaybackState {
         fallbackSearchStarted = false;
         searchFinished = false;
         carry = null;
-        dramas = List.of();
+        dramas = null;
         inPlace = unopened = false;
         left = leftPlain = offered = marked = null;
         leftConfig = null;
@@ -134,6 +135,7 @@ public class VodPlaybackState {
     Carry getCarry() { return carry; }
     void setCarry(@Nullable Carry value) { carry = value; }
 
+    @Nullable
     List<String> getDramas() { return dramas; }
     void setDramas(List<String> value) { dramas = value; }
 

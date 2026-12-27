@@ -39,6 +39,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -825,6 +826,82 @@ public class SameNameFlowTest {
         controller.onTimeChanged(now += 10_000, position, duration);
         leave();
         assertEquals("m1=7", cards());
+    }
+
+    /**
+     * Anything a user can do, in any order. The place tells whose it is: its last digit is 1 or 2 for the two dramas, 0 when
+     * it was watched on another source opened by itself. Neither is ever opened where the other one was left.
+     */
+    @Test
+    public void inNoOrderDoTheyMix() throws Exception {
+        for (int seed = 0; seed < 1500; seed++) {
+            Random random = new Random(seed);
+            StringBuilder steps = new StringBuilder("seed " + seed);
+            table.clear();
+            for (int visit = 0; visit < 7; visit++) {
+                searches.clear();
+                String site = random.nextInt(3) == 0 ? "m" : "ai", title = site.equals("m") ? "1" : random.nextBoolean() ? ONE : TWO;
+                steps.append(" | ").append(site).append(title);
+                page(site, title);
+                boolean empty = random.nextInt(5) == 0;
+                int whose = site.equals("m") ? 0 : title.equals(ONE) ? 1 : 2;
+                History row = table.get(site + "@@@" + title + "@@@1");
+                if (empty) {
+                    // Tried before and never played there: what another source has can be of either.
+                    if (row != null && row.getDuration() <= 0) whose = 0;
+                    hasNothing();
+                    steps.append(" empty");
+                } else {
+                    opens();
+                    if (whose == 0) whose = Math.max(0, tag());
+                    else assertTrue(steps + " -> " + at(), tag() <= 0 || tag() == whose);
+                }
+                for (int step = random.nextInt(5); step > 0; step--) {
+                    int what = random.nextInt(4);
+                    if (what == 0 && state.hasFlags()) {
+                        int episode = 1 + random.nextInt(50);
+                        duration = random.nextBoolean() ? EPISODE_MS : 20 * 60_000;
+                        watch(episode, (1 + random.nextInt(9000)) * 10L + whose);
+                        steps.append(" play").append(at());
+                    } else if (what == 1) {
+                        String[] to = List.of("m:1", "n:1", "ai:" + ONE, "ai:" + TWO).get(random.nextInt(4)).split(":");
+                        steps.append(" pick ").append(to[0]).append(to[1]);
+                        pick(to[0], to[1]);
+                        if (random.nextInt(4) == 0) {
+                            hasNothing();
+                            steps.append(" empty");
+                            continue;
+                        }
+                        opens();
+                        int own = to[0].equals("ai") ? to[1].equals(ONE) ? 1 : 2 : 0;
+                        if (own != 0) {
+                            assertTrue(steps + " -> " + at(), tag() <= 0 || tag() == own);
+                            whose = own;
+                        } else if (whose != 0) assertTrue(steps + " -> " + at(), tag() <= 0 || tag() == whose);
+                        else whose = Math.max(0, tag());
+                    } else if (what == 2 && state.hasFlags()) {
+                        opens();
+                        steps.append(" again");
+                        assertTrue(steps + " -> " + at(), tag() <= 0 || whose == 0 || tag() == whose);
+                    } else if (what == 3 && state.hasFlags()) {
+                        play();
+                        steps.append(" address");
+                    }
+                }
+                leave();
+                steps.append(" => ").append(cards());
+                if (random.nextInt(8) == 0 && !new Rows().find(1, 0).isEmpty()) {
+                    History card = new Rows().find(1, 0).get(0);
+                    card.forget();
+                    steps.append(" delete ").append(card.getSiteKey()).append(card.getVodId());
+                }
+            }
+        }
+    }
+
+    private int tag() {
+        long position = state.getHistory().getPosition();
+        return position <= 0 ? -1 : (int) (position % 10);
     }
 
     /** The media browser of a car makes its histories itself. */

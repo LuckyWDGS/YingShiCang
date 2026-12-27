@@ -80,8 +80,8 @@ public class VodHistoryPolicy {
     }
 
     /** The 短剧 a title opened by its card goes on with (SameName.dramasOf). */
-    public List<String> dramasOf(History history) {
-        return SameName.dramasOf(history.getKey(), History.findByName(history.getCid(), history.getVodName()).stream().map(History::getKey).toList(), site -> isDrama(history.getCid(), site));
+    public List<String> dramasOf(String key, int cid, String name) {
+        return SameName.dramasOf(key, History.findByName(cid, name).stream().map(History::getKey).toList(), site -> isDrama(cid, site));
     }
 
     /** A 短剧 is left for another source. Without a row of its own that one's history would pass for the other of its name. */
