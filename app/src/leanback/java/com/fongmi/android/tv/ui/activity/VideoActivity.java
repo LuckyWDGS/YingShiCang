@@ -125,6 +125,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private FlagAdapter mFlagAdapter;
     private EpisodeAdapter mEpisodeAdapter;
     private EpisodeRangeAdapter mRangeAdapter;
+    // Extra and saved state: this page went on to another season than the one it was opened for.
+    private static final String SEASON = "season";
     // The seasons are drawn and moved through as the ranges are.
     private EpisodeRangeAdapter mSeasonAdapter;
     private int mSeason = RecyclerView.NO_POSITION;
@@ -359,12 +361,16 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private void openTitle(Intent intent) {
         mVod.reset();
         setIntent(intent);
+        // Not what the title before was called: a first season without a number took over 第二季 from it, in the history too.
+        mBinding.name.setText(getName());
         updateNavigationKey();
         checkId();
     }
 
     @Override
     protected void initView(Bundle savedInstanceState) {
+        Intent season = savedInstanceState == null ? null : savedInstanceState.getParcelable(SEASON);
+        if (season != null) setIntent(season);
         super.initView(savedInstanceState);
         mFrameParams = mBinding.video.getLayoutParams();
         mClock = Clock.create(mBinding.widget.clock);
@@ -499,8 +505,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.season.setAdapter(mSeasonAdapter = new EpisodeRangeAdapter(new EpisodeRangeAdapter.Listener() {
             @Override
             public void onRangeClick(int season) {
-                if (season == mSeason) leaveSeasons();
-                else mVod.pickSeason(season);
+                // The open one has nothing below it when it could not be opened: it is asked for again.
+                if (season != mSeason || !leaveSeasons()) mVod.pickSeason(season);
             }
 
             @Override
@@ -882,6 +888,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         Intent intent = new Intent(getIntent());
         intent.putExtra("id", id);
         intent.putExtra("name", name);
+        intent.putExtra(SEASON, true);
         intent.removeExtra("mark");
         putPic(intent, pic);
         saveHistory(true);
@@ -890,7 +897,6 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         // What was being looked for or found was for the season before.
         mViewModel.stopSearch();
         renderSources(new ArrayList<>());
-        mBinding.name.setText(name);
         openTitle(intent);
         showProgress();
     }
@@ -2069,8 +2075,9 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         Keep keep = new Keep();
         keep.setKey(getHistoryKey());
         keep.setCid(getConfigId());
-        keep.setVodPic(mHistory.getVodPic());
-        keep.setVodName(mHistory.getVodName());
+        // Until the next season's detail is there, mHistory is still the one before's.
+        keep.setVodPic(getHistoryKey().equals(mHistory.getKey()) ? mHistory.getVodPic() : getPic());
+        keep.setVodName(getVodName());
         keep.setSiteName(getSite().getName());
         keep.setCreateTime(System.currentTimeMillis());
         keep.save();
@@ -2651,6 +2658,13 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         super.onStop();
         saveHistory(false);
         if (PlayerSetting.isBackgroundOff()) mClock.stop();
+    }
+
+    /** Android keeps the intent the page was opened with: made anew after its process was ended, it was back on the first season. */
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (getIntent().getBooleanExtra(SEASON, false)) outState.putParcelable(SEASON, getIntent());
     }
 
     @Override

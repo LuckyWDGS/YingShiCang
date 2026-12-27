@@ -60,6 +60,8 @@ final class VodSeasons {
     private boolean waitingSays;
     // Opened from another season, and its detail has not come yet.
     private boolean linked;
+    // The season picked, or the one that was to follow, could not be opened. The page still shows it.
+    private boolean failed;
     // Another source's title in place of the one opened: what the page was called is not a name of this one.
     private boolean switched;
 
@@ -85,7 +87,7 @@ final class VodSeasons {
     void reset() {
         interrupted();
         group = null;
-        known = asked = linked = switched = false;
+        known = asked = linked = failed = switched = false;
         endAsked = null;
     }
 
@@ -114,10 +116,23 @@ final class VodSeasons {
         return value;
     }
 
+    /** The detail of the season that was opened from another has nothing to play. What the page says of it. */
+    String unopened() {
+        failed = true;
+        return "第" + group.open().number() + "季暂时打不开\n可再点这一季重试，或改选其他季";
+    }
+
+    /** The season that could not be opened is asked for again; false when there is none. */
+    boolean retry() {
+        if (!failed) return false;
+        pick(group.at());
+        return true;
+    }
+
     /** The title's detail is on the page. */
     void opened(Vod item) {
         interrupted();
-        asked = false;
+        asked = failed = false;
         group = null;
         name = item.getName();
         pic = item.getPic();
@@ -194,9 +209,9 @@ final class VodSeasons {
         host.renderSeasons(group == null ? List.of() : group.seasons().stream().map(SeasonTitles.Season::number).toList(), group == null ? -1 : group.at());
     }
 
-    /** OK on a season of the row. */
+    /** OK on a season of the row; on the open one it asks again for one that could not be opened. */
     void pick(int index) {
-        if (group == null || index < 0 || index >= group.seasons().size() || index == group.at()) return;
+        if (group == null || index < 0 || index >= group.seasons().size() || index == group.at() && !failed) return;
         if (offered()) open(index, "pick");
         else host.showDetailMessage(VodPlaybackController.CONFIG_REPLACED);
     }
