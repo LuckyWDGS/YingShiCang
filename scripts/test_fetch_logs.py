@@ -1,9 +1,13 @@
 import base64
+import contextlib
 import gzip
+import http.client
+import io
 import json
 import pathlib
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 
 import fetch_logs
@@ -104,6 +108,21 @@ class MarkTest(unittest.TestCase):
                 self.assertEqual(CONFIG, fetch_logs.configuration_text(str(path), False))
 
 
+    def test_why_an_address_could_not_be_read_is_told_without_it(self):
+        address = "https://example.com/private/tv.json"
+        for error, words in ((http.client.InvalidURL(f"URL can't contain control characters. '{address}'"), "InvalidURL"),
+                             (urllib.error.HTTPError(address, 404, address, {}, None), "HTTPError（HTTP 404）"),
+                             (urllib.error.URLError(ConnectionRefusedError(address)), "ConnectionRefusedError"),
+                             (ValueError(address), "ValueError")):
+            with mock.patch("urllib.request.urlopen", side_effect=error), self.assertRaises(SystemExit) as ended:
+                fetch_logs.configuration_text(address, True)
+            self.assertIn(words, ended.exception.code)
+            self.assertNotIn("example", ended.exception.code)
+        with self.assertRaises(SystemExit) as ended:
+            fetch_logs.configuration_text("example.com/private/tv.json", True)
+        self.assertNotIn("example", ended.exception.code)
+
+
 ADDRESS = "http://www.天天影视.com/tv.json"
 LOG = ("2026-12-26T00:00:00Z\tapp_start\t3.8.2/137\n"
        f"2026-12-26T00:00:01Z\tconfig_address\turl={ADDRESS}\n")
@@ -141,9 +160,36 @@ class ConfigCommandTest(unittest.TestCase):
         self.assertNotIn("\x1b", shown)
         self.assertNotIn("\x07", shown)
 
-    def test_only_the_last_line_is_the_address_and_a_downloaded_log_is_without_it(self):
+    def test_an_address_in_the_facts_is_not_shown(self):
+        """Nothing but the app's own code keeps one out of them, and an upload can come from anywhere."""
+        for value in ("failed https://example.com/tv.json stage=fetch", "failed example.com stage=fetch", "failed example.com/tv.json stage=fetch", "failed 天天影视.com stage=fetch",
+                      "failed 10.0.0.8 stage=fetch", "failed me@example stage=fetch", "failed nas:5000 stage=fetch", "failed nas/tv.json stage=fetch", "failed url=//example.com/a stage=fetch"):
+            info = self.info({"cfg": MARK, "load": value}, by="auto:" + value)
+            told = "\n".join(fetch_logs.report_facts(self.row(), info, True))
+            self.assertIn("这次启动的加载：failed [hidden] stage=fetch", told)
+            self.assertIn("自动（failed [hidden] stage=fetch）", told)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                fetch_logs.print_users(fetch_logs.users_of([self.row()], MARK, lambda row: info), MARK)
+            self.assertIn("加载 failed [hidden] stage=fetch", out.getvalue())
+        same = "failed cfg=0123456789abcdef kind=http_404 stage=line_fetch"
+        self.assertEqual(same, fetch_logs.printable(same))
+        self.assertEqual("6 t0=1 t3=4 searchable=5 js=1 py=1 jar=2 packages=2", fetch_logs.printable("6 t0=1 t3=4 searchable=5 js=1 py=1 jar=2 packages=2"))
+        self.assertEqual("3.8.2", fetch_logs.printable("3.8.2"))
+
+    def test_the_address_is_hidden_wherever_it_stands(self):
+        for log in (LOG + "2026-12-26T00:00:02Z\tapp_start\tx\n", LOG[:-1],
+                    # The device's log broke off inside a line, and the address was written behind it.
+                    f"2026-12-26T00:00:00Z\tapp_sta2026-12-26T00:00:01Z\tconfig_address\turl={ADDRESS}\n", f"a\tb\tc\td config_address url={ADDRESS}",
+                    f"x\tconfig_address\turl=http://example.com/old\n{LOG}"):
+            self.assertEqual(ADDRESS, fetch_logs.address_in(log))
+            kept = fetch_logs.without_address(log.encode("utf-8")).decode("utf-8")
+            self.assertNotIn("http", kept)
+            self.assertIn("config_address\turl=[hidden]", kept)
+            self.assertEqual(log.count("\n"), kept.count("\n"))
+
+    def test_the_address_is_the_last_line_and_a_downloaded_log_is_without_it(self):
         self.assertEqual(ADDRESS, fetch_logs.address_in(LOG))
-        self.assertIsNone(fetch_logs.address_in(LOG + "2026-12-26T00:00:02Z\tapp_start\tx\n"))
+        self.assertIsNone(fetch_logs.address_in(LOG.splitlines()[0] + "\nx\tconfig_address_kept\twhy=query\n"))
         kept = fetch_logs.without_address(LOG.encode("utf-8")).decode("utf-8")
         self.assertEqual(LOG.replace(ADDRESS, "[hidden]"), kept)
         odd = b"a\tb\xff\n"
@@ -155,13 +201,25 @@ class ConfigCommandTest(unittest.TestCase):
 
     def test_the_devices_that_use_a_configuration(self):
         facts = {1: {"cfg": MARK, "load": "ok"}, 2: {"cfg": "0" * 16}, 3: {"cfg": MARK}, 4: {"cfg": "0" * 16, "before": f"cut cfg={MARK} step=plugin"}, 5: {"cfg": "0" * 16},
-                 7: {"paused": "yes", "before": f"cut cfg={MARK} step=plugin"}, 8: {"cfg": "0" * 16, "load": f"failed cfg={MARK} kind=dns stage=fetch"}}
-        rows = [self.row("AAAA-AAAA", 1), self.row("BBBB-BBBB", 2), self.row("BBBB-BBBB", 3), self.row("CCCC-CCCC", 4), self.row("DDDD-DDDD", 5), self.row("EEEE-EEEE", 6), self.row("FFFF-FFFF", 7), self.row("GGGG-GGGG", 8)]
+                 7: {"paused": "yes", "before": f"cut cfg={MARK} step=plugin"}, 8: {"cfg": "0" * 16, "load": f"failed cfg={MARK} kind=dns stage=fetch"},
+                 9: {"load": f"failed cfg={MARK} kind=tls stage=fetch"}, 10: {"load": f"failed cfg={'0' * 16} kind=dns stage=fetch", "before": f"ok cfg={MARK} from=saved"},
+                 11: {"before": f"ok cfg={MARK} from=saved"}}
+        rows = [self.row("AAAA-AAAA", 1), self.row("BBBB-BBBB", 2), self.row("BBBB-BBBB", 3), self.row("CCCC-CCCC", 4), self.row("DDDD-DDDD", 5), self.row("EEEE-EEEE", 6), self.row("FFFF-FFFF", 7), self.row("GGGG-GGGG", 8),
+                self.row("HHHH-HHHH", 9), self.row("JJJJ-JJJJ", 10), self.row("KKKK-KKKK", 11)]
         found = fetch_logs.users_of(rows, MARK, lambda r: self.info(facts[r["modified"]]) if r["modified"] in facts else None)
-        # C went on to another one after the cut-off load, G tried this one and kept its own; F holds nothing, so this is its own still.
-        self.assertEqual({"AAAA-AAAA": True, "BBBB-BBBB": False, "CCCC-CCCC": False, "FFFF-FFFF": True, "GGGG-GGGG": False},
-                         {device: entry["now"] for device, entry in found.items()})
+        # C went on to another one after the cut-off load, G tried this one and kept its own. F and H hold nothing, and this
+        # is what they tried last; J tried another since. K has not loaded any, and the one before went well.
+        self.assertEqual({"AAAA-AAAA": "held", "BBBB-BBBB": "other", "CCCC-CCCC": "other", "FFFF-FFFF": "tried", "GGGG-GGGG": "other", "HHHH-HHHH": "tried", "JJJJ-JJJJ": "other",
+                          "KKKK-KKKK": "other"}, {device: entry["now"] for device, entry in found.items()})
         self.assertEqual(3, found["BBBB-BBBB"]["row"]["modified"])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            fetch_logs.print_users(found, MARK)
+        lines = out.getvalue().splitlines()
+        self.assertIn("最近一次上传还在用", lines[1])
+        self.assertIn("最近一次上传没有在用", lines[2])
+        self.assertIn("最近一次加载的是它，没有载入成功", lines[4])
+        self.assertIn("可能是同一份", lines[-1])
+        self.assertEqual(len(found) + 2, len(lines))
 
 
 class RetraceInputTest(unittest.TestCase):
