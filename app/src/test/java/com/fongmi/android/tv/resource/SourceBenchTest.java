@@ -6,6 +6,7 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 
@@ -76,6 +77,53 @@ public class SourceBenchTest {
         assertTrue(next.resting("a"));
         next.failed("b");
         assertTrue(next.resting("b"));
+    }
+
+    /** Back during a search counts its failures on the main thread: nothing is written there, and once for all of them. */
+    @Test
+    public void aRoundIsWrittenOnceAndNotByTheCaller() {
+        List<Runnable> later = new ArrayList<>();
+        List<String> writes = new ArrayList<>(), lines = new ArrayList<>();
+        SourceBench bench = new SourceBench(() -> now, "", writes::add, lines::add, later::add);
+        List<String> ids = List.of("a", "b", "c", "d");
+        for (int round = 0; round < SourceBench.FAILED_ROUNDS; round++) bench.failed(ids);
+        assertTrue("known at once", bench.resting("d"));
+        assertTrue(writes.isEmpty());
+        assertTrue(lines.isEmpty());
+        assertEquals("one write is enough for what waits", 1, later.size());
+        later.remove(0).run();
+        assertEquals(1, writes.size());
+        assertEquals("each is named", 4, lines.size());
+        SourceBench next = new SourceBench(() -> now, writes.get(0), writes::add, lines::add, later::add);
+        for (String id : ids) assertTrue(next.resting(id));
+        bench.answered("a");
+        assertEquals("a later change is written again", 1, later.size());
+        later.remove(0).run();
+        assertFalse(new SourceBench(() -> now, writes.get(1), writes::add, lines::add, later::add).resting("a"));
+        assertEquals("and nothing is said twice", 4, lines.size());
+    }
+
+    @Test
+    public void aRoundWithNothingNewIsNotWritten() {
+        List<String> writes = new ArrayList<>();
+        SourceBench bench = new SourceBench(() -> now, "", writes::add, message -> {});
+        fail(bench, "a", 3);
+        writes.clear();
+        bench.failed(List.of("a", ""));
+        bench.failed(List.of());
+        assertTrue(writes.isEmpty());
+    }
+
+    @Test
+    public void aSourceIsLostUntilItAnswers() {
+        SourceBench bench = bench();
+        assertFalse(bench.wasLost("a"));
+        bench.lost(List.of("a", "b"));
+        assertTrue(bench.wasLost("a"));
+        bench.answered("a");
+        assertFalse(bench.wasLost("a"));
+        assertTrue(bench.wasLost("b"));
+        assertFalse("in memory only", bench().wasLost("b"));
     }
 
     @Test

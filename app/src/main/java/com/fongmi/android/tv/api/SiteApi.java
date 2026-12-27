@@ -70,7 +70,8 @@ public class SiteApi {
      * independent so HTTP sources can still make progress, but bound the
      * crawler initialization and the single-process Python bridge separately.
      */
-    private static final Semaphore CRAWLER_INIT_GATE = new Semaphore(4, true);
+    private static final int CRAWLER_STARTS = 4;
+    private static final Semaphore CRAWLER_INIT_GATE = new Semaphore(CRAWLER_STARTS, true);
 
     static {
         // A callback of the audited source that never returns no longer holds the instance (heldMs only).
@@ -176,25 +177,26 @@ public class SiteApi {
         });
     }
 
-    // As many as sources searched at once; the gate's four permits decide how many really start (PluginStarts).
+    // The gate's four permits decide how many start at once; as many again may go on after their search (PluginStarts).
     private static final PluginStarts SEARCH_STARTS = searchStarts();
     // Longer than the 15 s a search gives its source: what ends in this time is there for the next search.
     private static final long PLUGIN_START_MS = 30_000;
 
     private static PluginStarts searchStarts() {
-        int threads = com.fongmi.android.tv.utils.Task.SEARCH_CRAWLER_PARALLELISM;
+        // One for each source searched at once, and for the starts that go on without one.
+        int threads = com.fongmi.android.tv.utils.Task.SEARCH_CRAWLER_PARALLELISM + CRAWLER_STARTS;
         java.util.concurrent.ThreadPoolExecutor workers = new java.util.concurrent.ThreadPoolExecutor(threads, threads, 30, TimeUnit.SECONDS,
                 new java.util.concurrent.LinkedBlockingQueue<>(), com.fongmi.android.tv.utils.BackgroundThreads.factory("search-start"));
         workers.allowCoreThreadTimeOut(true);
-        return new PluginStarts(workers, com.fongmi.android.tv.utils.Task.scheduler(), PLUGIN_START_MS);
+        return new PluginStarts(workers, com.fongmi.android.tv.utils.Task.scheduler(), CRAWLER_INIT_GATE, CRAWLER_STARTS, PLUGIN_START_MS);
     }
 
     private static Spider searchSpider(Site site, SearchRequestScope scope) throws Exception {
         Spider cached = site.cachedSpider();
         if (cached != null) return cached;
-        return SEARCH_STARTS.start(new PluginStarts.Turn() {
-            @Override public <T> T take(Callable<T> start) throws Exception { return withPermit(CRAWLER_INIT_GATE, scope, start); }
-        }, scope.remainingMillis(), site::spider);
+        // The loader keeps a plugin by the same four, until the configuration is loaded anew.
+        List<Object> plugin = List.of(VodConfig.getDiscoveryRevision(), site.getKey(), site.getApi(), site.getExt(), site.getJar());
+        return SEARCH_STARTS.start(plugin, scope.remainingMillis(), site::spider);
     }
 
     /**

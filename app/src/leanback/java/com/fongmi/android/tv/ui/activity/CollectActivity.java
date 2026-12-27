@@ -284,7 +284,7 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         if (shownLogged) return;
         shownLogged = true;
         com.fongmi.android.tv.diagnostics.DiagnosticLog.write(this, "search_shown", "outcome=" + outcome + " by=" + origin()
-                + " listed=" + listed.size() + " cards=" + items.size() + " answered=" + sources.size() + " opened=" + opened);
+                + " listed=" + listed.size() + " cards=" + items.size() + " with=" + sources.size() + " opened=" + opened);
     }
 
     private String origin() {

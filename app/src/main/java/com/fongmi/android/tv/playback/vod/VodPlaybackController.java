@@ -1009,6 +1009,7 @@ public class VodPlaybackController {
     public void onPlaybackServiceReady() {
         MediaMetadata metadata = state.getPlaybackMetadata();
         if (metadata != null) host.renderPlaybackMetadata(metadata);
+        fallbackPolicy.showSources();
         VodPlayRequest request = state.getPlayingRequest();
         if (request == null || host.hasPlaybackSession()) return;
         restorePlaybackSelection(request);

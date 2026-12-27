@@ -523,6 +523,64 @@ public class ViewModelSearchRunnerTest {
         } finally { runner.stop(); workers.shutdownNow(); timer.shutdownNow(); }
     }
 
+    /** Hosts that are gone for good are a fifth of many configurations: they are no broken line, and are rested. */
+    @Test public void hostsLostInEverySearchAreRestedAgain() throws Exception {
+        var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
+        var timer = Executors.newScheduledThreadPool(1);
+        var bench = new com.fongmi.android.tv.resource.SourceBench();
+        var lines = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var runner = new ViewModelSearchRunner(workers, workers, timer, 2000, 1, 1, bench).observe(site -> false, lines::add);
+        Site good = named("good"), refuses = named("refuses");
+        var dead = java.util.List.of(named("a"), named("b"), named("c"));
+        var all = new ArrayList<Site>(dead); all.add(good); all.add(refuses);
+        var asked = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+        java.util.function.BiFunction<Site, Integer, java.util.concurrent.Callable<com.fongmi.android.tv.bean.Result>> tasks = (site, query) -> () -> {
+            asked.add(site.getKey());
+            if (site == good) return result("hit");
+            if (site == refuses) throw new java.io.IOException("source refused");
+            throw new java.net.UnknownHostException("gone");
+        };
+        try {
+            for (int i = 0; i < 4; i++) search(runner, all, 1, tasks);
+            assertTrue("taken for the line at first", lines.get(0).contains(" lost=3"));
+            for (String line : lines.subList(1, 4)) assertFalse(line, line.contains(" lost="));
+            asked.clear();
+            search(runner, all, 1, tasks);
+            assertEquals("the others rest", java.util.Set.of("good"), asked);
+        } finally { runner.stop(); workers.shutdownNow(); timer.shutdownNow(); }
+    }
+
+    /** The line breaks while some hosts are gone for good: those newly cut off still speak for it. */
+    @Test public void aLineThatBreaksIsStillToldFromHostsLongGone() throws Exception {
+        var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
+        var timer = Executors.newScheduledThreadPool(1);
+        var bench = new com.fongmi.android.tv.resource.SourceBench();
+        var lines = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var runner = new ViewModelSearchRunner(workers, workers, timer, 2000, 1, 1, bench).observe(site -> false, lines::add);
+        Site good = named("good");
+        var dead = java.util.List.of(named("a"), named("b"), named("c"));
+        var cut = java.util.List.of(named("d"), named("e"), named("f"));
+        var all = new ArrayList<Site>(dead); all.addAll(cut); all.add(good);
+        var broken = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.function.BiFunction<Site, Integer, java.util.concurrent.Callable<com.fongmi.android.tv.bean.Result>> tasks = (site, query) -> () -> {
+            if (dead.contains(site) || broken.get() && cut.contains(site)) throw new java.net.UnknownHostException("gone");
+            return result("hit");
+        };
+        try {
+            search(runner, all, 1, tasks);
+            broken.set(true);
+            search(runner, all, 1, tasks);
+            assertTrue(lines.get(1), lines.get(1).contains(" lost=6"));
+            broken.set(false);
+            search(runner, all, 1, tasks);
+            assertFalse("only the hosts long gone", lines.get(2).contains(" lost="));
+            // It breaks once more: the sources answered in between, so this is the line again.
+            broken.set(true);
+            search(runner, all, 1, tasks);
+            assertTrue(lines.get(3), lines.get(3).contains(" lost=6"));
+        } finally { runner.stop(); workers.shutdownNow(); timer.shutdownNow(); }
+    }
+
     /** A search left early counts its failures too, as it did when they were counted one by one. */
     @Test public void aSearchLeftEarlyStillCountsWhatFailed() throws Exception {
         var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());

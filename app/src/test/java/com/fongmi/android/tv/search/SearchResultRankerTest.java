@@ -224,6 +224,19 @@ public class SearchResultRankerTest {
         assertFalse(SearchResultRanker.sameWork("倚天屠龙记", "2003", "倚天屠龙记", "2019"));
     }
 
+    @Test
+    public void aYearToldInTheTitleAloneCountsToo() {
+        for (String title : List.of("天龙八部 [2003]", "天龙八部(2003)", "天龙八部【2003】", "天龙八部 2003 4K")) {
+            assertEquals("the title itself is the same", 0, SearchResultRanker.titleRank(title, "天龙八部"));
+            assertFalse(title, SearchResultRanker.sameWork(title, "", "天龙八部", "2021"));
+            assertTrue(title, SearchResultRanker.sameWork(title, "", "天龙八部", "2003"));
+            assertTrue("nobody knows which one is wanted", SearchResultRanker.sameWork(title, "", "天龙八部", ""));
+        }
+        assertTrue("a year apart", SearchResultRanker.sameWork("天龙八部 [2020]", "", "天龙八部", "2021"));
+        assertTrue("its own field says more", SearchResultRanker.sameWork("天龙八部 [2003]", "2021", "天龙八部", "2021"));
+        assertTrue("a year that is the name", SearchResultRanker.sameWork("1917", "", "1917", "2019"));
+    }
+
     private static List<String> sortedTitles(SearchResultRanker.Query query, String... titles) {
         List<ScoredTitle> scored = new ArrayList<>();
         for (String title : titles) scored.add(new ScoredTitle(title, query.score(title)));

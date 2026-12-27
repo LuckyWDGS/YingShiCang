@@ -142,11 +142,13 @@ public final class SearchResultRanker {
 
     /**
      * The same title, whatever way its season is written, and not another film of that name: years more than one apart
-     * are two works. A year apart is not, as a variety show is listed under the year it began or the one it runs in.
+     * are two works. A year apart is not, as a variety show is listed under the year it began or the one it runs in. A
+     * source that has no year of its own often has it in the title: 天龙八部 [2003] was taken for the one of 2021.
      */
     public static boolean sameWork(String title, String year, String wanted, String wantedYear) {
         if (titleRank(title, wanted) != 0) return false;
         String one = normalizeYear(year), other = normalizeYear(wantedYear);
+        if (one.isEmpty()) one = decoratedYear(title, normalizeTitle(wanted));
         return one.isEmpty() || other.isEmpty() || Math.abs(Integer.parseInt(one) - Integer.parseInt(other)) <= 1;
     }
 
