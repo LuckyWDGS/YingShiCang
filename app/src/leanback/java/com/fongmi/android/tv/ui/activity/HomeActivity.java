@@ -28,11 +28,9 @@ import com.fongmi.android.tv.maintenance.UpdateNotice;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.api.config.WallConfig;
-import com.fongmi.android.tv.bean.Cache;
 import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Func;
 import com.fongmi.android.tv.bean.History;
-import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.databinding.ActivityHomeBinding;
@@ -99,7 +97,6 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
     private ArrayObjectAdapter mAdapter;
     private HistoryPresenter mPresenter;
     private SiteViewModel mViewModel;
-    private Result mResult;
     private Clock mClock;
     private HomeWeather mWeather;
     private com.fongmi.android.tv.ui.custom.HomeDiscovery discovery;
@@ -140,7 +137,6 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
 
     @Override
     protected void initView(Bundle savedInstanceState) {
-        mResult = Result.empty();
         mClock = Clock.create(mBinding.clock).format("yyyy年M月d日 HH:mm");
         mWeather = new HomeWeather(this, mBinding.weather, mBinding.weatherInfo, mBinding.weatherIcon);
         mBinding.progressLayout.showProgress();
@@ -221,10 +217,6 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
 
     private void setViewModel() {
         mViewModel = new ViewModelProvider(this).get(SiteViewModel.class);
-        mViewModel.getResult().observe(this, result -> {
-            mResult = result;
-            Cache.clear().put(result);
-        });
     }
 
     private static boolean isCard(Object item) {
@@ -330,8 +322,8 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         mInitialFocus = false;
     }
 
+    /** Starts the home source and its plugin; Home shows none of the answer, the source's own page asks for itself (VodActivity). */
     private void getVideo() {
-        mResult = Result.empty();
         mViewModel.homeContent();
     }
 
@@ -629,7 +621,6 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
     @Override
     public void onItemClick(Func item) {
         if (item.getResId() == R.string.home_recent) { if (discovery != null) discovery.history(); }
-        else if (item.getResId() == R.string.home_vod) VodActivity.start(this, mResult);
         else if (item.getResId() == R.string.home_live) LiveActivity.start(this);
         else if (item.getResId() == R.string.home_keep) KeepActivity.start(this);
         else if (item.getResId() == R.string.home_push) PushActivity.start(this);

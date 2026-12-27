@@ -3,6 +3,7 @@ package com.fongmi.android.tv.ui.activity;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -12,38 +13,68 @@ import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentStatePagerAdapter;
+import androidx.fragment.app.FragmentTransaction;
 import androidx.leanback.widget.OnChildViewHolderSelectedListener;
+import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewbinding.ViewBinding;
 import androidx.viewpager.widget.ViewPager;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.api.loader.BaseLoader;
+import com.fongmi.android.tv.api.loader.JarLoader;
 import com.fongmi.android.tv.bean.Class;
+import com.fongmi.android.tv.bean.Filter;
 import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.bean.Site;
+import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.databinding.ActivityVodBinding;
+import com.fongmi.android.tv.diagnostics.DiagnosticLog;
+import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
+import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.android.tv.ui.adapter.TypeAdapter;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.fragment.FolderFragment;
+import com.fongmi.android.tv.ui.source.SourcePage;
+import com.fongmi.android.tv.ui.source.SourcePage.Outcome;
 import com.fongmi.android.tv.utils.KeyUtil;
+import com.fongmi.android.tv.utils.Notify;
+import com.fongmi.android.tv.utils.NoticeFilter;
 import com.fongmi.android.tv.utils.ResUtil;
 
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
-import java.util.Optional;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
 
+/**
+ * A source's own page: its first cards, its categories with their folders, and what it has to set up (issue #103). Opened
+ * from Home's source list with the source's key alone; it asks for the rest itself, also when Android brings it back.
+ */
 public class VodActivity extends BaseActivity implements TypeAdapter.OnClickListener {
 
     private ActivityVodBinding mBinding;
+    private SiteViewModel mViewModel;
     private TypeAdapter mAdapter;
+    // What is on screen; null while there is nothing but a sentence.
+    private SourcePage mPage;
     private View mOldView;
+    // The configuration the page belongs to (VodConfig.getDiscoveryRevision).
+    private long mRevision = -1;
+    private long mStarted;
+    private boolean mAsked;
 
-    public static void start(Activity activity, Result result) {
-        start(activity, VodConfig.get().getHome().getKey(), result);
+    public static void start(Activity activity, String key) {
+        activity.startActivity(new Intent(activity, VodActivity.class).putExtra("key", key));
     }
 
+    /** Only the categories in the result: what a link in a title's details or a folder among the search results names. */
     public static void start(Activity activity, String key, Result result) {
         if (result == null || result.getTypes().isEmpty()) return;
         Intent intent = new Intent(activity, VodActivity.class);
@@ -60,12 +91,25 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
         return getIntent().getParcelableExtra("result");
     }
 
+    private Site getSite() {
+        return VodConfig.get().getSite(getKey());
+    }
+
     private Class getType() {
-        return mAdapter.get(mBinding.pager.getCurrentItem());
+        int position = mBinding.pager.getCurrentItem();
+        return position < mAdapter.getItemCount() ? mAdapter.get(position) : null;
     }
 
     private FolderFragment getFragment() {
-        return (FolderFragment) mBinding.pager.getAdapter().instantiateItem(mBinding.pager, mBinding.pager.getCurrentItem());
+        return mBinding.pager.getAdapter() instanceof PageAdapter adapter ? adapter.mCurrent : null;
+    }
+
+    public List<Filter> getFilters(String typeId) {
+        return mPage == null ? Collections.emptyList() : mPage.getFilters(typeId);
+    }
+
+    public List<Vod> getHomeCards() {
+        return mPage == null ? Collections.emptyList() : mPage.getCards();
     }
 
     @Override
@@ -73,15 +117,27 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
         return mBinding = ActivityVodBinding.inflate(getLayoutInflater());
     }
 
+    /** Without the state saved: the lists it would bring back belong to an answer of the source's that is not there any more. */
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(null);
+    }
+
+    @Override
+    protected void onRestoreInstanceState(@NonNull Bundle savedInstanceState) {
+        // The pager would look for those lists.
+    }
+
     @Override
     protected void initView(Bundle savedInstanceState) {
         setRecyclerView();
-        setTypes();
-        setPager();
+        setViewModel();
+        load();
     }
 
     @Override
     protected void initEvent() {
+        mBinding.retry.setOnClickListener(view -> load());
         mBinding.pager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener() {
             @Override
             public void onPageSelected(int position) {
@@ -98,18 +154,150 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
     }
 
     private void setRecyclerView() {
-        mBinding.recycler.requestFocus();
         mBinding.recycler.setHorizontalSpacing(ResUtil.dp2px(16));
         mBinding.recycler.setRowHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
         mBinding.recycler.setAdapter(mAdapter = new TypeAdapter(this));
     }
 
-    private void setTypes() {
-        mAdapter.addAll(getResult().getTypes());
+    private void setViewModel() {
+        mViewModel = new ViewModelProvider(this).get(SiteViewModel.class);
+        mViewModel.getResult().observe(this, this::setResult);
     }
 
-    private void setPager() {
+    /** From nothing: the configuration first, then the source. */
+    private void load() {
+        clear();
+        mAsked = true;
+        mStarted = SystemClock.elapsedRealtime();
+        setStatus(getString(R.string.source_page_waiting), false);
+        mViewModel.awaitConfig(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            mRevision = VodConfig.getDiscoveryRevision();
+            Outcome outcome = before();
+            if (outcome != Outcome.OK) {
+                showProblem(outcome, null);
+            } else if (getResult() != null) {
+                mAsked = false;
+                show(SourcePage.of(getResult()));
+            } else {
+                setStatus(getString(R.string.source_page_opening, getSite().getName()), false);
+                mViewModel.homeContent(getKey());
+            }
+        });
+    }
+
+    private Outcome before() {
+        return SourcePage.before(!VodConfig.get().getSites().isEmpty(), !getSite().isEmpty());
+    }
+
+    /** 首页 again. The tabs come with the same answer: signing in or setting something up can change them. */
+    public void refreshHome() {
+        mAsked = true;
+        mStarted = SystemClock.elapsedRealtime();
+        mViewModel.homeContent(getKey());
+    }
+
+    private void setResult(Result result) {
+        Outcome before = before();
+        if (before != Outcome.OK) {
+            // The configuration was changed while the source was asked.
+            if (mPage == null) showProblem(before, null);
+            else showHomeCards();
+            return;
+        }
+        Site site = getSite();
+        SourcePage page = SourcePage.of(result, getString(R.string.source_page_home));
+        boolean skipped = page.isEmpty() && BaseLoader.get().knownLethal(site.getKey(), site.getApi(), site.getExt(), site.getJar());
+        Outcome outcome = page.outcome(result != SiteViewModel.NO_ANSWER, skipped, page.isEmpty() && site.knownMissing());
+        log(outcome, page);
+        if (outcome == Outcome.OK) show(page);
+        else if (mPage == null) showProblem(outcome, result);
+        else keep(result);
+    }
+
+    private void show(SourcePage page) {
+        SourcePage refreshed = mPage == null ? null : mPage.refreshed(page);
+        if (refreshed != null) {
+            mPage = refreshed;
+            showHomeCards();
+            return;
+        }
+        clear();
+        mPage = page;
+        mAdapter.addAll(page.getTabs());
         mBinding.pager.setAdapter(new PageAdapter(getSupportFragmentManager()));
+        mBinding.pager.setVisibility(View.VISIBLE);
+        mBinding.recycler.setVisibility(View.VISIBLE);
+        mBinding.recycler.setSelectedPosition(0);
+        mBinding.recycler.requestFocus();
+        mBinding.status.setVisibility(View.GONE);
+    }
+
+    /** A refresh that brought nothing: what was there stays. */
+    private void keep(Result result) {
+        Notify.show(getMessage(result.hasMsg() ? Outcome.EMPTY : Outcome.NO_ANSWER, result));
+        showHomeCards();
+    }
+
+    private void showHomeCards() {
+        for (Fragment fragment : getSupportFragmentManager().getFragments()) {
+            if (fragment instanceof FolderFragment folder) folder.showHomeCards();
+        }
+    }
+
+    private void showProblem(Outcome outcome, Result result) {
+        if (outcome == Outcome.NO_CONFIG || outcome == Outcome.NO_SITE) log(outcome, null);
+        setStatus(getMessage(outcome, result), true);
+        mBinding.retry.requestFocus();
+    }
+
+    private void setStatus(String text, boolean retry) {
+        mBinding.statusText.setText(text);
+        mBinding.retry.setVisibility(retry ? View.VISIBLE : View.GONE);
+        mBinding.status.setVisibility(View.VISIBLE);
+    }
+
+    private String getMessage(Outcome outcome, Result result) {
+        String name = getSite().getName();
+        return switch (outcome) {
+            case NO_CONFIG -> getString(R.string.source_page_no_config);
+            case NO_SITE -> getString(R.string.source_page_no_site);
+            case SKIPPED -> JarLoader.LETHAL_MESSAGE;
+            case MISSING -> getString(R.string.source_page_missing, name);
+            case NO_ANSWER -> getString(R.string.source_page_no_answer, name);
+            // The source's own words say more than ours, when it has some.
+            default -> result != null && result.hasMsg() && !NoticeFilter.unwanted(result.getMsg()) ? result.getMsg() : getString(R.string.source_page_empty, name);
+        };
+    }
+
+    /** One line for each time a source is asked: counts and the plugin's class, no names. */
+    private void log(Outcome outcome, SourcePage page) {
+        if (!mAsked) return;
+        mAsked = false;
+        List<Vod> cards = page == null ? Collections.emptyList() : page.getCards();
+        log(outcome.name().toLowerCase(Locale.ROOT) + " types=" + (page == null ? 0 : page.getTabs().size() - (cards.isEmpty() ? 0 : 1)) + " cards=" + cards.size()
+                + " actions=" + cards.stream().filter(Vod::isAction).count() + " folders=" + cards.stream().filter(Vod::isFolder).count());
+    }
+
+    private void log(String outcome) {
+        DiagnosticLog.write(this, "source_page", "api=" + SiteApi.apiLabel(getSite().getApi()) + " ms=" + (SystemClock.elapsedRealtime() - mStarted) + " outcome=" + outcome);
+    }
+
+    /** Takes the tabs and their lists away: PageAdapter keeps every list once made, and they do not go with it. */
+    private void clear() {
+        App.removeCallbacks(mRunnable);
+        if (mOldView != null) mOldView.setSelected(false);
+        mOldView = null;
+        // The categories of a link are kept with the intent, and with them whether their filters are open.
+        if (mPage != null) mPage.getTabs().forEach(tab -> tab.setFilter(false));
+        mPage = null;
+        mBinding.pager.setAdapter(null);
+        mBinding.pager.setVisibility(View.GONE);
+        mBinding.recycler.setVisibility(View.GONE);
+        mAdapter.addAll(Collections.emptyList());
+        FragmentTransaction remove = getSupportFragmentManager().beginTransaction();
+        for (Fragment fragment : getSupportFragmentManager().getFragments()) if (fragment instanceof FolderFragment) remove.remove(fragment);
+        remove.commitNowAllowingStateLoss();
     }
 
     private void onChildSelected(@Nullable RecyclerView.ViewHolder child) {
@@ -126,17 +314,27 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
         }
     };
 
+    /** Goes to a tab whose list is not the one shown: the remote has only just moved to it, or it was touched. */
+    private boolean open(Class item) {
+        int position = mAdapter.indexOf(item);
+        if (position < 0 || position == mBinding.pager.getCurrentItem()) return false;
+        App.removeCallbacks(mRunnable);
+        mBinding.pager.setCurrentItem(position);
+        return true;
+    }
+
     private boolean isFilterVisible() {
-        return Optional.ofNullable(getType()).map(Class::getFilter).orElse(false);
+        Class item = getType();
+        return item != null && item.getFilter();
     }
 
+    /** Opens or closes the filters of the list shown; without any nothing opens, and Back has nothing to close. */
     private void updateFilter() {
-        Optional.ofNullable(getType()).ifPresent(this::updateFilter);
-    }
-
-    private void updateFilter(Class item) {
+        Class item = getType();
+        FolderFragment fragment = getFragment();
+        if (item == null || fragment == null || !item.getFilter() && !fragment.hasFilter()) return;
         item.setFilter(!item.getFilter());
-        getFragment().toggleFilter(item.getFilter());
+        fragment.toggleFilter(item.getFilter());
         mAdapter.notifyItemRangeChanged(mAdapter.indexOf(item), 1);
     }
 
@@ -146,17 +344,25 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onRefreshEvent(RefreshEvent event) {
-        if (event.getType() == RefreshEvent.Type.CATEGORY) getFragment().onRefresh();
+        FolderFragment fragment = getFragment();
+        if (event.getType() == RefreshEvent.Type.CATEGORY && fragment != null) fragment.onRefresh();
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onConfigEvent(ConfigEvent event) {
+        // Another configuration, or the same loaded again: tabs and cards are of the one before. A load that failed left
+        // nothing to ask, and asking would load it once more.
+        if (event.isVod() && mRevision != VodConfig.getDiscoveryRevision() && !VodConfig.get().getSites().isEmpty()) load();
     }
 
     @Override
     public void onItemClick(Class item) {
-        updateFilter(item);
+        if (!open(item)) updateFilter();
     }
 
     @Override
     public void onRefresh(Class item) {
-        getFragment().onRefresh();
+        if (!open(item) && getFragment() != null) getFragment().onRefresh();
     }
 
     @Override
@@ -168,12 +374,38 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
 
     @Override
     protected void onBackInvoked() {
+        FolderFragment fragment = getFragment();
+        // First to the top, as the list does with the key itself; with Android 13's way back it never sees that key.
+        if (fragment != null && fragment.moveToTop()) return;
         if (isFilterVisible()) updateFilter();
-        else if (getFragment().canBack()) getFragment().goBack();
+        else if (fragment != null && fragment.canBack()) fragment.goBack();
         else super.onBackInvoked();
     }
 
+    @Override
+    protected void onStart() {
+        super.onStart();
+        // The tab the remote was on when the page was left, if its list was still to come.
+        if (mPage != null) App.post(mRunnable, 100);
+    }
+
+    @Override
+    protected void onStop() {
+        // No list can be made any more once the page's state is saved.
+        App.removeCallbacks(mRunnable);
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        App.removeCallbacks(mRunnable);
+        if (mAsked && isFinishing()) log("left");
+        super.onDestroy();
+    }
+
     class PageAdapter extends FragmentStatePagerAdapter {
+
+        private FolderFragment mCurrent;
 
         public PageAdapter(@NonNull FragmentManager fm) {
             super(fm);
@@ -183,12 +415,18 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
         @Override
         public Fragment getItem(int position) {
             Class type = mAdapter.get(position);
-            return FolderFragment.newInstance(getKey(), type);
+            return FolderFragment.newInstance(getKey(), type, mPage.isHome(type));
         }
 
         @Override
         public int getCount() {
             return mAdapter.getItemCount();
+        }
+
+        @Override
+        public void setPrimaryItem(@NonNull ViewGroup container, int position, @NonNull Object object) {
+            super.setPrimaryItem(container, position, object);
+            mCurrent = (FolderFragment) object;
         }
 
         @Override
