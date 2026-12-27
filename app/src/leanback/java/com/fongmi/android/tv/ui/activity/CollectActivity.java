@@ -146,7 +146,7 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         model.getSearch().observe(this, result -> {
             if (result == null) return;
             // Not the value itself: while a title was open several answers came, and LiveData keeps the last one only.
-            for (Result batch : model.takeSearch()) append(batch.getSearchRawList(), false);
+            takeAnswers();
         });
         model.getSearchStatus().observe(this, status -> {
             Matcher progress = Pattern.compile("(\\d+)/(\\d+)").matcher(status);
@@ -157,9 +157,14 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
             updateEmpty();
         });
         model.getSearchDone().observe(this, generation -> {
-            if (model.isCurrentSearch(generation)) searchEnded();
+            if (!model.isCurrentSearch(generation)) return;
+            takeAnswers();
+            searchEnded();
         });
         search();
+    }
+    private void takeAnswers() {
+        for (Result batch : model.takeSearch()) append(batch.getSearchRawList(), false);
     }
     @Override protected void initEvent() {
         binding.getRoot().getViewTreeObserver().addOnGlobalFocusChangeListener(this::followSourceFocus);

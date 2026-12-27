@@ -787,6 +787,7 @@ public class SiteApi {
         boolean hasPage = !page.equals("1");
         if (isSpider(site)) {
             Spider spider = searchSpider(site, scope);
+            scope.checkCancellation();
             // Only the verified base implementation has no optional pagination.
             if (hasPage && SpiderSearchCapability.hasDefaultPagination(spider)) return Result.empty();
             String searchContent = crawlerCall(spider, scope, "search", () -> WoggAddressCompatibility.search(spider,

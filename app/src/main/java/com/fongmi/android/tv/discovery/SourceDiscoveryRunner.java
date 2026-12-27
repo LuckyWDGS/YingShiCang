@@ -22,7 +22,8 @@ import okhttp3.OkHttpClient;
 /** Isolated category browsing. Each source/category owns its raw-page cursor. */
 public final class SourceDiscoveryRunner {
     private static final SourceDiscoveryWorkers WORKERS = new SourceDiscoveryWorkers();
-    public record Batch(List<Vod> items, boolean more, boolean failed, int unsupported, boolean finished) {}
+    /** complete: every source was asked to its end and answered; one that failed or is resting could have more. */
+    public record Batch(List<Vod> items, boolean more, boolean failed, int unsupported, boolean finished, boolean complete) {}
 
     /** Metadata only, never movie data, and scoped to the exact configuration revision. */
     public static final class MetadataCache {
@@ -293,7 +294,7 @@ public final class SourceDiscoveryRunner {
         finally {
             active.forEach(Work::cancel); running.removeAll(active); WORKERS.purge();
             if (!closed && token == epoch.get() && !current()) App.post(() -> {
-                if (!closed && token == epoch.get()) callback.accept(new Batch(List.of(), false, true, 0, true));
+                if (!closed && token == epoch.get()) callback.accept(new Batch(List.of(), false, true, 0, true, false));
             });
         }
     }
@@ -404,11 +405,12 @@ public final class SourceDiscoveryRunner {
         for (int i = 0; i < byYear.length; i++)
             byYear[i] = sources.get(i).pages.stream().noneMatch(page -> page.query.mappedConstraints().contains("sort"));
         List<SourceDiscoveryOrder.Card<Vod>> cards = SourceDiscoveryOrder.order(lists, byYear, state.value("sort"), FIELDS);
-        published = new Batch(List.of(), more, failed, unsupported, finished);
+        boolean complete = finished && !more && !failed && sources.stream().allMatch(slot -> slot.initialized && !slot.resting);
+        published = new Batch(List.of(), more, failed, unsupported, finished, complete);
         publishedAccepted = accepted;
         // Whether the user is in the cards is asked when the batch is drawn, not here (SourceDiscoveryOrder.Shown).
         App.post(() -> {
-            if (valid(token) && current()) callback.accept(new Batch(shown.accept(cards, settled), more, failed, unsupported, finished));
+            if (valid(token) && current()) callback.accept(new Batch(shown.accept(cards, settled), more, failed, unsupported, finished, complete));
         });
         if (finished) {
             long delay = sources.stream().filter(slot -> slot.resting).mapToLong(slot -> bench.remaining(slot.benchId))

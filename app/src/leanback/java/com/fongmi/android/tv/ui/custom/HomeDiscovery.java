@@ -16,6 +16,8 @@ import android.widget.TextView;
 import androidx.leanback.widget.ItemBridgeAdapter;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.databinding.ActivityHomeBinding;
 import com.fongmi.android.tv.discovery.DiscoveryCatalog;
@@ -24,6 +26,7 @@ import com.fongmi.android.tv.discovery.AiDramaCatalog;
 import com.fongmi.android.tv.discovery.AiDramaNotice;
 import com.fongmi.android.tv.discovery.AiDramaRunner;
 import com.fongmi.android.tv.discovery.FilterHint;
+import com.fongmi.android.tv.discovery.FilterMemory;
 import com.fongmi.android.tv.discovery.FilterRows;
 import com.fongmi.android.tv.discovery.SourceDiscoveryRunner;
 import com.fongmi.android.tv.discovery.SourceEmptyNotice;
@@ -483,7 +486,9 @@ public final class HomeDiscovery {
     public void configChanged() {
         cancel(); sourceCache.clear(); aiDramaCache.clear();
         reach.clear(); shownReach.clear(); sourceGroups.clear(); lastGood.clear(); reachKnown = 0; reachEpoch++;
-        for (DiscoveryCatalog.State state : states.values()) state.select("content", "");
+        // Each configuration has its own choices for these two; they are read again, without the adult scope.
+        MEMORY.loaded(VodConfig.getDiscoveryRevision());
+        states.remove(4); states.remove(5);
         // The cards go, and with the remote among them the focus would fall to 主页: a load that ends after the user went on.
         if (active > 0 && active < tabs.size() && binding.recycler.hasFocus() && !binding.recycler.isInTouchMode()) focusCurrentTab();
         items.clear(); showCards();
@@ -568,10 +573,20 @@ public final class HomeDiscovery {
     /** A pick ended with nothing while an earlier choice had cards: back to that one, saying which pick it was. */
     private boolean revertPick(String label) {
         DiscoveryCatalog.State good = lastGood.get(active);
+        if (good == null && state().narrowed()) {
+            // Picked before the choice kept from the last time had shown anything: there is nothing to go back to but everything.
+            DiagnosticLog.write(activity, "filter_revert", "tab=" + names[active] + " to=all");
+            state().clear();
+            MEMORY.aside(slot(), state().serialize(), false, true);
+            updateOptions();
+            Notify.show("「" + label + "」暂时没有内容，先显示全部");
+            load(0);
+            return true;
+        }
         if (good == null || good.serialize().equals(state().serialize())) return false;
         DiagnosticLog.write(activity, "filter_revert", "tab=" + names[active]);
         state().set(good);
-        persist();
+        MEMORY.unpicked(slot(), state().serialize());
         // The rows list these choices already, since a round found cards under them; only the 形式 place may change.
         updateOptions();
         Notify.show("「" + label + "」暂时没有内容，已回到之前的筛选");
@@ -590,41 +605,182 @@ public final class HomeDiscovery {
         return selected == null ? "" : selected.value(key);
     }
 
-    // Each app start opens 短剧漫剧 on 全部/默认; only the AI漫剧/AI短剧 type is remembered across launches.
-    private static boolean aiDramaFiltersReset;
+    // 短剧漫剧, 电影筛选 and 电视筛选 open on the choices made last (user 2026-12-26); the rules are in FilterMemory. The
+    // other tabs have fixed lists, whose every choice has cards: theirs are kept as they are picked.
+    private static final FilterMemory MEMORY = new FilterMemory(new FilterMemory.Store() {
+        private final SharedPreferences store = App.get().getSharedPreferences("discovery_filters", Context.MODE_PRIVATE);
 
-    private String savedAiDrama() {
-        String saved = preferences.getString("ai_drama", "");
-        if (aiDramaFiltersReset) return saved;
-        aiDramaFiltersReset = true;
-        saved = AiDramaCatalog.typeOnly(saved);
-        preferences.edit().putString("ai_drama", saved).apply();
-        return saved;
+        @Override
+        public String get(String key) {
+            return store.getString(key, null);
+        }
+
+        @Override
+        public void put(String key, String value) {
+            store.edit().putString(key, value).apply();
+        }
+    });
+    // The line that says the choices of the last time are in force: once an app start.
+    private static boolean recallSaid;
+    // Looking for cards under what was kept takes the user this long at most, then everything is shown.
+    private static final long RECALL_MS = 8000;
+    private final Runnable recallLate = this::recallLate;
+
+    /** The open tab's place in the memory: of its own for each configuration, whose address is not written down. */
+    private String slot() {
+        String hash = com.github.catvod.utils.Crypto.md5(String.valueOf(VodConfig.getUrl()));
+        return FilterMemory.slot(active == AI_DRAMA ? "ai_drama" : "tab_" + active, hash.substring(0, Math.min(12, hash.length())));
     }
-
-    private void persistAiDrama() {
-        AiDramaCatalog.State selected = aiDramaRunner == null ? null : aiDramaRunner.state();
-        if (selected != null) preferences.edit().putString("ai_drama", selected.serialize()).apply();
-    }
-
-    // 电影筛选 / 电视筛选 start each app run on every row's first choice, the sort kept (user 2026-12-11). A choice
-    // no source of the configuration can answer leaves the tab empty, and saved it met the user again at every
-    // launch with the panel closed (an iFFALCON TV, 3.6.10: 17 choices in a row empty, then both tabs opened
-    // empty four more times).
-    private static final Set<Integer> SOURCE_FILTERS_RESET = new HashSet<>();
 
     private DiscoveryCatalog.State state() {
         return states.computeIfAbsent(active, tab -> {
             DiscoveryCatalog.State value = new DiscoveryCatalog.State(tab);
-            value.restore(preferences.getString("tab_" + tab, ""));
-            if ((tab == 4 || tab == 5) && SOURCE_FILTERS_RESET.add(tab) && value.clear())
-                preferences.edit().putString("tab_" + tab, value.serialize()).apply();
+            if (!isSourceFilter()) { value.restore(preferences.getString("tab_" + tab, "")); return value; }
+            value.restore(MEMORY.open(slot()));
+            if (value.narrowed()) knowsFilters();
             return value;
         });
     }
 
     private void persist() {
         preferences.edit().putString("tab_" + active, state().serialize()).apply();
+    }
+
+    /** Whoever has chosen something has found the panel: no line about how to open it, which would also stand in the way of the other. */
+    private void knowsFilters() {
+        if (!preferences.getBoolean(HINT_USED, false)) preferences.edit().putBoolean(HINT_USED, true).apply();
+    }
+
+    /** What 短剧漫剧 opens on: nothing of another source's. */
+    private String openAiDrama() {
+        Site site = AiDramaRunner.site(VodConfig.get());
+        String before = AiDramaRunner.legacy(site, preferences.getString("ai_drama", ""));
+        if (!before.isEmpty()) preferences.edit().putString("ai_drama", before).apply();
+        String saved = MEMORY.open(slot());
+        if (!AiDramaCatalog.from(saved, AiDramaRunner.owner(site))) {
+            if (site != null && AiDramaCatalog.narrows(saved)) logMemory("scope", "");
+            return "";
+        }
+        if (AiDramaCatalog.narrows(saved)) knowsFilters();
+        return saved;
+    }
+
+    private AiDramaCatalog.State aiState() {
+        return aiDramaRunner == null ? null : aiDramaRunner.state();
+    }
+
+    /** The choices in force, as they are kept. */
+    private String choice() {
+        if (active != AI_DRAMA) return state().serialize();
+        AiDramaCatalog.State state = aiState();
+        return state == null ? aiOpened : state.serialize();
+    }
+
+    // What the runner of 短剧漫剧 was given to open on: it has no state of its own before its source has answered.
+    private String aiOpened = "";
+
+    private String choiceLabels() {
+        if (active != AI_DRAMA) return state().labels();
+        AiDramaCatalog.State state = aiState();
+        return state == null || !state.missing().isEmpty() ? AiDramaCatalog.labels(aiOpened) : state.labels();
+    }
+
+    private boolean onTrial() {
+        AiDramaCatalog.State state = active == AI_DRAMA ? aiState() : null;
+        return MEMORY.onTrial(slot(), active != AI_DRAMA ? state().narrowed() : state == null ? AiDramaCatalog.narrows(aiOpened) : state.narrowed());
+    }
+
+    /** The user picked an option. */
+    private void choose(String key) {
+        if (key.equals("sort") && MEMORY.sorted(slot(), choice())) return;
+        MEMORY.picked(slot(), choice());
+    }
+
+    /**
+     * The user pressed an option already in force. While everything is shown in place of the choices of the last time, 全部
+     * is in force without having been picked, and picking it is how the user says it shall stay so.
+     */
+    private void confirm(String key, String value) {
+        List<FilterGroup> groups = filterGroups();
+        boolean all = !key.equals("sort") && !key.equals(AiDramaCatalog.CATEGORY) && groups.stream()
+                .anyMatch(group -> group.key.equals(key) && !group.options.isEmpty() && group.options.get(0).value.equals(value));
+        if (all && MEMORY.confirmed(slot(), choice())) logMemory("saved", "asked");
+    }
+
+    /** The first cards of a round: what that says about the choices. */
+    private void cardsCame() {
+        if (roundFirst >= 0) return;
+        roundFirst = SystemClock.elapsedRealtime() - roundStart;
+        if (active != AI_DRAMA && !isSourceFilter()) return;
+        String labels = choiceLabels(), slot = slot();
+        AiDramaCatalog.State ai = active == AI_DRAMA ? aiState() : null;
+        // The source is there and what was picked in it no longer: its cards are those of everything.
+        if (ai != null && !ai.missing().isEmpty() && !MEMORY.isAside(slot)) {
+            labels = String.join(" · ", ai.missing());
+            asideLabels = labels;
+            MEMORY.aside(slot, ai.serialize(), true, false);
+            logMemory("aside", "gone");
+        }
+        FilterMemory.Shown shown = MEMORY.shown(slot, choice());
+        switch (shown) {
+            case SAVED -> logMemory("saved", "");
+            case USED -> {
+                boolean narrowed = ai == null ? state().narrowed() : ai.narrowed();
+                if (!narrowed) return;
+                logMemory("used", "");
+                if (!recallSaid && activeScreen && Notify.offer("已按上次的筛选显示：" + labels)) recallSaid = true;
+            }
+            case ASIDE -> Notify.show("上次选的「" + asideLabels + "」暂时没有内容，先显示全部");
+            case DROPPED -> {
+                logMemory("dropped", "");
+                Notify.show("上次选的「" + asideLabels + "」一直没有内容，已改回全部");
+            }
+        }
+    }
+
+    // The names of what everything is shown in place of.
+    private String asideLabels = "";
+
+    /** What was kept shows nothing: everything instead, and what was kept stays kept. */
+    private void giveWay(String why, boolean clean) {
+        String slot = slot();
+        asideLabels = choiceLabels();
+        logMemory("aside", why);
+        if (active == AI_DRAMA) {
+            MEMORY.aside(slot, AiDramaCatalog.typeOnly(MEMORY.open(slot)), clean, false);
+            busy = false;
+            cancel();
+            items.clear(); showCards();
+        } else {
+            state().clear();
+            MEMORY.aside(slot, state().serialize(), clean, false);
+        }
+        updateOptions();
+        load(0);
+    }
+
+    /** Everything has no cards either: it is not the choice's fault, which is in its place again when the user asks once more. */
+    private void takeBack() {
+        MEMORY.back(slot());
+        logMemory("back", "");
+        cancel();
+        if (active == AI_DRAMA) openAiRunner();
+        else states.remove(active);
+        updateOptions();
+    }
+
+    /** Looking under what was kept has gone on for its time without a card. Asked again at each batch and when Home is back. */
+    private boolean recallLate() {
+        if (!activeScreen || !busy || !isSourceFilter() || !items.isEmpty() || SystemClock.elapsedRealtime() - roundStart < RECALL_MS
+                || VodConfig.get().getSites().isEmpty() || !onTrial()) return false;
+        giveWay("late", false);
+        return true;
+    }
+
+    /** Never says what was chosen. */
+    private void logMemory(String did, String why) {
+        DiagnosticLog.write(activity, "filter_memory", "tab=" + names[active] + " did=" + did + (why.isEmpty() ? "" : " why=" + why)
+                + " misses=" + MEMORY.misses(slot()) + (did.equals("scope") ? "" : " ms=" + (SystemClock.elapsedRealtime() - roundStart)));
     }
 
     private TextView button(String label) {
@@ -1002,11 +1158,12 @@ public final class HomeDiscovery {
                 view.setContentDescription(group.label + "：" + option.label);
                 view.setOnClickListener(v -> {
                     if (active == AI_DRAMA) {
-                        if (aiDramaRunner == null || !aiDramaRunner.select(group.key, option.value)) return;
+                        if (aiDramaRunner == null) return;
+                        if (!aiDramaRunner.select(group.key, option.value)) { confirm(group.key, option.value); return; }
                         generation++;
                         cancelAutoRetry();
                         busy = false; failed = false; more = true; scanBudget.reset();
-                        persistAiDrama();
+                        choose(group.key);
                         updateOptions();
                         binding.recycler.scrollToPosition(0);
                         // As on the other tabs: a card of the choice before must not be there to be opened (2026-12-23).
@@ -1014,8 +1171,9 @@ public final class HomeDiscovery {
                         loadAiDrama(false);
                         return;
                     }
-                    if (!state().select(group.key, option.value)) return;
-                    persist();
+                    if (!state().select(group.key, option.value)) { if (isSourceFilter()) confirm(group.key, option.value); return; }
+                    if (isSourceFilter()) choose(group.key);
+                    else persist();
                     updateOptions();
                     load(0);
                     // After load(): starting a round ends the one before it, and with it that round's pick.
@@ -1292,6 +1450,11 @@ public final class HomeDiscovery {
         });
     }
 
+    private void openAiRunner() {
+        aiOpened = openAiDrama();
+        aiDramaRunner = new AiDramaRunner(client, aiDramaCache, aiOpened);
+    }
+
     private void loadAiDrama(boolean retry) {
         loadAiDrama(retry, 0);
     }
@@ -1300,7 +1463,7 @@ public final class HomeDiscovery {
         if (aiDramaRunner == null) {
             scanBudget.reset();
             askingAgain = "";
-            aiDramaRunner = new AiDramaRunner(client, aiDramaCache, savedAiDrama());
+            openAiRunner();
             // A successful metadata cache can restore real choices synchronously: the tab gets its arrow at once.
             updateOptions();
         }
@@ -1313,9 +1476,9 @@ public final class HomeDiscovery {
             if (token != generation || active != AI_DRAMA || activity.isDestroyed() || activity.isFinishing()) return;
             if (aiDramaRunner == null || !aiDramaRunner.current()) { configChanged(); configReady(); return; }
             updateOptions();
-            persistAiDrama();
             items.clear(); items.addAll(batch.items());
             showCards();
+            if (items.size() > before) cardsCame();
             binding.recycler.setContentDescription("片单，共" + items.size() + "部");
             more = batch.more();
             if (!batch.finished()) {
@@ -1335,12 +1498,18 @@ public final class HomeDiscovery {
             logRound(before, batch.failed() ? "failed" + (cause.isEmpty() ? "" : ":" + cause) + (aiDramaRunner.network().isEmpty() ? "" : " " + aiDramaRunner.network())
                     : batch.metadataFailed() ? "metadata_failed" : null);
             busy = false; failed = batch.failed() || batch.metadataFailed();
+            scanBudget.accept(before, items.size(), more);
             boolean unanswered = batch.failed() && items.isEmpty() && aiDramaRunner.unanswered();
+            if (items.isEmpty() && (failed || !more || scanBudget.paused()) && onTrial()) {
+                giveWay(batch.failed() ? "failed" : batch.metadataFailed() ? "topics" : "empty", !failed && !more);
+                if (batch.failed()) { askingAgain = AiDramaNotice.retrying(unanswered); status(askingAgain); }
+                return;
+            }
             askingAgain = AiDramaNotice.retrying(unanswered);
             if (failed) scheduleAutoRetry(token, retryAttempt, () -> loadAiDrama(true, retryAttempt + 1));
             else cancelAutoRetry();
-            scanBudget.accept(before, items.size(), more);
             boolean scanMore = more && !failed && !scanBudget.paused();
+            boolean back = items.isEmpty() && autoRetry == null && !scanMore && MEMORY.isAside(slot());
             String message = batch.failed() ? items.isEmpty() ? AiDramaNotice.failed(unanswered) : "加载更多失败，已保留当前片单"
                     : batch.metadataFailed() ? items.isEmpty() ? "题材筛选加载失败" : "题材筛选加载失败，已保留当前片单"
                     : items.isEmpty() ? more ? "暂未找到符合条件的短剧漫剧" : "暂无符合条件的短剧漫剧" : "";
@@ -1348,7 +1517,12 @@ public final class HomeDiscovery {
             // ~0.7s backoff only flashed "加载失败" before the retry cleared it. One without an answer
             // may take its whole time again, and says so.
             if (failed && autoRetry != null) status(askingAgain);
-            else outcome(scanMore && items.isEmpty() ? "" : message,
+            else if (back) {
+                boolean trouble = failed;
+                takeBack();
+                failed = trouble;
+                outcome(message, () -> loadAiDrama(false, 0), () -> loadAiDrama(false, 0));
+            } else outcome(scanMore && items.isEmpty() ? "" : message,
                     () -> loadAiDrama(true, 0), () -> loadAiDrama(false, 0));
             if (scanMore) binding.recycler.post(() -> {
                 if (token != generation || active != AI_DRAMA || busy || !activeScreen) return;
@@ -1368,6 +1542,7 @@ public final class HomeDiscovery {
             items.clear(); showCards();
             page = 0; more = true; scanBudget.reset();
             sourceRunner = new SourceDiscoveryRunner(state(), client, sourceCache);
+            if (onTrial()) App.post(recallLate, RECALL_MS);
         }
         if (sourceRunner == null || !sourceRunner.current()) { configChanged(); return; }
         int token = generation;
@@ -1384,14 +1559,14 @@ public final class HomeDiscovery {
             binding.recycler.setContentDescription("片单，共" + items.size() + "部");
             more = batch.more();
             if (roundFirst < 0 && items.size() > before) {
-                roundFirst = SystemClock.elapsedRealtime() - roundStart;
+                cardsCame();
                 lastGood.put(active, state().snapshot());
             }
-            if (!batch.finished()) return;
+            if (!batch.finished()) { recallLate(); return; }
             updateReach();
             // No source at all (no configuration yet, or one still loading) is not "nothing matches".
-            boolean configured = !android.text.TextUtils.isEmpty(com.fongmi.android.tv.api.config.VodConfig.getUrl());
-            boolean sites = !com.fongmi.android.tv.api.config.VodConfig.get().getSites().isEmpty();
+            boolean configured = !android.text.TextUtils.isEmpty(VodConfig.getUrl());
+            boolean sites = !VodConfig.get().getSites().isEmpty();
             String noSource = SourceEmptyNotice.text(configured, sites);
             boolean narrowed = noSource == null && state().narrowed();
             logRound(before, batch.failed() ? "partial_failed" : noSource != null ? SourceEmptyNotice.outcome(configured, sites)
@@ -1414,6 +1589,10 @@ public final class HomeDiscovery {
             // Only actual page rounds consume its empty-result budget; recovery
             // with new visible cards still resets that budget.
             if (!retry || items.size() > before) scanBudget.accept(before, items.size(), more);
+            if (items.isEmpty() && noSource == null && (failed || !more || scanBudget.paused()) && onTrial()) {
+                giveWay(failed ? "failed" : "empty", batch.complete());
+                return;
+            }
             boolean scanMore = more && !scanBudget.paused();
             String message = items.isEmpty() ? "暂无符合条件的站源内容" : "";
             if (batch.unsupported() > 0) message = items.isEmpty() ? "站源未提供符合所选条件的分类或标签" : "部分站源不支持所选筛选条件";
@@ -1426,6 +1605,13 @@ public final class HomeDiscovery {
                 if (scanMore) message = "";
             }
             if (!failed && noSource != null && items.isEmpty()) message = noSource;
+            if (items.isEmpty() && noSource == null && autoRetry == null && (failed || !scanMore) && MEMORY.isAside(slot())) {
+                boolean trouble = failed;
+                takeBack();
+                failed = trouble;
+                outcome(message, () -> load(0), () -> load(0));
+                return;
+            }
             if (failed && !items.isEmpty()) {
                 // Partial failures stay silent while usable cards remain.
                 // Keep the independent scan-pause recovery reachable.
@@ -1560,6 +1746,7 @@ public final class HomeDiscovery {
         if (busy) writeRound("cancelled", 0);
         generation++;
         cancelAutoRetry();
+        App.removeCallbacks(recallLate);
         statusAction = null;
         continueAction = null;
         picked = null;
@@ -1601,6 +1788,7 @@ public final class HomeDiscovery {
             App.removeCallbacks(autoRetry);
             if (value) App.post(autoRetry, AUTO_RETRY_DELAY_MS);
         }
+        recallLate();
     }
 
     private void cancelAutoRetry() {

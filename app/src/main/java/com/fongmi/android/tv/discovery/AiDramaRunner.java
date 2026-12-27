@@ -67,10 +67,10 @@ public final class AiDramaRunner {
                 while (entries.size() > MAX_ENTRIES) entries.remove(entries.keySet().iterator().next());
             }
         }
-        synchronized Restored restore(long scope, String signature, String saved) {
+        synchronized Restored restore(long scope, String signature, String owner, String saved) {
             AiDramaCatalog catalog = get(scope, signature);
             if (catalog == null) return null;
-            AiDramaCatalog.State state = new AiDramaCatalog.State(catalog, signature);
+            AiDramaCatalog.State state = new AiDramaCatalog.State(catalog, owner);
             state.restore(saved);
             return new Restored(catalog, state);
         }
@@ -124,7 +124,9 @@ public final class AiDramaRunner {
     private final VodConfig config = VodConfig.get();
     private final long revision = VodConfig.getDiscoveryRevision();
     private final Site site;
-    private final String signature, savedState;
+    // signature: this very build of the source, whose catalogue may be reused. owner: the source as such, whose user's
+    // choices outlast a new plugin package or new parameters.
+    private final String signature, owner, savedState;
     private final MetadataCache cache;
     private final OkHttpClient client;
     private final AtomicLong epoch = new AtomicLong();
@@ -174,8 +176,9 @@ public final class AiDramaRunner {
         this.client = client; this.cache = cache; this.savedState = savedState;
         site = site(config);
         signature = site == null ? "" : signature(site);
+        owner = owner(site);
         // Successful metadata is enough for UI restoration; spider initialization stays off this path.
-        Restored restored = site == null ? null : cache.restore(revision, signature, savedState);
+        Restored restored = site == null ? null : cache.restore(revision, signature, owner, savedState);
         if (restored != null) { catalog = restored.catalog; sessionMetadata = restored.catalog; state = restored.state; }
     }
 
@@ -194,8 +197,28 @@ public final class AiDramaRunner {
         return "csp_AiDj".equals(api) || "csp_AiDjGuard".equals(api);
     }
     private static String signature(Site site) {
-        String value = site.getKey() + "\0" + site.getType() + "\0" + site.getApi() + "\0" + site.getExt()
-                + "\0" + site.getJar() + "\0" + site.getCategories() + "\0" + site.getHeader();
+        return hash(site.getKey() + "\0" + site.getType() + "\0" + site.getApi() + "\0" + site.getExt()
+                + "\0" + site.getJar() + "\0" + site.getCategories() + "\0" + site.getHeader());
+    }
+
+    /**
+     * Whose choices are kept: the source by its key and plugin class, empty without one. Until 3.8.1 it was the signature,
+     * so that every new plugin package of a configuration (58 changes on 15 devices in the logs) lost them.
+     */
+    public static String owner(Site site) {
+        return site == null ? "" : owner(site.getKey(), site.getApi());
+    }
+
+    static String owner(String key, String api) {
+        return hash(key + "\0" + (api.endsWith("Guard") ? api.substring(0, api.length() - "Guard".length()) : api));
+    }
+
+    /** What 3.8.1 and before kept for this source, or empty. */
+    public static String legacy(Site site, String saved) {
+        return site == null ? "" : AiDramaCatalog.rescoped(saved, signature(site), owner(site));
+    }
+
+    private static String hash(String value) {
         try {
             byte[] hash = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
             StringBuilder result = new StringBuilder();
@@ -259,7 +282,7 @@ public final class AiDramaRunner {
                 if (metadata.isEmpty()) throw new IllegalStateException("AI metadata unavailable");
                 if (!valid(work)) throw new CancellationException();
                 cache.put(revision, signature, metadata);
-                if (!selectionRestorable(metadata, signature, selection)) {
+                if (!selectionRestorable(metadata, owner, selection)) {
                     App.post(() -> apply(work, new Outcome(null, null, null, false, true), callback));
                     return;
                 }
@@ -288,7 +311,7 @@ public final class AiDramaRunner {
                         SiteApi.discoveryNativeAiClasses(site))));
                 if (nativeMetadata.isEmpty()) throw new IllegalStateException("AI native types unavailable");
                 AiDramaCatalog.State nativeState = restored(nativeMetadata, selection);
-                if (nativeStateEligible(selection, signature, nativeMetadata)) {
+                if (nativeStateEligible(selection, owner, nativeMetadata)) {
                     outcome = cold(work, callback, nativeMetadata, nativeState, selection);
                     if (outcome.failed) network = recording.end();
                     Outcome completed = outcome;
@@ -301,7 +324,7 @@ public final class AiDramaRunner {
                 if (!valid(work)) throw new CancellationException();
                 cache.put(revision, signature, metadata);
             }
-            if (!selectionRestorable(metadata, signature, selection)) {
+            if (!selectionRestorable(metadata, owner, selection)) {
                 // Partial declarations cannot confirm that a saved finer topic was removed.
                 // Keep state untouched so every retry starts from the original selection.
                 App.post(() -> apply(work, new Outcome(null, null, null, false, true), callback));
@@ -392,7 +415,7 @@ public final class AiDramaRunner {
                     if (ready.isEmpty()) throw new IllegalStateException("AI metadata unavailable");
                     if (!valid(work)) throw new CancellationException();
                     cache.put(revision, signature, ready);
-                    if (!selectionRestorable(ready, signature, selection)) {
+                    if (!selectionRestorable(ready, owner, selection)) {
                         metadataFailed = true; ready = null; continue;
                     }
                     requested = restored(ready, selection);
@@ -429,31 +452,15 @@ public final class AiDramaRunner {
     }
 
     private AiDramaCatalog.State restored(AiDramaCatalog metadata, String selection) {
-        AiDramaCatalog.State result = new AiDramaCatalog.State(metadata, signature);
+        AiDramaCatalog.State result = new AiDramaCatalog.State(metadata, owner);
         result.restore(selection); return result;
     }
 
     static boolean selectionRestorable(AiDramaCatalog metadata, String scope, String saved) {
-        if (metadata.complete() || saved == null || saved.isEmpty()) return true;
-        try {
-            var json = com.google.gson.JsonParser.parseString(saved).getAsJsonObject();
-            var savedScope = json.get("scope");
-            if (savedScope == null || !savedScope.isJsonPrimitive()
-                    || !savedScope.getAsJsonPrimitive().isString() || !scope.equals(savedScope.getAsString())) return true;
-            var category = json.get("category");
-            if (category == null || !category.isJsonPrimitive() || !category.getAsJsonPrimitive().isString()
-                    || category.getAsString().isEmpty()) return true;
-            var restored = new AiDramaCatalog.State(metadata, scope); restored.restore(saved);
-            if (!category.getAsString().equals(restored.categoryId())) return false;
-            var extend = json.get("extend");
-            if (extend == null || !extend.isJsonObject()) return true;
-            for (var entry : extend.getAsJsonObject().entrySet()) {
-                var value = entry.getValue();
-                if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
-                        && !value.getAsString().isEmpty() && !value.getAsString().equals(restored.value(entry.getKey()))) return false;
-            }
-            return true;
-        } catch (RuntimeException invalid) { return true; }
+        if (metadata.complete()) return true;
+        var restored = new AiDramaCatalog.State(metadata, scope);
+        restored.restore(saved);
+        return restored.missing().isEmpty();
     }
 
     static boolean sameQuery(AiDramaCatalog.State first, AiDramaCatalog.State second) {

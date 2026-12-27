@@ -37,6 +37,9 @@ public final class AiDramaCatalog {
         Option option(String value) {
             return options.stream().filter(option -> option.value.equals(value)).findFirst().orElse(null);
         }
+        Option named(String label) {
+            return options.stream().filter(option -> option.label.equals(label)).findFirst().orElse(null);
+        }
         String defaultValue() {
             return option(initial) != null ? initial : options.isEmpty() ? "" : options.get(0).value;
         }
@@ -93,6 +96,8 @@ public final class AiDramaCatalog {
         private final String scope;
         private String categoryId;
         private final Map<String, String> values = new LinkedHashMap<>();
+        // Names of saved choices the source no longer has (restore).
+        private final List<String> missing = new ArrayList<>();
 
         public State(AiDramaCatalog catalog, String scope) {
             this.catalog = Objects.requireNonNull(catalog); this.scope = text(scope);
@@ -103,6 +108,30 @@ public final class AiDramaCatalog {
         public String value(String key) { return CATEGORY.equals(key) ? categoryId : values.getOrDefault(key, ""); }
         public Map<String, String> extend() { return Collections.unmodifiableMap(new LinkedHashMap<>(values)); }
         public List<Group> groups() { return catalog.groups(this); }
+        public List<String> missing() { return List.copyOf(missing); }
+
+        /** Whether anything but the type and the sort is off its first choice. */
+        public boolean narrowed() {
+            Category category = catalog.category(categoryId);
+            if (category != null) for (Group group : category.groups)
+                if (!SORT.equals(group.key) && !value(group.key).equals(group.defaultValue())) return true;
+            return false;
+        }
+
+        /** The names of the choices that are off their first one: 玄幻 · 最新. */
+        public String labels() {
+            return String.join(" · ", off().values());
+        }
+
+        private Map<String, String> off() {
+            Map<String, String> result = new LinkedHashMap<>();
+            Category category = catalog.category(categoryId);
+            if (category != null) for (Group group : category.groups) {
+                Option option = value(group.key).equals(group.defaultValue()) ? null : group.option(value(group.key));
+                if (option != null) result.put(group.key, option.label);
+            }
+            return result;
+        }
 
         public boolean select(String key, String value) {
             if (CATEGORY.equals(key)) {
@@ -137,13 +166,19 @@ public final class AiDramaCatalog {
         }
         public State snapshot() {
             State copy = new State(catalog, scope);
-            copy.categoryId = categoryId; copy.values.clear(); copy.values.putAll(values);
+            copy.categoryId = categoryId; copy.values.clear(); copy.values.putAll(values); copy.missing.addAll(missing);
             return copy;
         }
         public String serialize() {
             JsonObject json = new JsonObject(), extend = new JsonObject();
             json.addProperty("scope", scope); json.addProperty("category", categoryId);
-            values.forEach(extend::addProperty); json.add("extend", extend); return json.toString();
+            values.forEach(extend::addProperty); json.add("extend", extend);
+            // The names beside the ids: a source that numbers its topics anew still has 求生 under another id.
+            Category category = catalog.category(categoryId);
+            if (category != null) json.addProperty(TYPE_NAME, category.label);
+            JsonObject names = new JsonObject();
+            off().forEach(names::addProperty); json.add(NAMES, names);
+            return json.toString();
         }
         public void restore(String saved) {
             if (saved == null || saved.isEmpty() || scope.isEmpty()) return;
@@ -152,31 +187,91 @@ public final class AiDramaCatalog {
                 if (!parsed.isJsonObject()) return;
                 JsonObject json = parsed.getAsJsonObject();
                 if (!scope.equals(string(json.get("scope")))) return;
-                String restored = string(json.get("category"));
-                if (catalog.category(restored) == null) return;
-                categoryId = restored; defaults();
+                String restored = string(json.get("category")), typeName = string(json.get(TYPE_NAME));
+                if (restored == null || restored.isEmpty()) return;
+                Option type = typeName == null ? null : catalog.categoryGroup.named(typeName);
+                if (type == null) type = catalog.categoryGroup.option(restored);
+                if (type == null) { missing.add(typeName == null ? restored : typeName); return; }
+                categoryId = type.value; defaults();
                 JsonElement extend = json.get("extend");
-                if (extend != null && extend.isJsonObject())
-                    for (var entry : extend.getAsJsonObject().entrySet()) {
-                        if (CATEGORY.equals(entry.getKey())) continue;
-                        String value = string(entry.getValue());
-                        if (value != null) select(entry.getKey(), value);
-                    }
+                if (extend == null || !extend.isJsonObject()) return;
+                JsonObject names = json.get(NAMES) != null && json.get(NAMES).isJsonObject() ? json.getAsJsonObject(NAMES) : null;
+                Category category = catalog.category(categoryId);
+                for (var entry : extend.getAsJsonObject().entrySet()) {
+                    String value = string(entry.getValue()), name = names == null ? null : string(names.get(entry.getKey()));
+                    if (value == null || CATEGORY.equals(entry.getKey())) continue;
+                    Group group = category.groups.stream().filter(item -> item.key.equals(entry.getKey())).findFirst().orElse(null);
+                    Option option = group == null ? null : group.option(value);
+                    // An id that stands for another topic now is not the one that was picked.
+                    if (group != null && name != null && (option == null || !option.label.equals(name))) option = group.named(name);
+                    if (option != null) values.put(entry.getKey(), option.value);
+                    else if (!value.isEmpty() && (names == null || name != null)) missing.add(name == null ? value : name);
+                }
             } catch (RuntimeException ignored) { /* Damaged or obsolete choices retain real defaults. */ }
         }
     }
 
-    /** A saved selection reduced to its type (category); topic and sort fall back to their defaults. */
+    /** A saved selection reduced to its type (category), for when it shows nothing; topic and sort fall back to their defaults. */
     public static String typeOnly(String saved) {
         if (saved == null || saved.isEmpty()) return "";
         try {
             JsonElement parsed = JsonParser.parseString(saved);
             if (!parsed.isJsonObject()) return "";
             JsonObject json = parsed.getAsJsonObject();
-            json.remove("extend");
+            json.remove("extend"); json.remove(NAMES);
             return json.toString();
         } catch (RuntimeException ignored) {
             return "";
+        }
+    }
+
+    private static final String TYPE_NAME = "type", NAMES = "names";
+
+    /** Whether a saved selection holds more than its type and sort: only then can it leave the tab without cards. */
+    public static boolean narrows(String saved) {
+        JsonObject json = object(saved);
+        if (json == null) return false;
+        if (json.get(NAMES) != null && json.get(NAMES).isJsonObject())
+            return json.getAsJsonObject(NAMES).keySet().stream().anyMatch(key -> !SORT.equals(key));
+        JsonElement extend = json.get("extend");
+        if (extend == null || !extend.isJsonObject()) return false;
+        for (var entry : extend.getAsJsonObject().entrySet()) {
+            String value = string(entry.getValue());
+            if (value != null && !value.isEmpty() && !SORT.equals(entry.getKey())) return true;
+        }
+        return false;
+    }
+
+    /** The names of what a saved selection narrows by, before its source has answered; empty in one saved without names. */
+    public static String labels(String saved) {
+        JsonObject json = object(saved);
+        if (json == null || json.get(NAMES) == null || !json.get(NAMES).isJsonObject()) return "";
+        List<String> names = new ArrayList<>();
+        for (var entry : json.getAsJsonObject(NAMES).entrySet()) if (string(entry.getValue()) != null) names.add(string(entry.getValue()));
+        return String.join(" · ", names);
+    }
+
+    /** Whether a selection was saved under this scope. */
+    public static boolean from(String saved, String scope) {
+        JsonObject json = object(saved);
+        return json != null && !scope.isEmpty() && scope.equals(string(json.get("scope")));
+    }
+
+    /** A selection saved for the same source under the scope used until 3.8.1; empty for another source's. */
+    static String rescoped(String saved, String before, String scope) {
+        JsonObject json = object(saved);
+        if (json == null || before.isEmpty() || !before.equals(string(json.get("scope")))) return "";
+        json.addProperty("scope", scope);
+        return json.toString();
+    }
+
+    private static JsonObject object(String saved) {
+        if (saved == null || saved.isEmpty()) return null;
+        try {
+            JsonElement parsed = JsonParser.parseString(saved);
+            return parsed.isJsonObject() ? parsed.getAsJsonObject() : null;
+        } catch (RuntimeException damaged) {
+            return null;
         }
     }
 

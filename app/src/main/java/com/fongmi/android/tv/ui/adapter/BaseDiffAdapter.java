@@ -17,6 +17,9 @@ import java.util.stream.Stream;
 public abstract class BaseDiffAdapter<T extends Diffable<T>, VH extends RecyclerView.ViewHolder> extends RecyclerView.Adapter<VH> {
 
     protected final AsyncListDiffer<T> differ;
+    // What was handed over last: the differ shows it a moment later, and what is added meanwhile has to go on top of it. On
+    // the phone two answers of a search that came right after each other left only the second (astra, 2026-12-26).
+    private List<T> submitted = List.of();
 
     public BaseDiffAdapter() {
         this(new AsyncDifferConfig.Builder<>(new BaseItemCallback<T>()).build());
@@ -49,15 +52,15 @@ public abstract class BaseDiffAdapter<T extends Diffable<T>, VH extends Recycler
     }
 
     public void setItems(List<T> items, Runnable runnable) {
-        differ.submitList(Objects.requireNonNullElseGet(items, ArrayList::new), runnable);
+        differ.submitList(submitted = Objects.requireNonNullElseGet(items, ArrayList::new), runnable);
     }
 
     public void setItems(List<T> items, Callback callback) {
-        List<T> oldItems = getItems();
+        List<T> oldItems = submitted;
         List<T> newItems = Objects.requireNonNullElseGet(items, ArrayList::new);
         boolean hasChange = !listsAreSame(oldItems, newItems);
         if (!hasChange) callback.onUpdateFinished(false);
-        else differ.submitList(newItems, () -> callback.onUpdateFinished(true));
+        else differ.submitList(submitted = newItems, () -> callback.onUpdateFinished(true));
     }
 
     public void add(T item) {
@@ -65,7 +68,7 @@ public abstract class BaseDiffAdapter<T extends Diffable<T>, VH extends Recycler
     }
 
     public void add(T item, Runnable runnable) {
-        List<T> current = new ArrayList<>(getItems());
+        List<T> current = new ArrayList<>(submitted);
         current.add(item);
         setItems(current, runnable);
     }
@@ -75,7 +78,7 @@ public abstract class BaseDiffAdapter<T extends Diffable<T>, VH extends Recycler
     }
 
     public void addAll(List<T> items, Runnable runnable) {
-        List<T> current = new ArrayList<>(getItems());
+        List<T> current = new ArrayList<>(submitted);
         current.addAll(items);
         setItems(current, runnable);
     }
@@ -85,7 +88,7 @@ public abstract class BaseDiffAdapter<T extends Diffable<T>, VH extends Recycler
     }
 
     public void sort(T item, Runnable runnable) {
-        List<T> current = Stream.concat(getItems().stream(), Stream.of(item)).distinct().sorted().toList();
+        List<T> current = Stream.concat(submitted.stream(), Stream.of(item)).distinct().sorted().toList();
         setItems(current, runnable);
     }
 
@@ -94,7 +97,7 @@ public abstract class BaseDiffAdapter<T extends Diffable<T>, VH extends Recycler
     }
 
     public void sort(List<T> items, Runnable runnable) {
-        List<T> current = Stream.concat(getItems().stream(), items.stream()).distinct().sorted().toList();
+        List<T> current = Stream.concat(submitted.stream(), items.stream()).distinct().sorted().toList();
         setItems(current, runnable);
     }
 
@@ -103,7 +106,7 @@ public abstract class BaseDiffAdapter<T extends Diffable<T>, VH extends Recycler
     }
 
     public void remove(T item, Runnable runnable) {
-        List<T> current = new ArrayList<>(getItems());
+        List<T> current = new ArrayList<>(submitted);
         if (current.remove(item)) setItems(current, runnable);
     }
 

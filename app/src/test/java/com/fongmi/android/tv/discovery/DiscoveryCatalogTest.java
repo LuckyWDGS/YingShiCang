@@ -333,4 +333,13 @@ public class DiscoveryCatalogTest {
         assertFalse(next.narrowed());
         assertEquals("R", next.value("sort"));
     }
+
+    @Test public void labelsNameWhatNarrowsTheListWithoutTheSortAndTheAdultScope() {
+        DiscoveryCatalog.State state = new DiscoveryCatalog.State(5);
+        assertEquals("", state.labels());
+        state.select("sort", "R"); state.select("content", "情色");
+        assertEquals("", state.labels());
+        state.select("tv_form", "古装"); state.select("region", "韩国");
+        assertEquals("电视剧 · 古装 · 韩国", state.labels());
+    }
 }

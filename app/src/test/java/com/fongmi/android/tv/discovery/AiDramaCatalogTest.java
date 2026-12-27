@@ -162,4 +162,70 @@ public class AiDramaCatalogTest {
         assertEquals("", state.value("topic")); assertEquals(2, state.groups().get(1).options.size());
         assertTrue(new AiDramaCatalog(List.of()).groups(state).isEmpty());
     }
+
+    private static AiDramaCatalog.State saved(AiDramaCatalog catalog, String topic) {
+        var state = new AiDramaCatalog.State(catalog, "source"); state.select("topic", topic); return state;
+    }
+
+    @Test public void aTopicUnderAnotherNumberIsFoundByItsName() {
+        String saved = saved(new AiDramaCatalog(List.of(new AiDramaCatalog.Category("comic", "AI漫剧", List.of(
+                topic("", option("全部", ""), option("求生", "native:379")))))), "native:379").serialize();
+        var renumbered = new AiDramaCatalog(List.of(new AiDramaCatalog.Category("7", "AI短剧", List.of(topic("", option("全部", "")))),
+                new AiDramaCatalog.Category("8", "AI漫剧", List.of(topic("", option("全部", ""), option("都市", "native:379"), option("求生", "native:12"))))));
+        var restored = new AiDramaCatalog.State(renumbered, "source"); restored.restore(saved);
+        assertEquals("8", restored.categoryId());
+        assertEquals("native:12", restored.value("topic"));
+        assertEquals("求生", restored.labels());
+        assertTrue(restored.missing().isEmpty());
+    }
+
+    @Test public void aTopicThatIsGoneIsNamedAndTheNameOutlastsACopy() {
+        String saved = saved(catalog(), "romance").serialize();
+        var without = new AiDramaCatalog(List.of(new AiDramaCatalog.Category("comic", "AI漫剧", List.of(topic("", option("全部", ""))))));
+        var restored = new AiDramaCatalog.State(without, "source"); restored.restore(saved);
+        assertEquals("", restored.value("topic"));
+        assertEquals(List.of("爱情"), restored.snapshot().missing());
+        assertFalse(restored.narrowed());
+        assertFalse(AiDramaRunner.selectionRestorable(new AiDramaCatalog(without.categories(), false), "source", saved));
+    }
+
+    @Test public void aNativeDefaultIsNoChoice() {
+        var topic = topic("all", option("全部", "all"), option("爱情", "romance"));
+        var state = new AiDramaCatalog.State(new AiDramaCatalog(List.of(new AiDramaCatalog.Category("comic", "AI漫剧", List.of(topic)))), "source");
+        assertFalse(state.narrowed());
+        assertEquals("", state.labels());
+        assertFalse(AiDramaCatalog.narrows(state.serialize()));
+        state.select("topic", "romance");
+        assertTrue(state.narrowed());
+        assertTrue(AiDramaCatalog.narrows(state.serialize()));
+        assertEquals("爱情", AiDramaCatalog.labels(state.serialize()));
+        assertFalse(AiDramaCatalog.narrows(AiDramaCatalog.typeOnly(state.serialize())));
+    }
+
+    @Test public void theSortAloneLeavesNothingOut() {
+        var state = new AiDramaCatalog.State(sortableCatalog(), "source");
+        state.select(AiDramaCatalog.SORT, AiDramaCatalog.LATEST);
+        assertFalse(state.narrowed());
+        assertFalse(AiDramaCatalog.narrows(state.serialize()));
+    }
+
+    @Test public void whatWasKeptUnderTheOldScopeMovesToTheNewOneOnlyForTheSameSource() {
+        String old = "{\"scope\":\"build-1\",\"category\":\"comic\",\"extend\":{\"topic\":\"romance\"}}";
+        assertTrue(AiDramaCatalog.narrows(old));
+        String moved = AiDramaCatalog.rescoped(old, "build-1", "source");
+        assertTrue(AiDramaCatalog.from(moved, "source"));
+        var state = new AiDramaCatalog.State(catalog(), "source"); state.restore(moved);
+        assertEquals("romance", state.value("topic"));
+        assertEquals("", AiDramaCatalog.rescoped(old, "build-2", "source"));
+        assertEquals("", AiDramaCatalog.rescoped(moved, "build-1", "source"));
+        assertEquals("", AiDramaCatalog.rescoped("broken", "build-1", "source"));
+        assertFalse(AiDramaCatalog.from("", "source"));
+        assertFalse(AiDramaCatalog.from(old, "source"));
+    }
+
+    @Test public void theSourceIsTheSameBehindItsGuard() {
+        assertEquals(AiDramaRunner.owner("ai", "csp_AiDj"), AiDramaRunner.owner("ai", "csp_AiDjGuard"));
+        assertNotEquals(AiDramaRunner.owner("ai", "csp_AiDj"), AiDramaRunner.owner("other", "csp_AiDj"));
+        assertEquals("", AiDramaRunner.owner(null));
+    }
 }

@@ -145,19 +145,19 @@ public class AiDramaRunnerTest {
         cache.get(1, "signature"); cache.put(1, "signature", original);
         String saved = new AiDramaCatalog.State(original, "signature").serialize();
         clock.set(TimeUnit.MINUTES.toNanos(30));
-        assertNull(cache.restore(1, "signature", saved));
+        assertNull(cache.restore(1, "signature", "signature", saved));
         var fresh = new AiDramaCatalog(List.of(
                 new AiDramaCatalog.Category("comic", "AI漫剧", List.of()),
                 new AiDramaCatalog.Category("ai", "AI短剧", List.of())));
         cache.put(1, "signature", fresh);
-        var restored = cache.restore(1, "signature", saved);
+        var restored = cache.restore(1, "signature", "signature", saved);
         assertSame(fresh, restored.catalog());
         assertEquals("comic", restored.state().categoryId());
         assertEquals(2, restored.state().groups().get(0).options.size());
         clock.set(TimeUnit.MINUTES.toNanos(60) - 1);
         assertSame(fresh, cache.get(1, "signature"));
         clock.incrementAndGet();
-        assertNull(cache.restore(1, "signature", saved));
+        assertNull(cache.restore(1, "signature", "signature", saved));
     }
 
     @Test public void activeSessionKeepsItsChoicesWhileNewSessionRequiresFreshMetadata() {
@@ -213,13 +213,13 @@ public class AiDramaRunnerTest {
                 new AiDramaCatalog.Category("ai", "AI短剧", List.of())));
         var saved = new AiDramaCatalog.State(metadata, "signature"); saved.select(AiDramaCatalog.CATEGORY, "ai");
         var cache = new AiDramaRunner.MetadataCache(); cache.get(1, "signature"); cache.put(1, "signature", metadata);
-        var first = cache.restore(1, "signature", saved.serialize());
+        var first = cache.restore(1, "signature", "signature", saved.serialize());
         assertSame(metadata, first.catalog()); assertEquals("ai", first.state().categoryId());
         assertEquals(2, first.state().groups().get(0).options.size());
         first.state().select(AiDramaCatalog.CATEGORY, "comic");
-        assertEquals("ai", cache.restore(1, "signature", saved.serialize()).state().categoryId());
-        assertNull(cache.restore(1, "replacement", saved.serialize()));
-        assertNull(cache.restore(2, "signature", saved.serialize()));
+        assertEquals("ai", cache.restore(1, "signature", "signature", saved.serialize()).state().categoryId());
+        assertNull(cache.restore(1, "replacement", "signature", saved.serialize()));
+        assertNull(cache.restore(2, "signature", "signature", saved.serialize()));
     }
 
     @Test public void metadataCacheIsBoundedAndRecentlyUsedSuccessfulEntriesStayAvailable() {
