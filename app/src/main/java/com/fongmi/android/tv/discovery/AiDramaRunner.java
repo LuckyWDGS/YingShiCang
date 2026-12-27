@@ -37,8 +37,9 @@ import okhttp3.OkHttpClient;
 
 /** Independent native AiDj browsing; source order, category parameters and origin ids are retained. */
 public final class AiDramaRunner {
+    /** complete: the source itself said that these are all; the app also stops by itself (Pages), and more may lie behind that. */
     public record Batch(AiDramaCatalog catalog, AiDramaCatalog.State state, List<Vod> items,
-                        boolean more, boolean failed, boolean metadataFailed, boolean finished) {}
+                        boolean more, boolean failed, boolean metadataFailed, boolean finished, boolean complete) {}
 
     public static final class MetadataCache {
         private static final int MAX_ENTRIES = 32;
@@ -95,9 +96,11 @@ public final class AiDramaRunner {
         private final Set<String> identities = new HashSet<>();
         private final Map<String, T> items = new LinkedHashMap<>();
         private int next = 1, unproductive;
-        private boolean exhausted;
+        private boolean exhausted, ended;
         int next() { return next; }
         boolean more() { return !exhausted; }
+        /** No more by the source's own word, not because the app gave up. */
+        boolean ended() { return ended; }
         List<T> items() { return List.copyOf(items.values()); }
         void accept(List<String> raw, int pageCount, Map<String, T> accepted) {
             if (exhausted) return;
@@ -105,8 +108,8 @@ public final class AiDramaRunner {
             for (String id : raw) if (id != null && !id.isEmpty() && identities.add(id)) added = true;
             accepted.forEach(items::putIfAbsent);
             unproductive = added ? 0 : unproductive + 1;
-            exhausted = pageCount > 0 && next >= pageCount || next >= MAX_PAGES
-                    || unproductive >= MAX_UNPRODUCTIVE_PAGES;
+            ended = pageCount > 0 && next >= pageCount;
+            exhausted = ended || next >= MAX_PAGES || unproductive >= MAX_UNPRODUCTIVE_PAGES;
             next++;
         }
         boolean accept(int page, List<String> raw, int pageCount, Map<String, T> accepted) {
@@ -114,8 +117,8 @@ public final class AiDramaRunner {
             accept(raw, pageCount, accepted);
             return true;
         }
-        void end() { exhausted = true; }
-        void reset() { next = 1; unproductive = 0; exhausted = false; identities.clear(); items.clear(); }
+        void end() { exhausted = ended = true; }
+        void reset() { next = 1; unproductive = 0; exhausted = ended = false; identities.clear(); items.clear(); }
     }
 
     // Shared only by this feature: cancelled, interrupt-ignoring plugins cannot create unbounded threads.
@@ -607,7 +610,7 @@ public final class AiDramaRunner {
     private synchronized void publish(Work work, boolean finished, Consumer<Batch> callback) {
         long token = work == null ? epoch.get() : work.token;
         Batch batch = new Batch(catalog, state == null ? null : state.snapshot(), pages.items(),
-                site != null && pages.more(), failed, metadataFailed, finished);
+                site != null && pages.more(), failed, metadataFailed, finished, finished && !failed && !metadataFailed && pages.ended());
         App.post(() -> {
             if (!closed && token == epoch.get() && current()) callback.accept(batch);
         });

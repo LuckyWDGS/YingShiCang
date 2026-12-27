@@ -1501,7 +1501,7 @@ public final class HomeDiscovery {
             scanBudget.accept(before, items.size(), more);
             boolean unanswered = batch.failed() && items.isEmpty() && aiDramaRunner.unanswered();
             if (items.isEmpty() && (failed || !more || scanBudget.paused()) && onTrial()) {
-                giveWay(batch.failed() ? "failed" : batch.metadataFailed() ? "topics" : "empty", !failed && !more);
+                giveWay(batch.failed() ? "failed" : batch.metadataFailed() ? "topics" : "empty", batch.complete());
                 if (batch.failed()) { askingAgain = AiDramaNotice.retrying(unanswered); status(askingAgain); }
                 return;
             }
