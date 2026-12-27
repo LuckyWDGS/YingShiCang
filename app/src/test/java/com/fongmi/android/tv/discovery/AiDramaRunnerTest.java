@@ -276,6 +276,27 @@ public class AiDramaRunnerTest {
         assertEquals(501, bounded.next()); assertTrue(bounded.items().isEmpty());
     }
 
+    @Test public void onlyTheSourcesOwnEndSaysThatThisWasAll() {
+        // has_more all along, and every row dropped for another topic: the app stops, and the fourth page may have some.
+        var given = new AiDramaRunner.Pages<String>();
+        for (int page = 1; page <= 3; page++) {
+            assertTrue(given.more());
+            given.accept(List.of(), 9999, Map.of());
+        }
+        assertFalse(given.more()); assertFalse(given.ended());
+        var last = new AiDramaRunner.Pages<String>();
+        last.accept(List.of(), 9999, Map.of()); assertFalse(last.ended());
+        last.accept(List.of(), 2, Map.of()); assertTrue(last.ended()); assertFalse(last.more());
+        // 未获取到筛选结果.
+        var none = new AiDramaRunner.Pages<String>();
+        none.accept(List.of(), 0, Map.of()); assertFalse(none.ended());
+        none.end(); assertTrue(none.ended()); assertFalse(none.more());
+        none.reset(); assertFalse(none.ended()); assertTrue(none.more());
+        var bounded = new AiDramaRunner.Pages<String>();
+        for (int page = 1; page <= 500; page++) bounded.accept(List.of(Integer.toString(page)), 9999, Map.of());
+        assertFalse(bounded.more()); assertFalse(bounded.ended());
+    }
+
     @Test public void speculativeFirstPageIsAllowedOnlyForEmptyOrDefaultSavedState() {
         assertTrue(AiDramaRunner.defaultStateEligible(null));
         assertTrue(AiDramaRunner.defaultStateEligible(""));

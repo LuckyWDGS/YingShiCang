@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /** A native source catalog: labels are displayed, original ids/keys/values are sent unchanged. */
 public final class AiDramaCatalog {
@@ -96,7 +97,7 @@ public final class AiDramaCatalog {
         private final String scope;
         private String categoryId;
         private final Map<String, String> values = new LinkedHashMap<>();
-        // Names of saved choices the source no longer has (restore).
+        // Names of saved choices the source no longer has (restore), "" for one saved without: by 3.8.1, which kept ids only.
         private final List<String> missing = new ArrayList<>();
 
         public State(AiDramaCatalog catalog, String scope) {
@@ -109,6 +110,8 @@ public final class AiDramaCatalog {
         public Map<String, String> extend() { return Collections.unmodifiableMap(new LinkedHashMap<>(values)); }
         public List<Group> groups() { return catalog.groups(this); }
         public List<String> missing() { return List.copyOf(missing); }
+        /** The names of what is missing, never an id: 求生 · 最新. */
+        public String missingLabels() { return missing.stream().filter(name -> !name.isEmpty()).collect(Collectors.joining(" · ")); }
 
         /** Whether anything but the type and the sort is off its first choice. */
         public boolean narrowed() {
@@ -191,7 +194,7 @@ public final class AiDramaCatalog {
                 if (restored == null || restored.isEmpty()) return;
                 Option type = typeName == null ? null : catalog.categoryGroup.named(typeName);
                 if (type == null) type = catalog.categoryGroup.option(restored);
-                if (type == null) { missing.add(typeName == null ? restored : typeName); return; }
+                if (type == null) { missing.add(text(typeName)); return; }
                 categoryId = type.value; defaults();
                 JsonElement extend = json.get("extend");
                 if (extend == null || !extend.isJsonObject()) return;
@@ -205,7 +208,7 @@ public final class AiDramaCatalog {
                     // An id that stands for another topic now is not the one that was picked.
                     if (group != null && name != null && (option == null || !option.label.equals(name))) option = group.named(name);
                     if (option != null) values.put(entry.getKey(), option.value);
-                    else if (!value.isEmpty() && (names == null || name != null)) missing.add(name == null ? value : name);
+                    else if (!value.isEmpty() && (names == null || name != null)) missing.add(text(name));
                 }
             } catch (RuntimeException ignored) { /* Damaged or obsolete choices retain real defaults. */ }
         }

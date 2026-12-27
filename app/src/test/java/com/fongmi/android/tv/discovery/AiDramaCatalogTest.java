@@ -185,8 +185,19 @@ public class AiDramaCatalogTest {
         var restored = new AiDramaCatalog.State(without, "source"); restored.restore(saved);
         assertEquals("", restored.value("topic"));
         assertEquals(List.of("爱情"), restored.snapshot().missing());
+        assertEquals("爱情", restored.snapshot().missingLabels());
         assertFalse(restored.narrowed());
         assertFalse(AiDramaRunner.selectionRestorable(new AiDramaCatalog(without.categories(), false), "source", saved));
+    }
+
+    @Test public void whatIsGoneFromARecordWithoutNamesIsNotCalledByItsId() {
+        for (String saved : List.of("{\"scope\":\"source\",\"category\":\"comic\",\"extend\":{\"topic\":\"native:379\",\"sort\":\"hot\"}}",
+                "{\"scope\":\"source\",\"category\":\"gone\",\"extend\":{\"topic\":\"romance\"}}")) {
+            var state = new AiDramaCatalog.State(catalog(), "source"); state.restore(saved);
+            assertFalse(saved, state.missing().isEmpty());
+            assertEquals(saved, "", state.missingLabels());
+            assertEquals(saved, "", AiDramaCatalog.labels(saved));
+        }
     }
 
     @Test public void aNativeDefaultIsNoChoice() {
