@@ -1,11 +1,16 @@
 package com.fongmi.android.tv.api;
 
+import java.util.ArrayDeque;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -15,40 +20,117 @@ import java.util.concurrent.TimeoutException;
  * finished or not, so that the next search began it again and the source was missing from that one too (1378 starts on
  * 62 devices in the logs up to 3.8.1). One still waiting for its turn is called off with its search, so nothing new is
  * started under a detail or the player, and one that never ends is interrupted after a limit of its own.
+ *
+ * <p>A start that goes on after its search or its source's time gives its permit back and goes on without one: four slow
+ * plugins kept all the turns, and the sources after them, or those of the next search, had their time run out waiting
+ * for one (2026-12-26, found in review). As many go on that way as {@code spare} says; one more keeps its permit until
+ * one of those has ended. Whoever asks for a plugin that is being started waits for that start.
  */
 final class PluginStarts {
 
     private final ExecutorService workers;
     private final ScheduledExecutorService timer;
+    private final Semaphore permits;
+    private final int spare;
     private final long limitMs;
+    private final Map<Object, Start<?>> starts = new HashMap<>();
+    // Left by those who asked, and still with a permit because enough others go on without one.
+    private final ArrayDeque<Start<?>> overdue = new ArrayDeque<>();
+    private int extra;
 
-    PluginStarts(ExecutorService workers, ScheduledExecutorService timer, long limitMs) {
+    /** workers: enough threads for all who may ask at once, and for the spare starts. */
+    PluginStarts(ExecutorService workers, ScheduledExecutorService timer, Semaphore permits, int spare, long limitMs) {
         this.workers = workers;
         this.timer = timer;
+        this.permits = permits;
+        this.spare = spare;
         this.limitMs = limitMs;
     }
 
-    /** Has a turn at starting a plugin, or throws when the search no longer wants it. */
-    interface Turn {
-        <T> T take(Callable<T> start) throws Exception;
+    private static final class Start<T> {
+        Future<T> running;
+        int askers;
+        boolean begun, permit;
     }
 
-    <T> T start(Turn turn, long waitMs, Callable<T> start) throws Exception {
-        Future<T> running = workers.submit(() -> turn.take(() -> limited(start)));
+    /** plugin: what tells it from the others. */
+    <T> T start(Object plugin, long waitMs, Callable<T> start) throws Exception {
+        Start<T> asked = ask(plugin, start);
         try {
-            return running.get(waitMs, TimeUnit.MILLISECONDS);
+            return asked.running.get(waitMs, TimeUnit.MILLISECONDS);
         } catch (ExecutionException failed) {
             if (failed.getCause() instanceof Exception cause) throw cause;
             if (failed.getCause() instanceof Error cause) throw cause;
             throw failed;
         } catch (InterruptedException | TimeoutException left) {
-            running.cancel(false);
+            leave(plugin, asked);
             if (left instanceof InterruptedException) Thread.currentThread().interrupt();
             java.io.InterruptedIOException cancelled = new java.io.InterruptedIOException(
                     left instanceof TimeoutException ? "Search deadline exceeded" : "Search cancelled");
             cancelled.initCause(left);
             throw cancelled;
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private synchronized <T> Start<T> ask(Object plugin, Callable<T> start) {
+        Start<T> asked = (Start<T>) starts.get(plugin);
+        if (asked == null) {
+            Start<T> fresh = new Start<>();
+            fresh.running = workers.submit(() -> run(plugin, fresh, start));
+            starts.put(plugin, fresh);
+            asked = fresh;
+        }
+        asked.askers++;
+        return asked;
+    }
+
+    private synchronized void leave(Object plugin, Start<?> asked) {
+        asked.askers--;
+        if (!asked.begun) {
+            if (asked.askers > 0) return;
+            starts.remove(plugin, asked);
+            // Only its wait for a turn is interrupted: under this lock it cannot begin meanwhile.
+            asked.running.cancel(true);
+        } else if (asked.permit) {
+            if (extra < spare) goOnWithout(asked);
+            else if (!overdue.contains(asked)) overdue.add(asked);
+        }
+    }
+
+    private void goOnWithout(Start<?> start) {
+        extra++;
+        start.permit = false;
+        permits.release();
+    }
+
+    private <T> T run(Object plugin, Start<T> asked, Callable<T> start) throws Exception {
+        permits.acquire();
+        if (!begin(asked)) {
+            permits.release();
+            throw new CancellationException("Search cancelled");
+        }
+        try {
+            return limited(start);
+        } finally {
+            ended(plugin, asked);
+        }
+    }
+
+    private synchronized boolean begin(Start<?> asked) {
+        return asked.begun = asked.permit = asked.askers > 0;
+    }
+
+    private synchronized void ended(Object plugin, Start<?> start) {
+        starts.remove(plugin, start);
+        if (start.permit) {
+            start.permit = false;
+            overdue.remove(start);
+            permits.release();
+            return;
+        }
+        extra--;
+        if (!overdue.isEmpty()) goOnWithout(overdue.poll());
     }
 
     private <T> T limited(Callable<T> start) throws Exception {
