@@ -13,10 +13,12 @@
  <string name="danmaku_pick_word">改搜索词</string>
  <string name="danmaku_pick_word_now">现在搜的是「%s」</string>
  <string name="danmaku_pick_word_hint">片名</string>
+ <string name="danmaku_pick_no_name">这部片没有可搜的片名，请按「改搜索词」输入</string>
  <string name="danmaku_pick_none">没有搜到弹幕，可以改搜索词再试</string>
  <string name="danmaku_pick_search_failed">搜索失败，请稍后按「改搜索词」再试</string>
  <string name="danmaku_pick_no_api">还没有弹幕搜索接口，可在设置的「弹幕」里填写</string>
  <string name="danmaku_pick_off">弹幕已关，选一条就会打开</string>
+ <string name="danmaku_pick_waiting">正在等这一集的播放地址</string>
  <string name="danmaku_pick_nothing">这一集现在没有弹幕</string>
  <string name="danmaku_pick_loaded">已加载 %d 条弹幕</string>
  <string name="danmaku_pick_empty">这条弹幕是空的，请换一条</string>

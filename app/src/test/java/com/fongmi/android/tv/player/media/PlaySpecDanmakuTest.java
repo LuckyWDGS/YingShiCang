@@ -5,6 +5,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import androidx.media3.common.MediaMetadata;
+
 import com.fongmi.android.tv.bean.Danmaku;
 
 import org.junit.Test;
@@ -157,6 +159,24 @@ public class PlaySpecDanmakuTest {
         after.keepDanmaku(before);
         assertEquals("https://a.example/push", after.getSelectedDanmaku().getUrl());
         assertFalse(after.isDanmakuByHand());
+    }
+
+    private static PlaySpec named(String key, String title, String episode) {
+        return PlaySpec.from(key, "http://127.0.0.1/video", Map.of(), new MediaMetadata.Builder().setTitle(title).setArtist(episode).build());
+    }
+
+    /** One danmaku address for every episode, as some plugins give: what was loaded for the one before is not for the next. */
+    @Test
+    public void onlyARetryOrAnotherQualityIsTheSameEpisode() {
+        PlaySpec fifth = named("key", "某剧", "第5集");
+        assertTrue(fifth.isSameEpisode(fifth));
+        assertTrue(fifth.isSameEpisode(named("key", "某剧", "第5集")));
+        assertFalse(fifth.isSameEpisode(named("key", "某剧", "第6集")));
+        assertFalse(fifth.isSameEpisode(named("key", "别的", "第5集")));
+        assertFalse(fifth.isSameEpisode(named("other", "某剧", "第5集")));
+        assertFalse(fifth.isSameEpisode(null));
+        // Without names there is nothing to go by.
+        assertFalse(spec().isSameEpisode(spec()));
     }
 
     @Test

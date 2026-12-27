@@ -94,7 +94,77 @@ public class DanmakuMatchTest {
     }
 
     @Test
+    public void namesAsUsersHaveThem() {
+        picks("狂飆", "第05集", 0, "狂飙 第05集");
+        picks("庆余年2", "S02E03.mkv", 0, "庆余年 第二季 第03集");
+        picks("流浪地球2", "正片", 0, "流浪地球2正片");
+        picks("繁花", "第2集 2023-12-27", 1, "繁花 第1集 2023-12-27", "繁花 第2集 2023-12-27");
+        // It is not said which season it is.
+        picks("庆余年 第二季", "第5集", -1, "庆余年 第05集");
+        picks("白夜追凶", "05", 1, "白夜追凶 第4集", "白夜追凶 第5集");
+        picks("甄嬛传", "第十三集", 1, "甄嬛传 第3集", "甄嬛传 第13集");
+        picks("三体", "EP07", 1, "三体 第6集", "三体 第7集");
+        picks("长相思 第二季", "S02E05", 1, "长相思 第一季 第5集", "长相思 第二季 第5集");
+        picks("开端", "[1.51GB]02_4K_HDR.mkv", 1, "开端 第1集", "开端 第2集");
+        picks("名侦探柯南", "第1102话", 1, "名侦探柯南 第1101话", "名侦探柯南 第1102话");
+        picks("雪中悍刀行", "03.mkv", 1, "雪中悍刀行 第2集", "雪中悍刀行 第3集");
+        picks("斗罗大陆", "第100集", 1, "斗罗大陆 第10集", "斗罗大陆 第100集");
+        picks("我在他乡挺好的", "第 03 集", 1, "我在他乡挺好的 第2集", "我在他乡挺好的 第3集");
+        picks("24小时", "E02", 1, "24小时 第1集", "24小时 第2集");
+        picks("战狼2", "HD中字", 0, "战狼2(2017) - 正片");
+        picks("大明王朝1566", "第6集", 1, "大明王朝1566 第5集", "大明王朝1566 第6集");
+        picks("奔跑吧", "第3期下", 1, "奔跑吧 第3期上", "奔跑吧 第3期下");
+        picks("快乐大本营", "20201107期", 1, "快乐大本营 2020-10-31", "快乐大本营 2020-11-07");
+        picks("庆余年Ⅱ", "第3集", 1, "庆余年 第一季 第3集", "庆余年 第二季 第3集");
+    }
+
+    @Test
+    public void traditionalAndSimplifiedCharactersAreTheSame() {
+        picks("狂飙", "第05集", 0, "狂飆 第05話");
+        assertTrue(DanmakuMatch.sameEpisode("狂飆", "第5集", "狂飙", "05"));
+        assertEquals(DanmakuMatch.titleKey("狂飙"), DanmakuMatch.titleKey("狂飆"));
+        List<Danmaku> fifth = items("另一部戲(2024) 第05集");
+        DanmakuMatch.Show show = DanmakuMatch.show(fifth, fifth.get(0), "第5集");
+        List<Danmaku> sixth = items("另一部戏(2024) 第06集");
+        assertEquals(sixth.get(0), DanmakuMatch.follow(sixth, show, "第6集"));
+        // Shown as it came.
+        assertEquals("另一部戲(2024) 第05集", DanmakuName.of(fifth.get(0)).text());
+    }
+
+    @Test
+    public void aSeasonSaidByTheTitleAndTheFileIsOneSeason() {
+        picks("庆余年2", "S01E03.mkv", -1, "庆余年 第二季 第03集");
+        picks("庆余年2", "S02E03.mkv", 1, "庆余年2 第02集", "庆余年2 第03集");
+        picks("庆余年 第二季", "第03集", 0, "庆余年2 S02E03");
+        assertTrue(DanmakuMatch.sameEpisode("庆余年2", "第03集", "庆余年2", "S02E03.mkv"));
+        assertFalse(DanmakuMatch.sameEpisode("庆余年2", "第03集", "庆余年2", "S03E03.mkv"));
+        assertFalse(DanmakuMatch.sameEpisode("庆余年2", "S01E03.mkv", "庆余年2", "S02E03.mkv"));
+        // The end of a longer number is no season.
+        picks("超级飞侠12", "S02E03.mkv", -1, "超级飞侠12 第03集");
+    }
+
+    @Test
+    public void whatAFilmsVersionIsCalledBehindItsTitle() {
+        for (String name : new String[]{"流浪地球2国语", "流浪地球2 粤语版", "流浪地球2完整版", "流浪地球2HD中字", "流浪地球2(2023)正片"}) picks("流浪地球2", "正片", 0, name);
+        picks("狂飙", "正片", -1, "狂飙时刻");
+        picks("流浪地球2", "正片", -1, "流浪地球正片");
+        // The end of a word is none.
+        picks("Cats", "正片", 1, "Ca", "Cats");
+    }
+
+    @Test
+    public void anotherNumberOnTheSameDayIsAnotherEpisode() {
+        picks("繁花", "第3集 2023-12-27", -1, "繁花 第1集 2023-12-27", "繁花 第2集 2023-12-27");
+        // Where one of the two has none, the day decides.
+        picks("某综艺", "第3期 20261129", 1, "某综艺 2026-11-22", "某综艺 2026-11-29");
+        picks("某综艺", "20261129期", 1, "某综艺 第2期 2026-11-22", "某综艺 第3期 2026-11-29");
+    }
+
+    @Test
     public void halvesOfAnEpisodeAreNotEachOther() {
+        picks("某综艺", "第3期下半场", 1, "某综艺 第3期上半场", "某综艺 第3期下半场");
+        picks("某综艺", "第3期（下）", 1, "某综艺 第3期 上半", "某综艺 第3期 下半");
+        picks("某综艺", "第3期", 2, "某综艺 第3期下半场", "某综艺 第3期上半场纯享版", "某综艺 第3期");
         picks("某综艺", "第3期下", 1, "某综艺(2026)【综艺】from qq - 【qq】 第3期上", "某综艺(2026)【综艺】from qq - 【qq】 第3期下");
         picks("某综艺", "第3期（下）", 1, "某综艺 - 第3期上：甲", "某综艺 - 第3期下：乙");
         picks("某综艺", "第3期下", -1, "某综艺 - 第3期上");
@@ -106,6 +176,9 @@ public class DanmakuMatchTest {
         picks("某综艺", "第3期下", -1, "某综艺 - 第3期");
         picks("某综艺", "第3期", 0, "某综艺 - 第3期 下一站是你", "某综艺 - 第4期");
         picks("某片", "下集", 1, "某片 上集", "某片 下集");
+        picks("某场比赛", "下半场", 1, "某场比赛 上半场", "某场比赛 下半场");
+        // A film of that name is no half.
+        picks("下半场", "正片", 0, "下半场(2019) - 正片");
     }
 
     @Test
@@ -199,9 +272,34 @@ public class DanmakuMatchTest {
     @Test
     public void theListHasTheLikeliestFirstAndLeavesNoneOut() {
         List<Danmaku> items = items("某剧 第4集", "某剧 第5集预告", "狂飙 第5集", "某剧 第5集");
-        assertEquals(List.of(items.get(3), items.get(0), items.get(1), items.get(2)), DanmakuMatch.order(items, "某剧", "第5集"));
+        assertEquals(List.of(items.get(3), items.get(1), items.get(2), items.get(0)), order(items, "某剧", "第5集"));
         // Nothing fits: as the API has them.
-        assertEquals(items, DanmakuMatch.order(items, "某剧", "第9集"));
+        assertEquals(items, order(items, "某剧", "第9集"));
+    }
+
+    private static List<Danmaku> order(List<Danmaku> items, String title, String episode) {
+        return DanmakuMatch.order(items, DanmakuMatch.pick(items, title, episode), title, episode);
+    }
+
+    /** What automatic takes, this episode of the show, this episode of others, the rest. */
+    @Test
+    public void thisEpisodeOfOtherShowsComesBeforeOtherEpisodesOfThisOne() {
+        List<Danmaku> items = items("某剧 第1集", "某剧 第2集", "狂飙 第5集", "某剧 第5集【qq】", "某剧 第6集", "某剧 第二季 第5集", "某剧 第5集【qiyi】", "狂飙 第1集");
+        List<Danmaku> wanted = new ArrayList<>();
+        for (int i : new int[]{3, 6, 2, 5, 0, 1, 4, 7}) wanted.add(items.get(i));
+        assertEquals(wanted, order(items, "某剧", "第5集"));
+        // The show followed from the episode before goes first, whatever the title says.
+        wanted.remove(items.get(2));
+        wanted.add(0, items.get(2));
+        assertEquals(wanted, DanmakuMatch.order(items, items.get(2), "某剧", "第5集"));
+        // Automatic takes none.
+        items = items("某剧 第1集", "某剧 第二季 第5集", "狂飙 第4集", "狂飙 第5集");
+        assertEquals(List.of(items.get(1), items.get(3), items.get(0), items.get(2)), order(items, "某剧", "第5集"));
+        // By its day, and a film by its title.
+        items = items("某综艺 2026-11-22", "别的综艺 2026-11-29", "某综艺 2026-11-29");
+        assertEquals(List.of(items.get(2), items.get(1), items.get(0)), order(items, "某综艺", "20261129期"));
+        items = items("战狼(2015) - 正片", "战狼2(2017) - 正片", "战狼2 花絮", "战狼2 国语");
+        assertEquals(List.of(items.get(1), items.get(3), items.get(0), items.get(2)), order(items, "战狼2", "正片"));
     }
 
     @Test
@@ -220,6 +318,50 @@ public class DanmakuMatchTest {
         assertFalse(DanmakuMatch.sameEpisode("某合集", "战狼", "某合集", "流浪地球"));
         assertFalse(DanmakuMatch.sameEpisode("某片", "正片", "某片", "下集"));
         assertFalse(DanmakuMatch.sameEpisode("某剧", "蓝光", "某剧", "第5集"));
+        // The first season often goes unnamed.
+        assertTrue(DanmakuMatch.sameEpisode("狂飙", "第05集", "狂飙", "S01E05.mkv"));
+        assertTrue(DanmakuMatch.sameEpisode("某剧", "第5集", "某剧 第一季", "第5集"));
+        assertFalse(DanmakuMatch.sameEpisode("某剧", "第5集", "某剧", "S02E05.mkv"));
+        assertFalse(DanmakuMatch.sameEpisode("某综艺", "第3期上半场", "某综艺", "第3期下半场"));
+        assertTrue(DanmakuMatch.sameEpisode("某综艺", "第3期上半场", "某综艺", "第3期（上）"));
+    }
+
+    @Test
+    public void aNumberGuessedFromANameIsNoProofByItself() {
+        String[][] others = {{"战狼2", "流浪地球2"}, {"战狼2.mkv", "流浪地球2.1080P.mkv"}, {"战狼2", "第2集"}, {"战狼2", "02.mkv"}, {"01 战狼.mkv", "01 流浪地球.mkv"}, {"007大破量子危机", "007大破天幕杀机"}};
+        for (String[] two : others) {
+            assertFalse(two[0] + " " + two[1], DanmakuMatch.sameEpisode("电影合集", two[0], "电影合集", two[1]));
+            assertFalse(two[1] + " " + two[0], DanmakuMatch.sameEpisode("电影合集", two[1], "电影合集", two[0]));
+        }
+        String[][] same = {{"战狼2.mkv", "战狼2 国语 4K.mkv"}, {"[1.51GB]02_4K_HDR.mkv", "02.mkv"}, {"某剧 12.mp4", "第12集"}, {"[05]某剧.mkv", "05"}, {"05 大结局.mkv", "第5集"}, {"番外1", "番外篇01"}, {"某剧.Some.Show.12.1080P.mkv", "12.mkv"},
+                {"05.1080p.H264.AAC.mkv", "05.2160p.HEVC.DDP5.1.mkv"}, {"05 4K高码率.mkv", "05 内嵌中字.mkv"}, {"05.HDR.DV.mkv", "05.HQ.mkv"}, {"05.简体.mp4", "05.繁體.mp4"}};
+        for (String[] two : same) assertTrue(two[0] + " " + two[1], DanmakuMatch.sameEpisode("某剧", two[0], "某剧[4K]", two[1]));
+    }
+
+    @Test
+    public void anAddressIsNoTitle() {
+        for (String said : new String[]{"https://media.example/movie.mp4?token=secret", "看这个 http://a.example/1", "/storage/emulated/0/Movies/某片 第5集.mkv", "D:\\电影\\某片.mkv", "d:/x.mkv",
+                "content://media/external/video/5", "content:某片", "file:/sdcard/某片.mkv", "magnet:?xt=urn:btih:00&dn=某片", "ed2k://|file|某片|", "thunder://QUFodHRw", "tvbus://1", "p2p:abc/1",
+                "\\\\nas\\某片.mkv", "https%3A%2F%2Fa.example%2F1", "movie.mp4?token=secret", "192.168.1.5:8080/1.mkv"}) assertTrue(said, DanmakuMatch.isAddress(said));
+        for (String said : new String[]{"某剧", "Re:从零开始的异世界生活", "CSI: 犯罪现场", "CSI:NY", "Fate/Zero", "Fate:Zero", "9-1-1", "Who? What?", "2001太空漫游", "S.W.A.T.", "第5集 A/B", "[1.51GB]02_4K_HDR.mkv", "某剧.S01E07.2160p.mkv",
+                "20:30 某节目", "1/2的魔法", "", "神雕侠侣(2006)"}) assertFalse(said, DanmakuMatch.isAddress(said));
+        assertFalse(DanmakuMatch.isAddress(null));
+        // Its digits are no episode either.
+        assertEquals(-1, DanmakuMatch.wantedNumber("https://media.example/v/05.mp4"));
+        assertFalse(DanmakuMatch.sameEpisode("https://a.example/1", "正片", "https://a.example/2", "正片"));
+        assertFalse(DanmakuMatch.sameEpisode("推送", "https://a.example/05", "推送", "https://a.example/5"));
+        assertTrue(DanmakuMatch.sameEpisode("https://a.example/1", "https://a.example/1", "https://a.example/1", "https://a.example/1"));
+    }
+
+    /** Traditional characters are made simplified before anything is read: the patterns must not name one that goes away with it. */
+    @Test
+    public void thePatternsAreInSimplifiedCharacters() throws Exception {
+        for (java.lang.reflect.Field field : DanmakuMatch.class.getDeclaredFields()) {
+            if (field.getType() != java.util.regex.Pattern.class) continue;
+            field.setAccessible(true);
+            String pattern = field.get(null).toString().replace("话話", "话");
+            assertEquals(field.getName(), pattern, com.github.catvod.utils.Trans.t2s(false, pattern));
+        }
     }
 
     @Test
@@ -228,6 +370,11 @@ public class DanmakuMatchTest {
         assertNotEquals(DanmakuMatch.titleKey("某剧"), DanmakuMatch.titleKey("某剧 第二季"));
         assertNotEquals(DanmakuMatch.titleKey("某剧"), DanmakuMatch.titleKey("某剧 番外篇"));
         assertNotNull(DanmakuMatch.titleKey(null));
+        // The year is told apart when both say one, and platforms disagree by one.
+        assertTrue(DanmakuMatch.titleKey("神雕侠侣(2006)").is(DanmakuMatch.titleKey("神雕侠侣")));
+        assertTrue(DanmakuMatch.titleKey("某剧(2024)").is(DanmakuMatch.titleKey("某剧(2025)[4K]")));
+        assertFalse(DanmakuMatch.titleKey("神雕侠侣(2006)").is(DanmakuMatch.titleKey("神雕侠侣(1995)")));
+        assertFalse(DanmakuMatch.titleKey("某剧").is(DanmakuMatch.titleKey("别的")));
     }
 
     @Test

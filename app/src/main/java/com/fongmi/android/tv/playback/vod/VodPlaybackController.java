@@ -1259,6 +1259,7 @@ public class VodPlaybackController {
         historyPolicy.updateEpisode(state.getHistory(), flag, episode);
         state.setPendingRequest(VodPlayRequest.create(host.getVodKey(), flag, episode));
         publishPlaybackMetadata(episode);
+        host.awaitDanmaku(state.getHistory(), episode);
         if (isConfigChanged()) addressOutdated();
         else askAddress();
         if (isAddressAwaited()) host.onPlaybackRequested();

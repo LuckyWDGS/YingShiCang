@@ -120,7 +120,9 @@ public class DanmakuApi {
     public static Runnable search(String name, String episode, Consumer<List<Danmaku>> success, Consumer<Exception> error) {
         AtomicInteger asked = new AtomicInteger();
         try {
-            Call call = newCall(name, episode);
+            // Every road here ends at this gate: a link or a path may carry a token, and the service is somebody else's.
+            if (DanmakuMatch.isAddress(name)) throw new IllegalArgumentException("No title");
+            Call call = newCall(name, DanmakuMatch.isAddress(episode) ? "" : episode);
             call.enqueue(new ApiCallback<>(asked.get(), asked, response -> DanmakuMatch.read(parseItems(read(response))), success, error));
             return () -> {
                 asked.incrementAndGet();

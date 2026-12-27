@@ -11,6 +11,7 @@
     <string name="media_search_empty">没有找到匹配内容，可修改片名后再搜索。</string>
     <string name="media_search_failed">暂时无法搜索，请检查搜索服务配置或稍后再试。</string>
     <string name="media_danmaku_api_required">请先配置弹幕接口，再搜索当前片名。</string>
+    <string name="media_danmaku_name_required">请先输入片名，再搜索弹幕。</string>
     <string name="media_subtitle_token_required">在线字幕需要搜索令牌，请先在设置中配置。</string>
     <string name="media_danmaku_source">片源弹幕 %d</string>
     <string name="media_danmaku_push">插件给的弹幕 %d</string>

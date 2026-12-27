@@ -1,6 +1,7 @@
 package com.fongmi.android.tv.playback.vod;
 
 import com.fongmi.android.tv.api.DanmakuMatch;
+import com.fongmi.android.tv.api.DanmakuMatch.TitleKey;
 import com.fongmi.android.tv.bean.Danmaku;
 import com.fongmi.android.tv.player.media.PlaySpec;
 
@@ -20,6 +21,9 @@ public final class DanmakuSession {
 
         boolean ready();
 
+        /** Danmaku is switched on. */
+        boolean on();
+
         /** found answers with the one taken. Running what is returned stops the search: neither answer comes then. */
         Runnable start(String word, String episode, Function<List<Danmaku>, Danmaku> found, Runnable failed);
     }
@@ -30,15 +34,15 @@ public final class DanmakuSession {
         void sync(PlaySpec spec, boolean anew);
     }
 
-    /** What the user picked for a title, for its next episodes: the words asked with and the show, null when unknown. */
+    /** What the user picked for a title, for its next episodes: the words asked with and the show, null when its name says none. */
     private record Hint(String word, DanmakuMatch.Show show) {
     }
 
     private static final int MAX_HINTS = 30;
     // As long as the process lives, never on disk: a wrong show need not be corrected at every episode.
-    private static final Map<String, Hint> HINTS = new LinkedHashMap<>(16, 0.75f, true) {
+    private static final Map<TitleKey, Hint> HINTS = new LinkedHashMap<>(16, 0.75f, true) {
         @Override
-        protected boolean removeEldestEntry(Map.Entry<String, Hint> eldest) {
+        protected boolean removeEldestEntry(Map.Entry<TitleKey, Hint> eldest) {
             return size() > MAX_HINTS;
         }
     };
@@ -53,6 +57,8 @@ public final class DanmakuSession {
     private PlaySpec spec;
     private String title;
     private String episode;
+    private TitleKey key;
+    private boolean on;
     private boolean allowed;
     private boolean automatic;
     private boolean ownFirst;
@@ -66,15 +72,24 @@ public final class DanmakuSession {
     private boolean followed;
     private boolean pushedByUser;
 
-    // The list to pick from, of this episode.
+    // The list to pick from, of this episode: the answer as it came, and in the order it is shown.
     private Runnable stopList;
     private String word;
+    private List<Danmaku> answer;
     private List<Danmaku> results;
     private boolean failed;
 
     public DanmakuSession(Search search, Player player) {
         this.search = search;
         this.player = player;
+    }
+
+    /**
+     * This episode's address is asked for: when another one was in hand, its rows go at once and nothing of it can be
+     * picked any more, however long the address takes. A retry, another line or quality keeps all there is.
+     */
+    public void await(String title, String episode) {
+        load(null, title, episode, false, false, false);
     }
 
     /**
@@ -86,7 +101,10 @@ public final class DanmakuSession {
         PlaySpec before = this.spec;
         boolean same = before != null && DanmakuMatch.sameEpisode(this.title, this.episode, title, episode);
         // The retry after this one takes over from the address before.
-        if (same && spec == null) return;
+        if (same && spec == null) {
+            listener.run();
+            return;
+        }
         stopAuto();
         if (!same) {
             clearList(null);
@@ -96,27 +114,48 @@ public final class DanmakuSession {
         this.spec = spec;
         this.title = title;
         this.episode = episode;
+        this.key = DanmakuMatch.titleKey(title);
+        this.on = search.on();
         this.allowed = allowed;
         this.automatic = automatic;
         this.ownFirst = ownFirst;
         asked = false;
-        if (spec == null) return;
+        if (spec == null) {
+            listener.run();
+            return;
+        }
         if (same && before != spec) {
             Danmaku shown = spec.getSelectedDanmaku();
             spec.keepDanmaku(before);
             if (shown != spec.getSelectedDanmaku()) player.sync(spec, false);
         }
-        // A source that brings a wrong one of its own does so at every episode: what the user put in its place is asked for.
-        boolean follow = allowed && isFollowing() && search.ready();
-        if ((automatic || follow) && !spec.isDanmakuByHand()) searchAuto(NOTHING);
+        if (isAutoDue()) searchAuto(NOTHING);
         if (open) list();
         listener.run();
     }
 
+    /** A source that brings a wrong one of its own does so at every episode: what the user put in its place is asked for as well. */
+    private boolean isAutoDue() {
+        return !spec.isDanmakuByHand() && (automatic || allowed && on && isFollowing() && search.ready());
+    }
+
+    /** Danmaku may have been switched on or off meanwhile. Off, nothing is searched but for the user's own list; on again, what was left out is made up for. */
+    public void checkSwitch() {
+        if (on == search.on()) return;
+        on = !on;
+        if (!on && stopAuto != null) {
+            stopAuto();
+            asked = false;
+        } else if (on && spec != null && !asked && isAutoDue()) {
+            searchAuto(NOTHING);
+        }
+    }
+
     /** The user has just switched danmaku on: this episode is searched, and missing told when nothing turns up. */
     public void searchNow(Runnable missing) {
-        if (spec != null && allowed && search.ready()) searchAuto(missing);
-        else missing.run();
+        if (spec == null || !allowed || !search.ready()) missing.run();
+        else if (stopAuto != null) autoMissing = missing;
+        else searchAuto(missing);
     }
 
     /**
@@ -124,7 +163,7 @@ public final class DanmakuSession {
      * for each address. False when it cannot, or has had its turn; missing is told when it finds nothing either.
      */
     public boolean searchInstead(Runnable missing) {
-        if (spec == null || spec.isDanmakuByHand() || !allowed || !search.ready()) return false;
+        if (spec == null || spec.isDanmakuByHand() || !allowed || !search.ready() || getOwnWord().isEmpty()) return false;
         if (stopAuto != null) autoMissing = missing;
         else if (asked) return false;
         else searchAuto(missing);
@@ -135,17 +174,24 @@ public final class DanmakuSession {
         stopAuto();
         asked = true;
         autoMissing = missing;
-        Hint hint = HINTS.get(DanmakuMatch.titleKey(title));
-        autoWord = hint == null ? title : hint.word();
-        // Asked for this episode already, before a retry or for the list: a search can take half a minute.
-        if (autoWord.equals(word) && results != null && !results.isEmpty()) {
-            found(hint, results);
+        Hint hint = getHint();
+        autoWord = getOwnWord();
+        if (autoWord.isEmpty()) {
+            missing();
             return;
         }
-        stopAuto = search.start(autoWord, episode, items -> {
+        // Asked for this episode already, before a retry or for the list: a search can take half a minute.
+        if (autoWord.equals(word) && answer != null && !answer.isEmpty()) {
+            Danmaku choice = choose(hint, autoWord, answer);
+            show(autoWord, answer, choice);
+            found(hint, choice);
+            return;
+        }
+        stopAuto = search.start(autoWord, nameOf(episode), items -> {
             stopAuto = null;
-            if (word == null || autoWord.equals(word)) show(autoWord, items);
-            return found(hint, items);
+            Danmaku choice = choose(hint, autoWord, items);
+            if (word == null || autoWord.equals(word)) show(autoWord, items, choice);
+            return found(hint, choice);
         }, () -> {
             stopAuto = null;
             if (word == null || autoWord.equals(word)) fail(autoWord);
@@ -153,9 +199,14 @@ public final class DanmakuSession {
         });
     }
 
-    private Danmaku found(Hint hint, List<Danmaku> items) {
+    /** The one automatic takes from an answer to these words. */
+    private Danmaku choose(Hint hint, String words, List<Danmaku> items) {
+        boolean follow = hint != null && hint.show() != null && words.equals(hint.word());
+        return follow ? DanmakuMatch.follow(items, hint.show(), episode) : DanmakuMatch.pick(items, words, episode);
+    }
+
+    private Danmaku found(Hint hint, Danmaku found) {
         Danmaku before = spec.getSelectedDanmaku();
-        Danmaku found = hint != null && hint.show() != null ? DanmakuMatch.follow(items, hint.show(), episode) : DanmakuMatch.pick(items, autoWord, episode);
         if (found == null) {
             missing();
             return null;
@@ -203,9 +254,8 @@ public final class DanmakuSession {
     /** By the user. Stays until the user picks another, goes back to automatic, or another episode plays. */
     public void pick(Danmaku item) {
         if (spec == null) return;
-        String key = DanmakuMatch.titleKey(title);
+        forget();
         if (results != null && results.contains(item)) HINTS.put(key, new Hint(word, DanmakuMatch.show(results, item, episode)));
-        else HINTS.remove(key);
         player.sync(spec, spec.pickDanmaku(item));
         listener.run();
     }
@@ -213,11 +263,11 @@ public final class DanmakuSession {
     /** Back to automatic, as if this address had just come, and without what was picked for the title before. */
     public void restore() {
         if (spec == null) return;
-        HINTS.remove(DanmakuMatch.titleKey(title));
+        forget();
         stopAuto();
         asked = false;
         followed = false;
-        if (!title.equals(word)) clearList(title);
+        if (!nameOf(title).equals(word)) clearList(nameOf(title));
         player.sync(spec, spec.resetDanmaku());
         if ((automatic || spec.getSelectedDanmaku() == null) && allowed && search.ready()) searchAuto(NOTHING);
         if (open) list();
@@ -248,23 +298,42 @@ public final class DanmakuSession {
     }
 
     private void list() {
-        if (word == null) word = getHintWord();
+        if (word == null) word = getOwnWord();
         if (results == null && !failed && !isSearching()) search(word);
     }
 
-    private String getHintWord() {
-        Hint hint = HINTS.get(DanmakuMatch.titleKey(title));
-        return hint == null ? title : hint.word();
+    /** What automatic asks with: the words the user picked with for this title, else its name. Empty when it has none. */
+    private String getOwnWord() {
+        Hint hint = getHint();
+        return hint == null ? nameOf(title) : hint.word();
+    }
+
+    /** A pushed link or a file has its address for a name, which may carry a token: it is not sent, nor offered as words. */
+    private static String nameOf(String said) {
+        return said == null || DanmakuMatch.isAddress(said) ? "" : said;
+    }
+
+    /** What was picked for this title last; one of another year is another title. */
+    private Hint getHint() {
+        TitleKey kept = null;
+        if (key != null) for (TitleKey it : HINTS.keySet()) if (it.is(key)) kept = it;
+        return kept == null ? null : HINTS.get(kept);
+    }
+
+    private void forget() {
+        HINTS.keySet().removeIf(it -> it.is(key));
     }
 
     /** With other words, for the list alone. */
-    public void search(String words) {
+    public void search(String said) {
         if (spec == null) return;
+        String words = nameOf(said);
         clearList(words);
-        if (search.ready() && !isSearching()) stopList = search.start(words, episode, items -> {
+        if (!words.isEmpty() && search.ready() && !isSearching()) stopList = search.start(words, nameOf(episode), items -> {
             stopList = null;
-            show(words, items);
-            return DanmakuMatch.pick(items, words, episode);
+            Danmaku choice = choose(getHint(), words, items);
+            show(words, items, choice);
+            return choice;
         }, () -> {
             stopList = null;
             fail(words);
@@ -275,14 +344,16 @@ public final class DanmakuSession {
     private void clearList(String words) {
         stopList();
         word = words;
+        answer = null;
         results = null;
         failed = false;
     }
 
-    private void show(String words, List<Danmaku> items) {
+    private void show(String words, List<Danmaku> items, Danmaku first) {
         word = words;
         items.forEach(item -> item.origin(Danmaku.API));
-        results = DanmakuMatch.order(items, words, episode);
+        answer = items;
+        results = DanmakuMatch.order(items, first, words, episode);
         failed = false;
         listener.run();
     }
@@ -310,7 +381,7 @@ public final class DanmakuSession {
         close();
     }
 
-    /** The address loaded last; null before the first. */
+    /** What plays from the address loaded last; null before the first, and while another episode's is awaited. */
     public PlaySpec getSpec() {
         return spec;
     }
@@ -321,7 +392,7 @@ public final class DanmakuSession {
 
     /** Automatic goes by what the user picked for this title at an earlier episode. */
     public boolean isFollowing() {
-        return title != null && HINTS.containsKey(DanmakuMatch.titleKey(title));
+        return getHint() != null;
     }
 
     public boolean isSearching() {
@@ -332,6 +403,7 @@ public final class DanmakuSession {
         return failed;
     }
 
+    /** Empty when the title gives none: nothing can be asked before the user has entered some. */
     public String getWord() {
         return word == null ? "" : word;
     }

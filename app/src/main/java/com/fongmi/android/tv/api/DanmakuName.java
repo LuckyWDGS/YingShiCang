@@ -23,9 +23,13 @@ public record DanmakuName(String text, String platform) {
             Map.entry("bilibili1", "哔哩哔哩"), Map.entry("renren", "人人"), Map.entry("hanjutv", "韩剧TV"), Map.entry("bahamut", "巴哈姆特"),
             Map.entry("dandan", "弹弹"), Map.entry("sohu", "搜狐"), Map.entry("leshi", "乐视"), Map.entry("migu", "咪咕"), Map.entry("xigua", "西瓜"));
 
+    /** Read once for each name (DanmakuMatch): the list is drawn anew at every change. */
     public static DanmakuName of(Danmaku item) {
-        if (!item.isNamed()) return new DanmakuName("", "");
-        String name = item.getName().trim(), platform = "";
+        return DanmakuMatch.nameOf(item);
+    }
+
+    static DanmakuName of(String said) {
+        String name = said.trim(), platform = "";
         Matcher from = FROM.matcher(name);
         if (from.find()) {
             platform = platform(from.group(1));
@@ -34,14 +38,15 @@ public record DanmakuName(String text, String platform) {
         StringBuilder text = new StringBuilder();
         int end = 0;
         for (Matcher note = NOTE.matcher(name); note.find(); end = note.end()) {
-            String said = note.group(1).trim(), known = PLATFORMS.get(said.toLowerCase(Locale.ROOT));
+            String mark = note.group(1).trim(), known = PLATFORMS.get(mark.toLowerCase(Locale.ROOT));
             text.append(name, end, note.start());
             if (known != null) platform = known;
-            else if (!KIND.matcher(said).matches() && !said.equalsIgnoreCase(platform)) text.append(note.group());
+            else if (!KIND.matcher(mark).matches() && !mark.equalsIgnoreCase(platform)) text.append(note.group());
             else text.append(' ');
         }
         String shown = DASH.matcher(text.append(name.substring(end))).replaceAll(" ").replaceAll("\\s+", " ").trim();
-        return new DanmakuName(shown.isEmpty() ? item.getName().trim() : shown, platform);
+        // A copy: kept under the name itself, which has to be let go with its danmaku.
+        return new DanmakuName(shown.isEmpty() ? new String(said.trim()) : shown, platform);
     }
 
     /** qq&qiyi: one found on several. */

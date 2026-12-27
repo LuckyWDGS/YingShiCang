@@ -18,10 +18,12 @@ import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.DanmakuApi;
+import com.fongmi.android.tv.api.DanmakuMatch;
 import com.fongmi.android.tv.bean.Danmaku;
 import com.fongmi.android.tv.databinding.DialogDanmakuSearchBinding;
 import com.fongmi.android.tv.impl.DanmakuListener;
 import com.fongmi.android.tv.player.PlayerManager;
+import com.fongmi.android.tv.player.media.PlaySpec;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.ui.adapter.DanmakuAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
@@ -37,6 +39,9 @@ public final class DanmakuSearchDialog extends BaseBottomSheetDialog implements 
     private final DanmakuAdapter adapter;
     private DialogDanmakuSearchBinding binding;
     private PlayerManager player;
+    // What played when the search began: the results are for this episode.
+    private PlaySpec asked;
+    private boolean searched;
     private Runnable stop = () -> {};
 
     public DanmakuSearchDialog() {
@@ -57,6 +62,15 @@ public final class DanmakuSearchDialog extends BaseBottomSheetDialog implements 
         show(activity.getSupportFragmentManager(), null);
     }
 
+    /** Another address plays: when it is another episode's, what was found for the one before is asked for again. */
+    public static void playChanged(FragmentActivity activity) {
+        for (Fragment f : activity.getSupportFragmentManager().getFragments()) if (f instanceof DanmakuSearchDialog dialog && dialog.binding != null && dialog.searched && !dialog.isCurrent()) dialog.search();
+    }
+
+    private boolean isCurrent() {
+        return asked != null && asked.isSameEpisode(player.getPlaySpec());
+    }
+
     @Override
     protected ViewBinding getBinding(@NonNull LayoutInflater inflater, @Nullable ViewGroup container) {
         return binding = DialogDanmakuSearchBinding.inflate(inflater, container, false);
@@ -70,14 +84,15 @@ public final class DanmakuSearchDialog extends BaseBottomSheetDialog implements 
         binding.recycler.addItemDecoration(new SpaceItemDecoration(1, 16));
         Util.showKeyboard(binding.keyword);
         setKeyword(getTitle());
+        if (getKeyword().isEmpty()) binding.emptyHint.setText(R.string.media_danmaku_name_required);
     }
 
     @Override
     protected void initEvent() {
         binding.setting.setOnClickListener(this::onSetting);
-        binding.searchAction.setOnClickListener(view -> { if (!getKeyword().isEmpty()) search(); });
+        binding.searchAction.setOnClickListener(view -> search());
         binding.keyword.setOnEditorActionListener((textView, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEARCH && !getKeyword().isEmpty()) search();
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) search();
             return true;
         });
         binding.keyword.setOnKeyListener((view, keyCode, event) -> {
@@ -88,14 +103,18 @@ public final class DanmakuSearchDialog extends BaseBottomSheetDialog implements 
 
     @Override
     public void onItemClick(Danmaku item) {
-        player.enableDanmaku(true);
-        player.pickDanmaku(item.origin(Danmaku.API));
+        // Another episode may play by now: this one is not its.
+        if (isCurrent()) {
+            player.enableDanmaku(true);
+            player.pickDanmaku(item.origin(Danmaku.API));
+        }
         dismiss();
     }
 
+    /** Nothing for a pushed link or a file, whose title is its address. */
     private CharSequence getTitle() {
         MediaMetadata metadata = player.getMetadata();
-        return metadata == null || TextUtils.isEmpty(metadata.title) ? "" : metadata.title;
+        return metadata == null || TextUtils.isEmpty(metadata.title) || DanmakuMatch.isAddress(metadata.title.toString()) ? "" : metadata.title;
     }
 
     private String getEpisode() {
@@ -134,6 +153,13 @@ public final class DanmakuSearchDialog extends BaseBottomSheetDialog implements 
     }
 
     private void search() {
+        stop.run();
+        if (getKeyword().isEmpty() || DanmakuMatch.isAddress(getKeyword())) {
+            adapter.clear();
+            showResults(true);
+            binding.emptyHint.setText(R.string.media_danmaku_name_required);
+            return;
+        }
         if (DanmakuSetting.getEffectiveApiUrl().isEmpty()) {
             binding.emptyHint.setText(R.string.media_danmaku_api_required);
             binding.emptyHint.setVisibility(VISIBLE);
@@ -143,7 +169,8 @@ public final class DanmakuSearchDialog extends BaseBottomSheetDialog implements 
         showProgress();
         adapter.clear();
         Util.hideKeyboard(binding.keyword);
-        stop.run();
+        asked = player.getPlaySpec();
+        searched = true;
         stop = DanmakuApi.search(getKeyword(), getEpisode(), this::onSuccess, this::onError);
     }
 

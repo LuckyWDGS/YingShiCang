@@ -38,6 +38,7 @@ public class VodLineFlowTest {
     private final List<String> errors = new ArrayList<>();
     private final List<String> notices = new ArrayList<>();
     private final List<String> danmaku = new ArrayList<>();
+    private final List<String> danmakuAwaited = new ArrayList<>();
     private int freshDetails;
     // As the database does once another source's history of the same title is saved.
     private boolean mergedAway;
@@ -2515,6 +2516,19 @@ public class VodLineFlowTest {
         assertEquals(List.of("第2集", "第2集"), danmaku);
     }
 
+    /** The list of 换弹幕 may be open: it hears of the next episode when that is asked for, not when it plays. */
+    @Test
+    public void theDanmakuOfTheEpisodeBeforeIsLeftWhenTheNextAddressIsAskedFor() {
+        saved("线路一", "第2集");
+        open(line("线路一", 3));
+        addressArrives();
+        controller.nextEpisode(true);
+        assertEquals(List.of("第2集", "第3集"), danmakuAwaited);
+        assertEquals(List.of("第2集"), danmaku);
+        addressArrives();
+        assertEquals(List.of("第2集", "第3集"), danmaku);
+    }
+
     private final class SavedHistory extends VodHistoryPolicy {
         // The first source's history is the saved one; another source has its own (stale, or none yet).
         @Override public History findOrCreate(String key, int cid, String mark, Vod item) {
@@ -2577,6 +2591,7 @@ public class VodLineFlowTest {
         @Override public void startPlayback(Result result, boolean useParse, long startPositionMs, MediaMetadata metadata) { filmKey = getHistoryKey(); }
         @Override public boolean preloadPlayback(Result result, long startPositionMs, MediaMetadata metadata) { return preloading; }
         @Override public void clearPreload() {}
+        @Override public void awaitDanmaku(History history, Episode episode) { danmakuAwaited.add(episode.getName() + (controller.isAddressAwaited() ? "" : " not awaited")); }
         @Override public void loadDanmaku(Result result, History history, Episode episode) { danmaku.add(episode.getName()); }
         @Override public void renderDetail(Vod item, History history) {}
         @Override public void renderVodUpdate(Vod item) {}

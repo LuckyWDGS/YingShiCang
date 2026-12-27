@@ -34,6 +34,11 @@ public final class VodPlaybackMedia {
             }
 
             @Override
+            public boolean on() {
+                return DanmakuSetting.isLoad();
+            }
+
+            @Override
             public Runnable start(String word, String episode, Function<List<Danmaku>, Danmaku> found, Runnable failed) {
                 return DanmakuApi.find(word, episode, found, failed);
             }

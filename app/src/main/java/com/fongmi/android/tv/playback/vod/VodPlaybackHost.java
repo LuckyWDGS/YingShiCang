@@ -87,6 +87,10 @@ public interface VodPlaybackHost {
 
     void clearPreload();
 
+    /** This episode's address is asked for; loadDanmaku follows when it plays. */
+    default void awaitDanmaku(History history, Episode episode) {
+    }
+
     void loadDanmaku(Result result, History history, Episode episode);
 
     void renderDetail(Vod item, History history);

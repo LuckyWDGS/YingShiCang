@@ -2,23 +2,31 @@ package com.fongmi.android.tv.ui.activity;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.text.style.ClickableSpan;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.inspector.WindowInspector;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.fragment.app.DialogFragment;
+import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
+import androidx.fragment.app.FragmentManager;
 import androidx.leanback.widget.OnChildViewHolderSelectedListener;
+import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
@@ -45,6 +53,7 @@ import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.bean.Vod;
+import com.fongmi.android.tv.cloudlogin.CloudLoginChooser;
 import com.fongmi.android.tv.databinding.ActivityVideoBinding;
 import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.event.RefreshEvent;
@@ -146,9 +155,16 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private int mDanmakuCount = DANMAKU_LOADING;
     // When the playing episode's address arrived: a plugin's push is logged with its age against it.
     private long mDanmakuAt;
-    // What a plugin pushes by itself lands within a second of the address (users' logs, 386 to 945ms); one the user
-    // picks in the plugin's own window takes longer.
-    private static final long DANMAKU_PUSH_BY_USER_MS = 5_000;
+    // The user has turned to the plugin since then: pressed its button in the player, or had a window of its over the page.
+    private boolean mPluginAsked;
+    // performClick tells this one after the plugin's own listener, with or without an accessibility service.
+    private final View.AccessibilityDelegate mPluginPressed = new View.AccessibilityDelegate() {
+        @Override
+        public void sendAccessibilityEvent(@NonNull View host, int eventType) {
+            if (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) mPluginAsked = true;
+            super.sendAccessibilityEvent(host, eventType);
+        }
+    };
     private static final long PAUSED_HIDE_MS = java.util.concurrent.TimeUnit.MINUTES.toMillis(5);
     private View mFocus2;
     // The action-strip control that last had focus, for Up from the time bar.
@@ -645,6 +661,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         dropHold();
         PlaybackReset.afterError(player(), () -> mClock.setCallback(null));
         showError(msg);
+        mDanmaku.changed();
     }
 
     @Override
@@ -654,6 +671,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         PlaybackReset.afterError(player(), () -> mClock.setCallback(null));
         showLogin(notice);
         renderSite();
+        mDanmaku.changed();
     }
 
     @Override
@@ -681,8 +699,14 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     @Override
+    public void awaitDanmaku(History history, Episode episode) {
+        mDanmaku.await(history.getVodName(), episode.getName());
+    }
+
+    @Override
     public void loadDanmaku(Result result, History history, Episode episode) {
         mDanmakuAt = android.os.SystemClock.elapsedRealtime();
+        mPluginAsked = !hasWindowFocus() && isPluginWindowOver();
         // Danmaku the user switched on stays on from episode to episode, with 自动搜索 off too.
         boolean follow = isDanmakuOn() && result.getDanmaku().isEmpty();
         VodPlaybackMedia.loadDanmaku(mDanmaku, playSpec(), result, history, episode, follow);
@@ -1493,6 +1517,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
             toolbar.removeView(child);
             if (child.getId() == View.NO_ID) child.setId(View.generateViewId());
             child.setBackgroundResource(R.drawable.player_vod_action);
+            child.setAccessibilityDelegate(mPluginPressed);
             // Keep the template in the grid: common actions now use LinearLayout parameters.
             TextView template = mBinding.control.action.player;
             child.setPadding(template.getPaddingLeft(), template.getPaddingTop(), template.getPaddingRight(), template.getPaddingBottom());
@@ -1673,6 +1698,16 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         }
         updateDanmakuLabel();
         setR1Callback();
+    }
+
+    @Override
+    protected void onDanmakuChanged() {
+        mDanmaku.checkSwitch();
+    }
+
+    /** Another episode's address is on its way: nothing of the one before is left to choose from. */
+    public boolean isDanmakuAwaited() {
+        return mDanmaku.getSpec() == null && mVod.isAddressAwaited();
     }
 
     private void onDanmakuMissing() {
@@ -2076,16 +2111,17 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     /**
      * A plugin hands over a danmaku (its own search window, 弹幕云搜). It says nothing of the episode it is
      * for and goes on whatever plays now, so the log keeps how long this episode had been open: one that
-     * lands right after a change of episode was asked for the episode before. One the user picked in 换弹幕 stays.
+     * lands right after a change of episode was asked for the episode before. Some plugins push one at every episode
+     * by themselves, soon or, on a slow line, late: only the user turning to the plugin meanwhile makes it their choice.
+     * One the user picked in 换弹幕 stays.
      */
     private void onDanmakuPushed(String path) {
         long age = mDanmakuAt == 0 ? -1 : android.os.SystemClock.elapsedRealtime() - mDanmakuAt;
-        boolean byUser = age >= DANMAKU_PUSH_BY_USER_MS;
         boolean playing = playSpec() != null;
-        boolean shown = playing && mDanmaku.push(Danmaku.from(path).origin(Danmaku.PUSH), byUser);
-        DiagnosticLog.write(App.get(), "danmaku_push", "age=" + age + "ms shown=" + shown);
+        boolean shown = playing && mDanmaku.push(Danmaku.from(path).origin(Danmaku.PUSH), mPluginAsked);
+        DiagnosticLog.write(App.get(), "danmaku_push", "age=" + age + "ms by=" + (mPluginAsked ? "user" : "plugin") + " shown=" + shown);
         // Asked for in the plugin's own window, it would otherwise seem to have done nothing.
-        if (byUser && playing && !shown && mDanmaku.isByHand()) Notify.show(R.string.danmaku_pick_pushed);
+        if (mPluginAsked && playing && !shown && mDanmaku.isByHand()) Notify.show(R.string.danmaku_pick_pushed);
     }
 
     @Override
@@ -2453,6 +2489,30 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode == RESULT_OK && requestCode == 1001) PlaybackIntent.onExternalResult(data, service()::dispatchNext, controller()::seekTo);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus && isPluginWindowOver()) mPluginAsked = true;
+    }
+
+    /** A window of the source's plugin lies over this page: a dialog that none of the app's own fragments shows. */
+    private boolean isPluginWindowOver() {
+        List<View> own = new ArrayList<>();
+        addDialogs(getSupportFragmentManager(), own);
+        // Before Android 10 there is no list of windows: the page is in front, and something not the app's has the keys.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return own.isEmpty() && getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
+        for (View root : WindowInspector.getGlobalWindowViews()) if (!own.contains(root) && CloudLoginChooser.isSourceDialog(root)) return true;
+        return false;
+    }
+
+    private static void addDialogs(FragmentManager manager, List<View> views) {
+        for (Fragment item : manager.getFragments()) {
+            Dialog dialog = item instanceof DialogFragment sheet ? sheet.getDialog() : null;
+            if (dialog != null && dialog.getWindow() != null) views.add(dialog.getWindow().getDecorView());
+            if (item.isAdded()) addDialogs(item.getChildFragmentManager(), views);
+        }
     }
 
     @Override

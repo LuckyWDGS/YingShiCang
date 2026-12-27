@@ -88,6 +88,7 @@ import com.fongmi.android.tv.ui.dialog.CastDialog;
 import com.fongmi.android.tv.ui.dialog.ChapterDialog;
 import com.fongmi.android.tv.ui.dialog.ControlDialog;
 import com.fongmi.android.tv.ui.dialog.DanmakuDialog;
+import com.fongmi.android.tv.ui.dialog.DanmakuSearchDialog;
 import com.fongmi.android.tv.ui.dialog.EditionDialog;
 import com.fongmi.android.tv.ui.dialog.EpisodeGridDialog;
 import com.fongmi.android.tv.ui.dialog.EpisodeListDialog;
@@ -602,8 +603,14 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     @Override
+    public void awaitDanmaku(History history, Episode episode) {
+        mDanmaku.await(history.getVodName(), episode.getName());
+    }
+
+    @Override
     public void loadDanmaku(Result result, History history, Episode episode) {
         VodPlaybackMedia.loadDanmaku(mDanmaku, playSpec(), result, history, episode, false);
+        DanmakuSearchDialog.playChanged(this);
     }
 
     @Override
@@ -992,6 +999,11 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     private boolean isDanmakuOn() {
         return DanmakuSetting.isLoad() && DanmakuSetting.isShow();
+    }
+
+    @Override
+    protected void onDanmakuChanged() {
+        mDanmaku.checkSwitch();
     }
 
     private void onDanmakuShow() {
