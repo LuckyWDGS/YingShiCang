@@ -13,10 +13,20 @@ Downloads go to .codex/session/logs/, which Git ignores.
   python scripts/fetch_logs.py device K7Q2-9MZD [-n 5] [--download]
   python scripts/fetch_logs.py report <report id>
   python scripts/fetch_logs.py routes [--days 14]   which devices could not reach R2 and fell back to Aliyun
+  python scripts/fetch_logs.py config <device ID|report id> [-n 10] [--show-address]
+  python scripts/fetch_logs.py match <configuration file, or an address with --fetch>
+
+config shows which VOD configuration a device uses (a mark of its sources, never a name) and how its last loads went.
+The address is there only when the user agreed to send it, and is shown only when asked for: it comes from an upload,
+which anyone can make up, and a configuration runs its plugins, so open it on the test emulator alone. match makes the
+same mark from a configuration of your own and lists the devices that use it. Neither command loads an address by
+itself: --fetch reads the text at the address you typed, and nothing in it is run.
 """
 import argparse
+import base64
 import datetime
 import gzip
+import hashlib
 import importlib.util
 import json
 import os
@@ -34,6 +44,8 @@ BUCKET = "ying-shi-cang"
 R2_BUCKET = "ysc-logs"
 # Builds after this version try R2 first: their uploads on Aliyun fell back (the device facts say why).
 R2_AFTER = (3, 7, 4)
+# Uploads of older builds hold no facts about the configuration: match does not read them.
+CONFIG_FROM = (3, 8, 1)
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / ".codex" / "session" / "logs"
 DEVICE = re.compile(r"[0-9A-Z]{4}-[0-9A-Z]{4}")
@@ -262,8 +274,142 @@ def show(rows):
         when = datetime.datetime.fromtimestamp(row["modified"]).strftime("%Y-%m-%d %H:%M:%S")
         route = ((row["info"] or {}).get("device") or {}).get("upload") or {}
         fell = f"  （R2 失败：{route.get('why', '?')}）" if route.get("from") == "r2" else ""
+        fell += "  有配置地址" if route.get("address") == "attached" else ""
         print(f"{when}  {row['store'].label:<3}  {row['device']:<9}  {model}  Android {android}  App {app or row['version']}"
               f"  {row['size'] / 1024:.0f} KB  报告 {row['batch']}{fell}")
+
+
+ADDRESS = re.compile(r"^(?P<time>[^\t\n]*)\tconfig_address\turl=(?P<url>[^\n]*)\n?\Z", re.MULTILINE)
+
+
+def unpacked(data):
+    """3.6.6 and later upload the log gzip-compressed; the stored object and the listed size are the compressed bytes."""
+    return gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
+
+
+def printable(value):
+    """Of what an upload says, the characters that can be shown: a terminal obeys what it is sent."""
+    return "".join(c for c in str(value) if c.isprintable())
+
+
+def address_in(text):
+    """The configuration's address, the last line of a log whose user agreed to send it; None without one."""
+    found = ADDRESS.search(text)
+    return printable(found["url"]) if found else None
+
+
+def without_address(data):
+    """The log as it is kept here: its address only on request (config --show-address), not in every search of the files."""
+    text = data.decode("utf-8", errors="surrogateescape")
+    return ADDRESS.sub(lambda found: f"{found['time']}\tconfig_address\turl=[hidden]\n", text).encode("utf-8", errors="surrogateescape")
+
+
+def configuration(text):
+    """
+    The configuration in `text` as an object. Real ones are not strict JSON: comments and trailing commas are taken as
+    the app takes them, and so is the Base64 kind. An encrypted one has to be saved decrypted first.
+    """
+    text = text.lstrip("\ufeff").strip()
+    packed = re.search(r"[A-Za-z0-9]{8}\*\*", text)
+    if packed and not text.startswith("{"):
+        text = base64.b64decode(re.sub(r"\s+", "", text[packed.end():]) + "==").decode("utf-8")
+    if text.startswith("2423"):
+        raise ValueError("这份配置是加密的，请先存成解密后的 JSON")
+    # A string is taken whole, so that "https://" in it is no comment.
+    text = re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/|^[ \t]*#[^\n]*', lambda token: token[0] if token[0].startswith('"') else " ", text, flags=re.DOTALL | re.MULTILINE)
+    text = re.sub(r'"(?:\\.|[^"\\])*"|,(?=\s*[\]}])', lambda token: token[0] if token[0].startswith('"') else "", text)
+    try:
+        found = json.loads(text, strict=False)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"不是能读的 JSON：第 {error.lineno} 行") from None
+    if not isinstance(found, dict) or not isinstance(found.get("sites"), list):
+        raise ValueError("里面没有片源（sites）：如果这是仓库或线路目录，请换成其中一条线路的配置")
+    return found
+
+
+def mark(config):
+    """The mark of a configuration's sources, as the app makes it (ConfigFacts): both tests hold the same example."""
+    def text(value):
+        if isinstance(value, bool):
+            return str(value).lower()
+        return "" if value is None or isinstance(value, (dict, list)) else str(value)
+
+    lines = {}
+    for site in config["sites"]:
+        key = text(site.get("key")) if isinstance(site, dict) else ""
+        if key and key not in lines:
+            path = re.sub(r"/+$", "", re.sub(r"[?#].*$", "", text(site.get("api")).strip(), flags=re.DOTALL))
+            lines[key] = key + "\t" + path[path.rfind("/") + 1:]
+    # Java orders strings by their UTF-16 units.
+    ordered = sorted(lines.values(), key=lambda line: line.encode("utf-16-be", "surrogatepass"))
+    return hashlib.sha256("\n".join(ordered).encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def report_facts(row, info, show_address=False):
+    """What one upload says about the configuration, as lines to print."""
+    device = (info or {}).get("device") or {}
+    config, route = device.get("config"), device.get("upload") or {}
+    when = datetime.datetime.fromtimestamp(row["modified"]).strftime("%Y-%m-%d %H:%M:%S")
+    by = route.get("by", "manual")
+    lines = [f"{when}  App {row['version']}  {'手动' if by == 'manual' else '自动（' + printable(by).removeprefix('auto:') + '）'}  报告 {row['batch']}"]
+    if not isinstance(config, dict):
+        return lines + ["  这一版的日志还没有配置情况"]
+    for name, title in (("cfg", "正在用的配置"), ("sites", "片源"), ("plugin", "插件包"), ("catalog", "来自目录"), ("paused", "加载已暂停"),
+                        ("load", "这次启动的加载"), ("before", "上次启动的加载"), ("error", "没有取到")):
+        if config.get(name):
+            lines.append(f"  {title}：{printable(config[name])}")
+    if not config.get("cfg") and not config.get("error"):
+        lines.append("  上传时没有载入任何配置")
+    address = route.get("address", "")
+    if address == "attached":
+        if show_address:
+            lines.append("  配置地址：" + (address_in(unpacked(row["store"].read(row["key"])).decode("utf-8", errors="replace")) or "日志里没有找到"))
+            lines.append("  （地址来自上传，谁都可以伪造；打开配置就会运行里面的插件，只在测试模拟器里打开）")
+        else:
+            lines.append("  配置地址：用户附上了，加 --show-address 才显示")
+    elif address == "declined":
+        lines.append("  配置地址：用户选了不附")
+    elif address.startswith("kept:"):
+        lines.append(f"  配置地址：没有问，地址不适合外传（{printable(address).removeprefix('kept:')}）")
+    return lines
+
+
+def users_of(rows, wanted, read):
+    """
+    Per device that had the configuration `wanted` in an upload: the newest such upload, its facts, and whether its
+    newest upload of all still has it. rows are newest first; read(row) gives an upload's device facts.
+    """
+    newest, found = {}, {}
+    for row in rows:
+        config = ((read(row) or {}).get("device") or {}).get("config")
+        if not isinstance(config, dict):
+            continue
+        uses = config.get("cfg") == wanted or f"cfg={wanted}" in f"{config.get('load')} {config.get('before')}"
+        newest.setdefault(row["device"], uses)
+        if uses and row["device"] not in found:
+            found[row["device"]] = {"row": row, "config": config, "now": newest[row["device"]]}
+    return found
+
+
+def print_users(found, wanted):
+    print(f"配置标记 {wanted}：{len(found)} 台设备用过")
+    for device, entry in found.items():
+        when = datetime.datetime.fromtimestamp(entry["row"]["modified"]).strftime("%Y-%m-%d %H:%M")
+        print(f"  {device}  {when}  App {entry['row']['version']}  {'最近一次上传还在用' if entry['now'] else '后来换了别的配置'}"
+              f"  加载 {printable(entry['config'].get('load', '?'))}  报告 {entry['row']['batch']}")
+
+
+def configuration_text(source, fetch):
+    """The text of a configuration of the reader's own: a file, or the address typed, which is read only with --fetch."""
+    if not re.match(r"(?i)https?://", source):
+        path = pathlib.Path(source)
+        if not path.is_file():
+            sys.exit(f"没有这个文件：{source}")
+        return path.read_text(encoding="utf-8-sig", errors="replace")
+    if not fetch:
+        sys.exit("这是一个地址。加 --fetch 才会去下载这份配置的文字（不会运行里面的东西）；也可以先自己存成文件再比。")
+    with urllib.request.urlopen(urllib.request.Request(source, headers={"User-Agent": "okhttp/4.12.0"}), timeout=30) as response:
+        return response.read(8 * 1024 * 1024).decode("utf-8", errors="replace")
 
 
 def download(row):
@@ -272,11 +418,7 @@ def download(row):
     target.mkdir(parents=True, exist_ok=True)
     log = target / pathlib.PurePosixPath(row["key"]).name
     if not (log.is_file() and log.stat().st_size == row["size"]):
-        data = store.read(row["key"])
-        # 3.6.6 and later upload the log gzip-compressed; the stored object and the listed size are the compressed bytes.
-        if data[:2] == b"\x1f\x8b":
-            data = gzip.decompress(data)
-        log.write_bytes(data)
+        log.write_bytes(without_address(unpacked(store.read(row["key"]))))
     info = row.get("info") or read_json(store, row["key"][:-4] + ".device.json")
     if info is not None:
         log.with_suffix(".device.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -389,6 +531,13 @@ def main():
     report.add_argument("report_id")
     route = sub.add_parser("routes", help="哪些设备连不上 R2、改传了阿里云")
     route.add_argument("--days", type=int, default=14, help="看最近几天（默认 14）")
+    config = sub.add_parser("config", help="设备或某次上传用的配置和加载情况")
+    config.add_argument("which", help="设备 ID 或报告编号")
+    config.add_argument("-n", type=int, default=10, help="看这台设备最近几次上传（默认 10）")
+    config.add_argument("--show-address", action="store_true", help="显示用户同意附上的配置地址")
+    match = sub.add_parser("match", help="哪些设备用的是你手上的这份配置")
+    match.add_argument("source", help="配置文件；或一个地址，要加 --fetch")
+    match.add_argument("--fetch", action="store_true", help="下载你输入的这个地址的文字来比对")
     for command in (latest, device):
         command.add_argument("-n", type=int, default=5, help="显示条数（默认 5）")
         command.add_argument("--download", action="store_true", help="下载到 .codex/session/logs/")
@@ -398,8 +547,29 @@ def main():
         parser.error("设备 ID 格式应为 XXXX-XXXX（数字和大写字母）")
     if args.command == "report" and not REPORT.fullmatch(args.report_id.lower()):
         parser.error("报告编号应为 36 位 UUID")
+    if args.command == "config" and not DEVICE.fullmatch(args.which.upper()) and not REPORT.fullmatch(args.which.lower()):
+        parser.error("请给出设备 ID（XXXX-XXXX）或 36 位的报告编号")
+    if args.command == "match":
+        try:
+            wanted = mark(configuration(configuration_text(args.source, args.fetch)))
+        except (ValueError, OSError) as error:
+            sys.exit(f"读不出这份配置：{error}")
     stores = open_stores()
     try:
+        if args.command == "match":
+            rows = [row for row in uploads(stores) if version_of(row["version"]) >= CONFIG_FROM]
+            print_users(users_of(rows, wanted, lambda row: read_json(row["store"], row["key"][:-4] + ".device.json")), wanted)
+            return
+        if args.command == "config":
+            if DEVICE.fullmatch(args.which.upper()):
+                rows = uploads(stores, f"logs/{args.which.upper()}/")[:args.n]
+            else:
+                rows = [row for row in uploads(stores) if row["batch"] == args.which.lower()]
+            if not rows:
+                print("没有找到日志。")
+            for row in rows:
+                print("\n".join(report_facts(row, read_json(row["store"], row["key"][:-4] + ".device.json"), args.show_address)))
+            return
         if args.command == "routes":
             since = (datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=args.days)).isoformat()
             found = uploads(stores)
