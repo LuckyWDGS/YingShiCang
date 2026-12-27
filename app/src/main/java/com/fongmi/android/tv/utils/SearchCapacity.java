@@ -24,6 +24,11 @@ public final class SearchCapacity {
         return lowRam || (totalBytes > 0 && totalBytes < FULL_MEMORY_BYTES) ? LOW : FULL;
     }
 
+    /** A device of 2 GB or below: background work asks less of it as well. */
+    public static boolean isLow() {
+        return lanes() == LOW;
+    }
+
     /** For this device; the full count when the memory cannot be read (JVM tests, a failing system service). */
     static int lanes() {
         try {

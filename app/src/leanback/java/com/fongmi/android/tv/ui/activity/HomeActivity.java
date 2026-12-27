@@ -428,6 +428,7 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         boolean showingHistory = mAdapter.size() > 0 && Integer.valueOf(R.string.home_history).equals(mAdapter.get(0));
         if (!showingHistory) mAdapter.clear();
         List<History> items = History.get();
+        mPresenter.setWatched(FollowChecker.watched(items));
         List<Object> rows = new ArrayList<>(items.size() + 1);
         rows.add(R.string.home_history);
         rows.addAll(items);
@@ -438,21 +439,21 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         if (mResumed && focusedKey != null) restoreHistoryFocus(focusedKey);
     }
 
-    // Titles last drawn with 有更新. The mark is not part of a history row, so a card whose row did not
+    // The marks the titles were last drawn with (有更新, 新出第2季). They are not part of a history row, so a card whose row did not
     // change kept its old label until the page was opened again (a follow round ending, or the title
     // being opened, while history is on screen).
-    private final java.util.Set<String> mUpdatedShown = new java.util.HashSet<>();
+    private final java.util.Map<String, String> mUpdatedShown = new java.util.HashMap<>();
 
     private void redrawUpdated() {
-        java.util.Set<String> now = new java.util.HashSet<>();
+        java.util.Map<String, String> now = new java.util.HashMap<>();
         for (int i = 0; i < mAdapter.size(); i++) {
             if (!(mAdapter.get(i) instanceof History item)) continue;
-            boolean updated = FollowChecker.updated(item.getKey());
-            if (updated) now.add(item.getKey());
-            if (updated != mUpdatedShown.contains(item.getKey())) mAdapter.notifyArrayItemRangeChanged(i, 1);
+            String mark = mPresenter.getMark(item);
+            now.put(item.getKey(), mark);
+            if (!mark.equals(mUpdatedShown.getOrDefault(item.getKey(), ""))) mAdapter.notifyArrayItemRangeChanged(i, 1);
         }
         mUpdatedShown.clear();
-        mUpdatedShown.addAll(now);
+        mUpdatedShown.putAll(now);
     }
 
     private String getFocusedHistoryKey() {

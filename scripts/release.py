@@ -30,6 +30,8 @@ ABIS = {"arm64-v8a": "leanback-arm64_v8a.apk", "armeabi-v7a": "leanback-armeabi_
 APK_OUTPUT = "app/build/outputs/apk/leanback/release"
 MAPPING = "app/build/outputs/mapping/leanbackRelease/mapping.txt"
 MIN_VERSION = re.compile(r"<!--\s*ysc-min-version:\s*([0-9]+(?:\.[0-9]+){1,3})\s*-->")
+NOTE_GROUPS = ("新功能", "体验优化", "问题修复", "安装说明")
+NOTE_BULLET = re.compile(r"- \*\*[^*\s][^*]*\*\* \S")
 IMPORTANT = re.compile(r"<!--\s*ysc-important:\s*\S.*?-->", re.DOTALL)
 
 
@@ -126,8 +128,35 @@ def notes_problems(text, version):
         problems.append(f"ysc-min-version {minimum[1]} 高于本次版本 {version}，不会生效")
     if not IMPORTANT.search(text):
         problems.append("更新说明里没有 <!-- ysc-important: … --> 原因行")
-    if not MIN_VERSION.sub("", IMPORTANT.sub("", text)).strip():
-        problems.append("更新说明没有正文")
+    body = MIN_VERSION.sub("", IMPORTANT.sub("", text)).strip()
+    if not body:
+        return [*problems, "更新说明没有正文"]
+    return problems + style_problems(body)
+
+
+def style_problems(body):
+    """The form of the release page (user 2026-12-27; docs/发布说明.md): groups, and in each bullet first what it is about,
+    in bold. TVs show the same text in their update window, and those already out draw tables, HTML and pictures as they
+    are written."""
+    problems, group = [], None
+    for number, line in enumerate(re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL).splitlines(), 1):
+        if not line.strip():
+            continue
+        where = f"更新说明正文：{line.strip()[:24]}"
+        if line.startswith("### "):
+            name = line[4:].strip()
+            if name not in NOTE_GROUPS:
+                problems.append(f"{where} —— 分组只用 {'、'.join(NOTE_GROUPS)}")
+            elif group is not None and NOTE_GROUPS.index(name) <= group:
+                problems.append(f"{where} —— 分组按 {'、'.join(NOTE_GROUPS)} 的顺序，各一次")
+            else:
+                group = NOTE_GROUPS.index(name)
+        elif re.search(r"<[A-Za-z/]|!\[|^\s*\|", line):
+            problems.append(f"{where} —— 不能有表格、HTML 或图片，旧版本的更新窗口会原样显示")
+        elif not NOTE_BULLET.match(line):
+            problems.append(f"{where} —— 每条写成「- **说的是什么** 一句话」，正文里不再写版本标题")
+        elif group is None and not problems:
+            problems.append(f"{where} —— 前面要有分组标题")
     return problems
 
 

@@ -75,6 +75,7 @@ import com.fongmi.android.tv.playback.vod.VodPlaybackHost;
 import com.fongmi.android.tv.playback.vod.VodPlaybackMedia;
 import com.fongmi.android.tv.player.media.PlaySpec;
 import com.fongmi.android.tv.service.PlaybackService;
+import com.fongmi.android.tv.search.SeasonTitles;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.SpeedSetting;
@@ -884,7 +885,17 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public boolean linksSeasons() {
-        return isShortDrama();
+        return isShortDrama() || FollowChecker.linksSeasons(getHistoryKey());
+    }
+
+    @Override
+    public boolean listsFilms() {
+        return !isShortDrama();
+    }
+
+    @Override
+    public void seasonsListed(List<SeasonTitles.Entry> entries, SeasonTitles.Group group) {
+        FollowChecker.seasonsListed(getHistoryKey(), getVodName(), entries, group);
     }
 
     /** As a title pushed to this page opens, but the film goes first: it is not to be heard while the next one is awaited. */

@@ -10,7 +10,7 @@ GRADLE = """
         versionCode providers.gradleProperty('appVersionCode').getOrElse('124').toInteger()
         versionName providers.gradleProperty('appVersionName').getOrElse('3.6.11')
 """
-NOTES = "### 修复\n• 一处问题\n\n<!-- ysc-min-version: 2.1.0 -->\n<!-- ysc-important: 旧版本无法更新 -->\n"
+NOTES = "### 问题修复\n- **搜索** 一处问题\n\n<!-- ysc-min-version: 2.1.0 -->\n<!-- ysc-important: 旧版本无法更新 -->\n"
 COMPLETE = {"ysc.storeFile": "E:/keys/release.jks", "ysc.keyAlias": "ysc", "ysc.storePassword": "secret-one",
             "ysc.logUploadUrl": "https://logs.example.net", "ysc.logUploadR2Url": "https://logs.mirror.test/upload",
             "sdk.dir": "C:/Android/Sdk"}
@@ -59,9 +59,21 @@ class SettingsTests(unittest.TestCase):
 class DocumentTests(unittest.TestCase):
     def test_notes_keep_the_marker_and_its_reason(self):
         self.assertEqual(release.notes_problems(NOTES, "3.6.12"), [])
-        self.assertEqual(len(release.notes_problems("### 修复\n• 一处问题\n", "3.6.12")), 2)
+        self.assertEqual(len(release.notes_problems("### 问题修复\n- **搜索** 一处问题\n", "3.6.12")), 2)
         self.assertEqual(len(release.notes_problems(NOTES.replace("2.1.0", "3.7.0"), "3.6.12")), 1)
         self.assertEqual(len(release.notes_problems("<!-- ysc-min-version: 2.1.0 -->\n<!-- ysc-important: 原因 -->\n", "3.6.12")), 1)
+
+    def test_notes_have_the_form_of_the_release_page(self):
+        good = "### 新功能\n- **换弹幕** 播放时可以换。\n\n### 问题修复\n- **搜索** 说明见[文档](https://example.com)。\n<!-- 备注 -->\n### 安装说明\n- **安装包** 直接覆盖。"
+        self.assertEqual(release.style_problems(good), [])
+        for bad in ("## 影视仓 3.8.2\n" + good, good + "\n沿用原签名。", good + "\n- 没有加粗", good + "\n  - **下一层** 不行", good + "\n| 表 | 格 |",
+                    good + "\n- **图** ![截图](a.png)", good + "\n- **标签** <b>粗</b>", good + "\n### 别的", good + "\n### 新功能", "- **搜索** 前面没有分组"):
+            self.assertEqual(len(release.style_problems(bad)), 1, bad)
+
+    def test_the_example_in_the_guide_passes(self):
+        guide = (release.ROOT / "docs" / "发布说明.md").read_text(encoding="utf-8")
+        example = guide.split("```markdown\n")[1].split("```")[0]
+        self.assertEqual(release.notes_problems(example, "3.8.2"), [])
 
     def test_readme_and_agents_name_the_version(self):
         readme = "## 最近更新\n\n**3.6.12**\n- 一处修复\n\n**3.6.11**\n"

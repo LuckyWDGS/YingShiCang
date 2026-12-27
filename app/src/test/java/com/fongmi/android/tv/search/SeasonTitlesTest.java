@@ -120,6 +120,17 @@ public class SeasonTitlesTest {
             assertEquals(other, "none", seasons("逆袭", other));
     }
 
+    @Test
+    public void aFilmAfterAFilmIsNoSeason() {
+        for (String[] film : new String[][]{{"战狼2", "HD国语"}, {"战狼2", ""}, {"战狼2", null}, {"哈利·波特第二部", "蓝光"}, {"战狼", "正片"}, {"流浪地球2", "9.2"}, {"换季", "HD"}, {null, null}})
+            assertFalse(film[0], SeasonTitles.isSerial(film[0], film[1]));
+        for (String[] series : new String[][]{{"庆余年第二季", "4K"}, {"庆余年 第二季！", null}, {"Friends Season 2", ""}, {"欢乐颂2", "全42集"}, {"欢乐颂2", "更新至20集"}, {"庆余年第二部", "已完结"}, {"庆余年", "46集全"}})
+            assertTrue(series[0], SeasonTitles.isSerial(series[0], series[1]));
+        assertEquals(1, SeasonTitles.number("庆余年"));
+        assertEquals(2, SeasonTitles.number("庆余年第二季"));
+        assertEquals(1, SeasonTitles.number(null));
+    }
+
     // Numbers that belong to the name.
 
     @Test

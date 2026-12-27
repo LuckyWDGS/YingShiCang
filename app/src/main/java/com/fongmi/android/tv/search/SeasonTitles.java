@@ -28,6 +28,8 @@ public final class SeasonTitles {
     private static final Pattern MORE_BEHIND = Pattern.compile("[^\\p{L}\\p{N}\\s]\\s*$|[\\u00B2\\u00B3\\u00B9]\\s*$"), QUOTED = Pattern.compile("》\\s*$");
     private static final Pattern EDGES = Pattern.compile("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$");
     private static final Pattern COUNT = Pattern.compile("[0-9]+\\s*集");
+    // 第二季 and Season 2 are said of series; 第二部 and a bare 2 of films as well.
+    private static final Pattern SERIAL_NAME = Pattern.compile("(?:第\\s*(?:" + NUMBER + ")\\s*季|(?i:season\\s*[0-9]+))[^\\p{L}\\p{N}]*$"), SERIAL_REMARKS = Pattern.compile("[0-9]+\\s*集|集全|完结|連載|连载");
     // Some entries are called by a whole paragraph: that is no name to look for.
     private static final int LONGEST_NAME = 40;
 
@@ -66,6 +68,19 @@ public final class SeasonTitles {
     /** Whether remarks give a number of episodes: 共126集, 更新至20集. */
     public static boolean isCounted(String remarks) {
         return remarks != null && COUNT.matcher(remarks).find();
+    }
+
+    /**
+     * What a source that has films as well lists of a series (user 2026-12-27: a second season is to be told of any series
+     * in the history). 战狼2 is a film after a film: a title counts there when its name says 季 or its remarks tell of episodes.
+     */
+    public static boolean isSerial(String name, String remarks) {
+        return SERIAL_NAME.matcher(SearchResultRanker.simplified(name == null ? "" : name)).find() || remarks != null && SERIAL_REMARKS.matcher(remarks).find();
+    }
+
+    /** The number of the season the title tells; the first when it tells none. */
+    public static int number(String name) {
+        return Math.max(1, read(name).number());
     }
 
     /** What to ask the source for to be given every season; empty when the title is none to ask for. */

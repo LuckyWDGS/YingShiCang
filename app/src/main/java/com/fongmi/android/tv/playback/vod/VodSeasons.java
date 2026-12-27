@@ -12,6 +12,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.LongSupplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * The seasons of the title that is open (user 2026-12-26: after the first season of a 短剧漫剧 the second had to be looked
@@ -19,11 +21,12 @@ import java.util.function.LongSupplier;
  * and only when the first play address has answered, so that the film is not held up; the page shows them in a row, and after
  * the last episode the next one follows. A season opens as any title does, with a history of its own.
  */
-final class VodSeasons {
+public final class VodSeasons {
 
     // What the source listed for a name, for as long as the app runs: going from season to season asks nothing again. After
     // a day it is asked anew, since a TV on standby keeps the app for weeks and a series goes on meanwhile.
     private static final int NAMES = 32;
+    private static final Pattern YEAR = Pattern.compile("(?:19|20)[0-9]{2}");
     static final long KEPT_MS = 24 * 60 * 60_000L;
     private static final Map<String, Listed> LISTED = new LinkedHashMap<>(16, 0.75f, true) {
         @Override
@@ -71,6 +74,32 @@ final class VodSeasons {
         this.dataSource = dataSource;
         this.state = state;
         this.clock = clock;
+    }
+
+    /** What the source of a title told the reminder (FollowChecker), so that its page has the row at once; at: on the clock since the start of the device. On the main thread. */
+    public static void remember(String config, long revision, String site, String name, List<SeasonTitles.Entry> entries, long at) {
+        LISTED.put(listKey(config, revision, site, name), new Listed(entries, at));
+    }
+
+    /**
+     * What the source listed for the title of this id and name. films: it has films as well, so that only what is said to be
+     * a series counts (SeasonTitles.isSerial), and nothing older than the season before it: 流星花园2 (2002) follows no 流星花园
+     * of 2018.
+     */
+    public static List<SeasonTitles.Entry> entries(List<Vod> items, boolean films, String id, String name) {
+        if (!films) return items.stream().map(VodSeasons::entry).toList();
+        int number = SeasonTitles.number(name), year = items.stream().filter(item -> item.getId().equals(id)).mapToInt(VodSeasons::year).findFirst().orElse(0);
+        return items.stream().filter(item -> item.getId().equals(id) || SeasonTitles.isSerial(item.getName(), item.getRemarks()) && isInOrder(SeasonTitles.number(item.getName()), year(item), number, year))
+                .map(VodSeasons::entry).toList();
+    }
+
+    private static boolean isInOrder(int number, int year, int ownNumber, int ownYear) {
+        return year == 0 || ownYear == 0 || Integer.signum(year - ownYear) * Integer.signum(number - ownNumber) >= 0;
+    }
+
+    private static int year(Vod item) {
+        Matcher year = YEAR.matcher(item.getYear());
+        return year.find() ? Integer.parseInt(year.group()) : 0;
     }
 
     /** For the tests: another run of the app. */
@@ -167,9 +196,11 @@ final class VodSeasons {
         }
         boolean failed = result.items() == null;
         if (!failed) {
-            LISTED.put(listKey(), new Listed(result.items().stream().map(VodSeasons::entry).toList(), clock.getAsLong()));
+            List<SeasonTitles.Entry> entries = entries(result.items(), host.listsFilms(), host.getVodId(), name);
+            LISTED.put(listKey(), new Listed(entries, clock.getAsLong()));
             known = recall();
             render();
+            host.seasonsListed(entries, group);
         }
         DiagnosticLog.write(App.get(), "season_link", "seasons=" + (group == null ? 0 : group.seasons().size()) + " at=" + (group == null ? 0 : group.open().number())
                 + " ms=" + (clock.getAsLong() - askedAt) + " outcome=" + (failed ? "failed" : group == null ? "none" : "ok"));
@@ -181,7 +212,11 @@ final class VodSeasons {
     }
 
     private String listKey() {
-        return dataSource.configUrl() + "\n" + state.getResourceRevision() + "\n" + host.getVodKey() + "\n" + SeasonTitles.base(name);
+        return listKey(dataSource.configUrl(), state.getResourceRevision(), host.getVodKey(), name);
+    }
+
+    private static String listKey(String config, long revision, String site, String name) {
+        return config + "\n" + revision + "\n" + site + "\n" + SeasonTitles.base(name);
     }
 
     /** Takes the seasons from what the source listed before; false when it has not been asked, or too long ago. */
@@ -221,7 +256,8 @@ final class VodSeasons {
      * looked up now if it was not yet, and what is to be said without one is said then (says).
      */
     boolean goOn(boolean ended, boolean says) {
-        if (!offered()) return false;
+        // In a source with films a season is told less surely: it is for the user to pick (astra's review, 2026-12-27).
+        if (!offered() || host.listsFilms()) return false;
         if (known) return follow(ended);
         VodPlayRequest request = state.getActiveRequest();
         if (request == null) return false;

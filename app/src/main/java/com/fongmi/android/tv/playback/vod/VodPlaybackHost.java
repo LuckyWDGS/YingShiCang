@@ -7,6 +7,7 @@ import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Vod;
+import com.fongmi.android.tv.search.SeasonTitles;
 
 import java.util.List;
 
@@ -150,6 +151,15 @@ public interface VodPlaybackHost {
     /** Whether the source of this title lists every season as a title of its own, and the page links them (短剧漫剧 on the TV). */
     default boolean linksSeasons() {
         return false;
+    }
+
+    /** Whether the source has films as well, so that a number behind a name is no season by itself. */
+    default boolean listsFilms() {
+        return false;
+    }
+
+    /** What the source listed for the title that is open, and its seasons; null when there is no other. */
+    default void seasonsListed(List<SeasonTitles.Entry> entries, SeasonTitles.Group group) {
     }
 
     /** The numbers of the title's seasons and the place of the open one; empty when there is no other. */

@@ -10,10 +10,12 @@ import androidx.viewbinding.ViewBinding;
 import com.fongmi.android.tv.Product;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Config;
+import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Keep;
 import com.fongmi.android.tv.databinding.ActivityKeepBinding;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
+import com.fongmi.android.tv.follow.FollowChecker;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.source.SourceManager;
 import com.fongmi.android.tv.ui.adapter.KeepAdapter;
@@ -54,6 +56,7 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
     }
 
     private void getKeep() {
+        mAdapter.setWatched(FollowChecker.watched(History.get()));
         mAdapter.setItems(Keep.getVod(), () -> {
             mBinding.progressLayout.showContent(true, mAdapter.getItemCount());
             mAdapter.redrawUpdated();

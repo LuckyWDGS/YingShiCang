@@ -11,6 +11,7 @@ import com.fongmi.android.tv.Product;
 import com.fongmi.android.tv.bean.Keep;
 import com.fongmi.android.tv.databinding.AdapterVodBinding;
 import com.fongmi.android.tv.follow.FollowChecker;
+import com.fongmi.android.tv.follow.SeasonList;
 import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.ResUtil;
 
@@ -19,8 +20,10 @@ public class KeepAdapter extends BaseDiffAdapter<Keep, KeepAdapter.ViewHolder> {
     private final OnClickListener listener;
     private int width, height;
     private boolean delete;
-    // Favorites last drawn with 有更新.
-    private final java.util.Set<String> updatedShown = new java.util.HashSet<>();
+    // The marks the favorites were last drawn with (有更新, 新出第2季).
+    private final java.util.Map<String, String> updatedShown = new java.util.HashMap<>();
+    // The history: a favorite says that there is another season only when none after it was watched.
+    private java.util.Set<SeasonList.Title> watched = java.util.Set.of();
 
     public KeepAdapter(OnClickListener listener) {
         this.listener = listener;
@@ -53,15 +56,23 @@ public class KeepAdapter extends BaseDiffAdapter<Keep, KeepAdapter.ViewHolder> {
     }
 
     /**
-     * 有更新 is not part of a favorite's row, so the list comparison leaves a card whose row did not
+     * A mark is not part of a favorite's row, so the list comparison leaves a card whose row did not
      * change as it was drawn (the title opened from this page kept its mark until the page was opened
      * again). Rebinds the cards whose mark differs from what they were last drawn with.
      */
     public void redrawUpdated() {
         for (int i = 0; i < getItemCount(); i++) {
-            String key = getItem(i).getKey();
-            if (FollowChecker.updated(key) != updatedShown.contains(key)) notifyItemChanged(i);
+            Keep item = getItem(i);
+            if (!getMark(item, "").equals(updatedShown.getOrDefault(item.getKey(), ""))) notifyItemChanged(i);
         }
+    }
+
+    public void setWatched(java.util.Set<SeasonList.Title> watched) {
+        this.watched = watched;
+    }
+
+    private String getMark(Keep item, String source) {
+        return FollowChecker.mark(item.getKey(), watched, source);
     }
 
     private void setClickListener(View root, Keep item) {
@@ -88,10 +99,8 @@ public class KeepAdapter extends BaseDiffAdapter<Keep, KeepAdapter.ViewHolder> {
         holder.binding.name.setText(item.getVodName());
         holder.binding.remark.setVisibility(View.GONE);
         holder.binding.site.setVisibility(View.VISIBLE);
-        boolean updated = FollowChecker.updated(item.getKey());
-        if (updated) updatedShown.add(item.getKey());
-        else updatedShown.remove(item.getKey());
-        holder.binding.site.setText(updated ? "有更新 · " + item.getSiteName() : item.getSiteName());
+        updatedShown.put(item.getKey(), getMark(item, ""));
+        holder.binding.site.setText(getMark(item, item.getSiteName()));
         holder.binding.delete.setVisibility(!delete ? View.GONE : View.VISIBLE);
         ImgUtil.load(item.getVodName(), item.getVodPic(), holder.binding.image);
     }

@@ -41,6 +41,7 @@ import com.fongmi.android.tv.diagnostics.DeviceId;
 import com.fongmi.android.tv.diagnostics.PlaybackHealth;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
+import com.fongmi.android.tv.follow.FollowChecker;
 import com.fongmi.android.tv.impl.BufferListener;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.impl.ConfigListener;
@@ -377,7 +378,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         String[] size = ResUtil.getStringArray(R.array.select_size);
         Page general = pages[GENERAL] = new Page(R.string.setting_home_general, R.string.setting_home_general_hint, GENERAL, R.drawable.ic_setting_general);
         general.rows.add(group(R.string.setting_home_group_records));
-        general.rows.add(toggle(R.string.setting_follow, R.string.setting_home_follow_hint, Setting::isFollow, Setting::putFollow));
+        general.rows.add(toggle(R.string.setting_follow, R.string.setting_home_follow_hint, Setting::isFollow, FollowChecker::enable));
         general.rows.add(toggle(R.string.setting_incognito, R.string.setting_home_incognito_hint, Setting::isIncognito, Setting::putIncognito));
         general.rows.add(choice(R.string.setting_home_size, R.string.setting_home_size_hint, () -> size[within(PlayerSetting.getSize(), size.length)], () -> {
             PlayerSetting.putSize((PlayerSetting.getSize() + 1) % size.length);
