@@ -225,6 +225,18 @@ public class PlayerManager implements ParseCallback {
         return spec != null;
     }
 
+    /** The address of the film in hand is still being looked for on a web page. */
+    public boolean isParsing() {
+        return spec != null && TextUtils.isEmpty(spec.getUrl());
+    }
+
+    /** Nothing starts by itself any more, and there is no film in hand. */
+    public void dropPending() {
+        reset();
+        stop();
+        clear();
+    }
+
     public boolean canPreloadNext() {
         return canPreloadNext(false);
     }

@@ -295,7 +295,31 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         return false;
     }
 
+    /** 后台播放 is off and the page is not to be seen: a film that is only now ready to start would play without a picture. */
+    private boolean isHeldBack() {
+        return PlayerSetting.isBackgroundOff() && !getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED);
+    }
+
+    /**
+     * What was to start does not, and is forgotten: seen again, the page finds the player without its film (shouldReclaim)
+     * and asks its source for the address anew, which may have expired meanwhile. The film that was paused as the page went
+     * is not touched by this, unless it is the one the user had just left for another episode.
+     */
+    private void holdBack(String what) {
+        DiagnosticLog.write(this, "playback_held", "what=" + what);
+        if (isOwner()) player().dropPending();
+    }
+
+    /** startPositionMs: where it would have started. For a page that cannot ask for the address again. */
+    protected void onHeldBack(long startPositionMs) {
+    }
+
     private void startPlayerInternal(String key, Result result, boolean useParse, long timeout, long startPositionMs, MediaMetadata metadata) {
+        if (isHeldBack()) {
+            holdBack("start");
+            onHeldBack(startPositionMs);
+            return;
+        }
         attachPlayerView();
         updateNavigationKey(key);
         if (result.needParse() || useParse) player().parse(key, result, useParse, metadata, startPositionMs, isRefusalFinal());
@@ -787,7 +811,11 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     @Override
     protected void onStop() {
         super.onStop();
-        if (isOwner() && (isFinishing() || PlayerSetting.isBackgroundOff())) pausePlayback();
+        if (isOwner() && (isFinishing() || PlayerSetting.isBackgroundOff())) {
+            pausePlayback();
+            // Its address is still being looked for on a web page, and would start the film by itself.
+            if (mService != null && player().isParsing()) holdBack("parse");
+        }
         if (!isInPictureInPictureMode()) detachPlayerView();
     }
 

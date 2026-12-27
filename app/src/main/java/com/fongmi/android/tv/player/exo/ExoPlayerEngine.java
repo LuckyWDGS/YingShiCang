@@ -460,7 +460,10 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         }
         if (!formatRecovery.allow(spec.getFormat(), candidate)) return ErrorAction.FATAL;
         spec.setFormat(candidate);
+        // Paused meanwhile, by the user or because the page is gone from the screen, it stays so.
+        boolean wanted = player.getPlayWhenReady();
         startInternal(player.getCurrentPosition());
+        if (!wanted) player.pause();
         return ErrorAction.RECOVERED;
     }
 }

@@ -555,6 +555,12 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
         return player().isLive() ? 0 : player().getPosition();
     }
 
+    /** The phone cannot be asked for the address again: it starts from here once the page is seen (onReclaim). */
+    @Override
+    protected void onHeldBack(long startPositionMs) {
+        mLeftAt = startPositionMs == C.TIME_UNSET ? 0 : startPositionMs;
+    }
+
     /** A film pushed or shared over this page has had the player: the cast one goes on where it was. With none under way there is nothing left to show. */
     @Override
     protected void onReclaim() {
