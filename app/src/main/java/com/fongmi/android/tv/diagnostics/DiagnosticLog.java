@@ -78,7 +78,7 @@ public final class DiagnosticLog {
                         }
                     }
                     // Native (MPV/FFmpeg) crashes bypass the Java handler; mark them from the exit record.
-                    if (exit.getReason() == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE && exit.getTimestamp() > seen) {
+                    if (mine && exit.getReason() == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE && exit.getTimestamp() > seen) {
                         requestUpload(AutoUploadState.CRASH);
                         // Android 12+ keeps the tombstone: record the signal and the crashing thread's top frames.
                         if (android.os.Build.VERSION.SDK_INT >= 31) {
@@ -89,6 +89,12 @@ public final class DiagnosticLog {
                                 append("native_crash", "unreadable " + unreadable.getClass().getSimpleName());
                             }
                         }
+                    }
+                    // The same without a crash record: only the signal is known, no stack.
+                    String signal = mine ? PluginDeaths.crashSignal(exit.getReason(), exit.getStatus()) : "";
+                    if (!signal.isEmpty()) {
+                        requestUpload(AutoUploadState.CRASH);
+                        append("native_crash", "kind=signal sig=" + signal);
                     }
                     newest = Math.max(newest, exit.getTimestamp());
                 }

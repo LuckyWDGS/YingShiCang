@@ -64,7 +64,7 @@ public class JarLoader {
     private final ConcurrentHashMap<String, String> deterministicFailures;
     private final ConcurrentHashMap<String, Object> locks;
     private final JarFailures jarFailures = new JarFailures();
-    // The package behind each loader, its hash (worked out only when a missing class is in question),
+    // The package behind each loader, its hash (of the file as it was loaded),
     // the packages that have given at least one source class, and classes found missing before that.
     private final ConcurrentHashMap<String, File> files = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> hashes = new ConcurrentHashMap<>();
@@ -75,6 +75,14 @@ public class JarLoader {
     // Not emptied by clear(): a packed package stays loaded in the process whatever the configuration.
     private final PackedLoaders<DexClassLoader> packed = new PackedLoaders<>();
     private volatile String recent;
+    private volatile String main;
+
+    // Packages this process has written a plugin_package line for. An aggregate configuration may name one for each source.
+    private static final int DESCRIBED_MAX = 24;
+    private static final Set<String> DESCRIBED = ConcurrentHashMap.newKeySet();
+    // Packed packages whose stub had no loader of its classes after its start-up, and what became of a class made then.
+    private static final Set<String> NO_INNER = ConcurrentHashMap.newKeySet();
+    private static final Set<String> NO_INNER_LOGGED = ConcurrentHashMap.newKeySet();
 
     private static final String MISSING_SAVED = "plugin_missing_classes";
     private static final String MISSING_MESSAGE = "源插件初始化失败";
@@ -140,16 +148,16 @@ public class JarLoader {
         }
     }
 
-    /** The package as the crash trail names it: short, and known without reading the file. */
-    static String pack(String jaKey) {
-        return jaKey == null ? "" : jaKey.length() > 8 ? jaKey.substring(0, 8) : jaKey;
+    /** What builds up to 3.8.1 named a package by, from its address: a suspect one of them left is still found. */
+    private static String addressKey(String jaKey) {
+        return jaKey.length() > 8 ? jaKey.substring(0, 8) : jaKey;
     }
 
-    private boolean lethal(String jaKey, String api) {
+    private boolean lethal(String jaKey, String api, String pack) {
         MissingClasses kept = lethal();
         long now = System.currentTimeMillis();
         LethalSuspects open = suspects();
-        if (open.take(api, pack(jaKey), now)) {
+        if (open.take(api, pack, now) || open.take(api, addressKey(jaKey), now)) {
             com.github.catvod.utils.Prefers.put(SUSPECTS_SAVED, open.save());
             if (kept.remember(api, artifact(jaKey), now)) com.github.catvod.utils.Prefers.put(LETHAL_SAVED, kept.save());
         }
@@ -234,6 +242,11 @@ public class JarLoader {
         this.recent = recent;
     }
 
+    /** The configuration's own package, said before it is loaded (for the log). */
+    public void setMain(String key) {
+        this.main = key;
+    }
+
     private void load(String key, File file) {
         load(key, file, null);
     }
@@ -244,9 +257,11 @@ public class JarLoader {
         if (!Path.exists(file) || !file.setReadOnly()) throw new IllegalStateException("源插件文件不可用");
         String path = file.getAbsolutePath();
         LOADED_FILES.add(path);
+        // Before any of its code runs: the crash trail names the file by its content, and the file may be another one
+        // by the next launch (refresh).
+        if (sha == null) sha = hashOf(file);
         // A packed package this process has already loaded is not loaded a second time (PackedLoaders).
         if (!packed.isEmpty()) {
-            if (sha == null) sha = hashOf(file);
             PackedLoaders.Reuse<DexClassLoader> reuse = packed.find(path, sha);
             if (reuse != null) {
                 useAgain(key, file, reuse);
@@ -254,23 +269,43 @@ public class JarLoader {
             }
         }
         String cachePath = Path.jar().getAbsolutePath();
+        String pack = PluginPackage.fingerprint(sha);
+        long started = android.os.SystemClock.elapsedRealtime();
         DexClassLoader loader = new DexClassLoader(path, cachePath, cachePath, App.get().getClassLoader());
         boolean isPacked = isPacked(loader);
-        invokeInit(loader);
+        invokeInit(loader, pack);
+        long ms = android.os.SystemClock.elapsedRealtime() - started;
         checkCancellation();
-        Log.d("PluginNotice", PluginNoticeCompatibility.install(loader).name());
+        PluginPackage.Inner inner = PluginPackage.inner(loader, DexClassLoader.class);
+        describe(key, file, pack, isPacked, inner, ms);
+        Log.d("PluginNotice", PluginNoticeCompatibility.install(inner.loader()).name());
         invokeProxy(key, loader);
         checkCancellation();
         files.put(key, file);
-        hashes.remove(key);
+        // Before the loader: whoever finds that names its package by this, and a search leaves out its known-missing classes.
+        if (sha == null) hashes.remove(key);
+        else hashes.put(key, sha);
         loaders.put(key, loader);
-        if (isPacked) {
-            if (sha == null) sha = hashOf(file);
-            packed.add(path, sha, loader);
-        }
-        // Known or hashed here, off the main thread, so a search can leave out this package's known-missing classes.
-        if (sha != null) hashes.put(key, sha);
-        else if (!missing().isEmpty()) artifact(key);
+        if (isPacked) packed.add(path, sha, loader);
+    }
+
+    /** One line for each package file this process loads, whatever its address. */
+    private void describe(String key, File file, String pack, boolean isPacked, PluginPackage.Inner inner, long ms) {
+        if (isPacked && "null".equals(inner.state())) NO_INNER.add(pack);
+        if (DESCRIBED.size() >= DESCRIBED_MAX || !DESCRIBED.add(pack)) return;
+        String shell = isPacked ? PluginPackage.shell(file) : "none";
+        com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_package",
+                PluginPackage.line(pack, file.length(), shell, inner, key.equals(main), ms));
+    }
+
+    /**
+     * A class made from a stub that has no loader of its classes. What the logs have to answer before such a class may
+     * be refused: whether making it always ends the process. When it does, this line is missing and crash_context has
+     * csp_X.new with the package.
+     */
+    private static void madeWithoutInner(String api, String pack, boolean made) {
+        if (!NO_INNER.contains(pack) || !NO_INNER_LOGGED.add(pack + made)) return;
+        com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_null_loader", "sha=" + pack + " api=" + api + " outcome=" + (made ? "made" : "failed"));
     }
 
     /** The loader this process made for the package before: no second Init, notice hook or native start-up. */
@@ -281,7 +316,7 @@ public class JarLoader {
         // The content this process really uses: missing and lethal classes are told against it.
         hashes.put(key, reuse.hash);
         loaders.put(key, reuse.loader);
-        com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_reuse", "outcome=" + (reuse.same ? "same" : "kept"));
+        com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_reuse", "outcome=" + (reuse.same ? "same" : "kept") + " sha=" + PluginPackage.fingerprint(reuse.hash));
     }
 
     /** The stub of a packed plugin: its source classes are made by a native library (BaseSpiderGuard → DexNative). */
@@ -302,7 +337,7 @@ public class JarLoader {
         }
     }
 
-    private void invokeInit(DexClassLoader loader) {
+    private void invokeInit(DexClassLoader loader, String pack) {
         final Method method;
         try {
             Class<?> clz = loader.loadClass("com.github.catvod.spider.Init");
@@ -312,7 +347,7 @@ public class JarLoader {
         }
         // In the crash trail: a packed plugin's own native start-up killed the process here with nothing
         // on record (calls=0, two Android 15 phones).
-        long trail = com.fongmi.android.tv.diagnostics.CrashTrail.begin("jar.init");
+        long trail = com.fongmi.android.tv.diagnostics.CrashTrail.begin(com.fongmi.android.tv.diagnostics.CrashTrail.ENTRY, pack);
         try {
             method.invoke(null, App.get());
         } catch (Throwable e) {
@@ -523,6 +558,8 @@ public class JarLoader {
             Spider spider = null;
             try {
                 parseJar(jaKey, jar);
+                // The name first: clear() empties the loaders before the names.
+                String pack = PluginPackage.fingerprint(hashes.get(jaKey));
                 DexClassLoader loader = loaders.get(jaKey);
                 if (loader == null) throw new IllegalStateException("源插件文件未加载");
                 if (knownAbsent(jaKey, api)) throw new KnownAbsent();
@@ -533,13 +570,14 @@ public class JarLoader {
                     throw new AbsentSpider(absent);
                 }
                 present(jaKey, api);
-                if (lethal(jaKey, api)) throw new Lethal();
+                if (lethal(jaKey, api, pack)) throw new Lethal();
                 // In the crash trail: a packed plugin makes the class in its native library, which can end the process.
-                long making = com.fongmi.android.tv.diagnostics.CrashTrail.beginCreating(api, pack(jaKey));
+                long making = com.fongmi.android.tv.diagnostics.CrashTrail.begin(api + com.fongmi.android.tv.diagnostics.CrashTrail.CREATING, pack);
                 try {
                     spider = (Spider) type.newInstance();
                 } finally {
                     com.fongmi.android.tv.diagnostics.CrashTrail.end(making);
+                    madeWithoutInner(api, pack, spider != null);
                 }
                 spider.siteKey = key;
                 Context context = App.get();
@@ -548,7 +586,7 @@ public class JarLoader {
                     context = PythonPluginCompatibility.hostContext(context);
                 }
                 checkCancellation();
-                long trail = com.fongmi.android.tv.diagnostics.CrashTrail.begin(api + ".init");
+                long trail = com.fongmi.android.tv.diagnostics.CrashTrail.begin(api + ".init", pack);
                 try {
                     spider.init(context, ext);
                 } finally {

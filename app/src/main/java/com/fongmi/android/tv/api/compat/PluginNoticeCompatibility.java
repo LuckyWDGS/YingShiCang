@@ -32,7 +32,6 @@ import dalvik.system.DexClassLoader;
  * Anything that differs keeps the plugin's own behaviour; only the exact texts below are dropped.
  */
 public final class PluginNoticeCompatibility {
-    private static final String INIT = "com.github.catvod.spider.Init";
     private static final String ORIGIN = "com.github.catvod.spider.InitOrigin";
     private static final String REPEATING_NOTICE = ORIGIN + "$1";
     static final long REPEAT_GAP_FACTOR = 3;
@@ -48,19 +47,14 @@ public final class PluginNoticeCompatibility {
     private PluginNoticeCompatibility() {}
 
     /**
-     * Call after initializing a fresh plugin loader and before publishing it to source callers.
+     * Call after initializing a fresh plugin loader and before publishing it to source callers, with the loader of its
+     * unpacked classes (what its Init.loader() answered; PluginPackage asks it once).
      * Existing ordinary posts stay on their original queue; no tasks are removed or reposted.
      * An existing repeat task cannot safely change Handler targets, so leave that plugin alone.
      */
-    public static synchronized Result install(ClassLoader outer) {
-        if (outer == null) return Result.UNSUPPORTED;
+    public static synchronized Result install(Object inner) {
+        if (!(inner instanceof DexClassLoader loader)) return Result.UNSUPPORTED;
         try {
-            Class<?> init = Class.forName(INIT, false, outer);
-            require(init.getClassLoader() == outer);
-            Method loaderMethod = method(init, "loader", DexClassLoader.class, Modifier.PUBLIC | Modifier.STATIC);
-            Object loaded = loaderMethod.invoke(null);
-            if (!(loaded instanceof DexClassLoader loader)) return Result.UNSUPPORTED;
-
             Class<?> origin = Class.forName(ORIGIN, false, loader);
             require(origin.getClassLoader() == loader && origin.getSuperclass() == Object.class);
             require(origin.getModifiers() == Modifier.PUBLIC && origin.getInterfaces().length == 0);
