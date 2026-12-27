@@ -68,7 +68,8 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     // The play whose danmaku was handed to the view. Its load can end after the player has gone on to another address,
     // about which it says nothing, even when both have the same danmaku address.
     private PlaySpec mDanmakuSpec;
-    private boolean mDanmakuEmpty;
+    // How many comments the view has loaded, -1 until it has.
+    private int mDanmakuLoaded = -1;
     private ListenableFuture<MediaController> mControllerFuture;
     private MediaController mController;
     private PlaybackService mService;
@@ -488,7 +489,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
             public void onLoadStarted(Uri uri) {
                 App.removeCallbacks(mDanmakuExpired);
                 App.post(mDanmakuExpired, DANMAKU_LOAD_MS);
-                mDanmakuEmpty = false;
+                mDanmakuLoaded = -1;
                 onDanmakuLoading();
             }
 
@@ -503,7 +504,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
                 App.removeCallbacks(mDanmakuExpired);
                 DiagnosticLog.write(App.get(), "danmaku_load", "outcome=ok count=" + count + danmakuFrom());
                 PlaySpec spec = mDanmakuSpec;
-                mDanmakuEmpty = count == 0;
+                mDanmakuLoaded = count;
                 if (count > 0 && isDanmakuOf(spec, uri)) onDanmakuLoaded(count);
                 // Posted: the next danmaku is set on the view that is still inside this callback.
                 if (count == 0) App.post(() -> replaceEmptyDanmaku(spec, uri, false));
@@ -558,14 +559,20 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     }
 
     private void setDanmakuSource(Uri uri) {
-        if (uri == null) App.removeCallbacks(mDanmakuRetry, mDanmakuExpired);
+        if (uri == null) {
+            App.removeCallbacks(mDanmakuRetry, mDanmakuExpired);
+            mDanmakuLoaded = -1;
+        }
         PlaySpec spec = playSpec();
+        boolean anew = spec != mDanmakuSpec;
         // The view keeps what it has loaded, or is still loading, for the same danmaku address. That is right for the
         // same episode at another play address, but not for the next one: a plugin may give one address of its own for all
         // of them. Nor for one found empty: the new address would never hear that it has none.
-        if (uri != null && spec != mDanmakuSpec && (mDanmakuEmpty || mDanmakuSpec == null || !mDanmakuSpec.isSameEpisode(spec))) getPlayerView().setDanmakuSource(null);
+        if (uri != null && anew && (mDanmakuLoaded == 0 || mDanmakuSpec == null || !mDanmakuSpec.isSameEpisode(spec))) getPlayerView().setDanmakuSource(null);
         mDanmakuSpec = spec;
         getPlayerView().setDanmakuSource(uri);
+        // Kept, it says nothing again, and may have been loaded while no address was there to tell it to.
+        if (anew && mDanmakuLoaded > 0) onDanmakuLoaded(mDanmakuLoaded);
     }
 
     /**
@@ -676,8 +683,8 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         public void onDanmakuSourceChanged(Uri uri) {
             mDanmakuRetries = 0;
             App.removeCallbacks(mDanmakuRetry);
-            if (!isOwner()) return;
-            setDanmakuSource(uri);
+            if (isOwner()) setDanmakuSource(uri);
+            // Also while a retry's address is awaited and nothing plays: a search may be under way.
             PlaybackActivity.this.onDanmakuChanged();
         }
 
@@ -688,7 +695,8 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
         @Override
         public void onDanmakuEnabledChanged(boolean enabled) {
-            if (isOwner()) getPlayerView().setDanmakuEnabled(enabled);
+            // Also while an address is awaited: nothing says it again when that is there.
+            getPlayerView().setDanmakuEnabled(enabled);
         }
 
         @Override
