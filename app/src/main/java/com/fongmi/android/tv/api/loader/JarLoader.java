@@ -72,8 +72,8 @@ public class JarLoader {
     // Sources (package + key + api + ext) whose own class was not in the package, in this process.
     private final Set<String> missingHere = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String, Set<String>> unproven = new ConcurrentHashMap<>();
-    // Not emptied by clear(): a packed package stays loaded in the process whatever the configuration.
-    private final PackedLoaders<DexClassLoader> packed = new PackedLoaders<>();
+    // Not emptied by clear(), and one for all loaders (BaseLoader.renew): a packed package stays loaded in the process.
+    private static final PackedLoaders<DexClassLoader> packed = new PackedLoaders<>();
     private volatile String recent;
     private volatile String main;
 

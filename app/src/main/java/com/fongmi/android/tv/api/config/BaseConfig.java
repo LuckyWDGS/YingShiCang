@@ -77,6 +77,38 @@ abstract class BaseConfig {
         return "";
     }
 
+    /**
+     * False once another instance is in use (VodConfig.switchWithRollback). A load still running here goes on to its
+     * end, but what it writes for the whole app is no longer wanted.
+     */
+    protected boolean isCurrent() {
+        return true;
+    }
+
+    /** The number of the last load started here: one that is asked for under an older number has been replaced. */
+    public int getLoad() {
+        return taskId.get();
+    }
+
+    protected boolean isLoading() {
+        Future<?> loading = future;
+        return loading != null && !loading.isDone();
+    }
+
+    /** Ends the load in hand without an answer to whoever started it. */
+    protected synchronized void drop() {
+        taskId.incrementAndGet();
+        if (future != null) future.cancel(true);
+    }
+
+    /**
+     * Whether the configuration a load was asked for becomes the newest: it does unless the load put another in its
+     * place. By the address as well: an edited address and the line its catalog leads to can share one id.
+     */
+    static boolean stored(Config requested, Config held, boolean current) {
+        return current && requested.equals(held) && TextUtils.equals(requested.getUrl(), held.getUrl());
+    }
+
     /** " parts=name:ms,..." for the log, or nothing. */
     protected String timing() {
         return "";
@@ -166,13 +198,17 @@ abstract class BaseConfig {
             if (taskId.get() != id) return;
             DiagnosticLog.write(App.get(), "config_load", "type=" + logType() + " ms=" + (SystemClock.elapsedRealtime() - started) + " outcome=ok saved=" + !TextUtils.isEmpty(config.getNotice()) + (startedFromSaved() ? " first=saved" : "") + detail(false) + timing());
             if (this instanceof VodConfig) com.fongmi.android.tv.maintenance.AutoLogUpload.configLoaded(true);
-            if (config.equals(this.config)) config.update();
+            if (stored(config, this.config, isCurrent())) config.update();
             App.post(() -> Notify.show(config.getNotice()));
             App.post(callback::success);
         } catch (Throwable e) {
             e.printStackTrace();
-            if (Thread.currentThread().isInterrupted() || "Canceled".equals(e.getMessage())) return;
             if (taskId.get() != id) return;
+            if (Thread.currentThread().isInterrupted() || "Canceled".equals(e.getMessage())) {
+                // Called off with no other load in its place (the app closing its connections, a plugin's interrupt).
+                App.post(callback::error);
+                return;
+            }
             if (e instanceof com.fongmi.android.tv.diagnostics.StartupGuard.Paused) {
                 DiagnosticLog.write(App.get(), "config_load", "type=" + logType() + " ms=" + (SystemClock.elapsedRealtime() - started) + " outcome=paused_after_crashes");
                 if (this instanceof VodConfig) com.fongmi.android.tv.maintenance.AutoLogUpload.request(com.fongmi.android.tv.diagnostics.AutoUploadState.STARTUP_PAUSED);

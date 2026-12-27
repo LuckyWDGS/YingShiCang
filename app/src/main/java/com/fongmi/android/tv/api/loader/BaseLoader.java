@@ -16,6 +16,7 @@ import org.json.JSONObject;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 import dalvik.system.DexClassLoader;
 
@@ -33,6 +34,19 @@ public class BaseLoader {
 
     public static BaseLoader get() {
         return Loader.INSTANCE;
+    }
+
+    /** From here on every plugin is made anew. Hands over the ones there are, to be put back (restore) or let go (clear). */
+    public static synchronized BaseLoader renew() {
+        BaseLoader before = Loader.INSTANCE;
+        Loader.INSTANCE = new BaseLoader();
+        return before;
+    }
+
+    public static synchronized void restore(BaseLoader before) {
+        BaseLoader dropped = Loader.INSTANCE;
+        Loader.INSTANCE = before;
+        dropped.clear();
     }
 
     private static boolean isJs(String api) {
@@ -111,17 +125,28 @@ public class BaseLoader {
         return jarLoader.proxy(params);
     }
 
-    public void parseJar(String jar, boolean recent) {
-        parseJar(jar, recent, false);
+    /** The package of the configuration in use, when it is one whose package was loaded before. */
+    public void setMain(String jar) {
+        String key = Crypto.md5(jar);
+        jarLoader.setMain(key);
+        jarLoader.setRecent(key);
     }
 
-    /** preferCached: a start from the saved configuration may load the verified copy before asking the network. */
-    public void parseJar(String jar, boolean recent, boolean preferCached) {
+    public void parseJar(String jar, boolean recent) {
+        parseJar(jar, () -> recent, false);
+    }
+
+    /**
+     * recent: whether it is the package of the configuration in use, asked again after the load, which can take longer
+     * than the user stays with that configuration.
+     * preferCached: a start from the saved configuration may load the verified copy before asking the network.
+     */
+    public void parseJar(String jar, BooleanSupplier recent, boolean preferCached) {
         if (TextUtils.isEmpty(jar)) return;
         String key = Crypto.md5(jar);
-        if (recent) jarLoader.setMain(key);
+        if (recent.getAsBoolean()) jarLoader.setMain(key);
         jarLoader.parseJar(key, jar, preferCached);
-        if (recent) jarLoader.setRecent(key);
+        if (recent.getAsBoolean()) jarLoader.setRecent(key);
     }
 
     public DexClassLoader dex(String jar) {

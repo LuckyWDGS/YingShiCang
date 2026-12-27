@@ -36,6 +36,7 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -69,6 +70,12 @@ public class VodConfig extends BaseConfig {
     private volatile ConfigFacts facts;
     /** The mark of the configuration the load in hand has read, for its config_load line. */
     private volatile String cfg = "";
+    /** The configuration's own plugin package, as it names it. */
+    private volatile String spider;
+    /** The plugins of the configuration before, kept until this one has loaded; none when it goes on with them. */
+    private final AtomicReference<BaseLoader> pluginsBefore = new AtomicReference<>();
+    /** What a load that ended while another configuration was in use still has for the live and wallpaper side. */
+    private final AtomicReference<Runnable> untold = new AtomicReference<>();
 
     public static VodConfig get() {
         return Loader.INSTANCE;
@@ -98,30 +105,87 @@ public class VodConfig extends BaseConfig {
         get().clear().config(config).load(callback);
     }
 
-    /** Load a new aggregate without discarding the previous working object on failure. */
-    public static void switchWithRollback(Config config, Callback callback) {
+    /**
+     * Load a new aggregate without discarding the previous working object on failure. fresh: its plugins are made anew,
+     * as load(Config, Callback) does; those in use are kept aside and come back with the configuration before.
+     */
+    public static void switchWithRollback(Config config, boolean fresh, Callback callback) {
         VodConfig previous = get();
         VodConfig next = new VodConfig().config(config);
+        // Not while they are being made: a packed package started twice at once ends the process (PackedLoaders).
+        if (fresh && !previous.isLoading()) next.pluginsBefore.set(BaseLoader.renew());
         Loader.INSTANCE = next;
-        next.load(new Callback() {
-            @Override public void start() { callback.start(); }
-            @Override public void success() {
+        try {
+            next.load(rollback(previous, next, callback));
+        } catch (RuntimeException | Error e) {
+            next.drop();
+            if (next.isCurrent()) previous.takeBack(next);
+            throw e;
+        }
+    }
+
+    /**
+     * The answer of a switch counts only while no other load has taken its place on the instance: rolling back then
+     * would take the configuration away from under the other one.
+     */
+    static Callback rollback(VodConfig previous, VodConfig next, Callback callback) {
+        return new Callback() {
+            private volatile int load;
+
+            @Override
+            public void start() {
+                load = next.getLoad();
+                callback.start();
+            }
+
+            @Override
+            public void success() {
+                if (!next.isOn(load)) return;
                 next.getConfig().update();
                 RuleConfig.get().invalidate();
                 callback.success();
             }
-            @Override public void error(String message) {
-                if (Loader.INSTANCE == next) {
-                    discoveryChanging();
-                    Loader.INSTANCE = previous;
-                    Site home = previous.getHome();
-                    BaseLoader.get().setRecent(home.getKey(), home.getApi(), home.getJar());
-                    RuleConfig.get().invalidate();
-                }
-                // With no line before (a new installation) there is nothing kept to speak of.
-                callback.error((previous.isLoaded() ? "切换失败，已保留原线路。" : "加载失败：") + message);
+
+            @Override
+            public void error() {
+                error("");
             }
-        });
+
+            @Override
+            public void error(String message) {
+                if (!next.isOn(load)) return;
+                previous.takeBack(next);
+                // With no line before (a new installation) there is nothing kept to speak of.
+                callback.error(previous.isLoaded() ? "切换失败，已保留原线路。" + message : message.isEmpty() ? "加载失败" : "加载失败：" + message);
+            }
+        };
+    }
+
+    /** In use again after a switch that failed. */
+    private void takeBack(VodConfig failed) {
+        discoveryChanging();
+        Loader.INSTANCE = this;
+        BaseLoader plugins = failed.pluginsBefore.getAndSet(null);
+        if (plugins != null) BaseLoader.restore(plugins);
+        if (!TextUtils.isEmpty(spider)) BaseLoader.get().setMain(spider);
+        if (home != null) BaseLoader.get().setRecent(home.getKey(), home.getApi(), home.getJar());
+        RuleConfig.get().invalidate();
+        if (untold.get() != null) Task.submit(this::tell);
+    }
+
+    @Override
+    protected boolean isCurrent() {
+        return Loader.INSTANCE == this;
+    }
+
+    /** This is the configuration in use, and no other load has been started on it since that one. */
+    public boolean isOn(int load) {
+        return isCurrent() && getLoad() == load;
+    }
+
+    private void releasePlugins() {
+        BaseLoader plugins = pluginsBefore.getAndSet(null);
+        if (plugins != null) plugins.clear();
     }
 
     public VodConfig init() {
@@ -146,6 +210,9 @@ public class VodConfig extends BaseConfig {
         rules = null;
         facts = null;
         parses = null;
+        spider = null;
+        untold.set(null);
+        releasePlugins();
         BaseLoader.get().clear();
         RuleConfig.get().invalidate();
         return this;
@@ -209,6 +276,7 @@ public class VodConfig extends BaseConfig {
         try {
             loadGuarded(config);
             StartupGuard.loaded();
+            releasePlugins();
             trace.ended("ok", "from=" + (startedSaved ? "saved" : fetchFailure == null ? "network" : "kept"));
         } catch (Throwable e) {
             StartupGuard.failed();
@@ -249,7 +317,8 @@ public class VodConfig extends BaseConfig {
         } else if (!VodConfigFetch.catalogOnly(loaded.object())) {
             // Save complete parsed metadata only; plugin artifacts have their own successful-load cache.
             config.setJson(VodConfigFetch.snapshot(url, loaded.object(), System.currentTimeMillis()));
-            config.save();
+            // The row may have been given another address since (设置): it is no longer this load's to write.
+            if (isCurrent()) config.save();
         }
     }
 
@@ -350,7 +419,7 @@ public class VodConfig extends BaseConfig {
             return null;
         });
         // The line is the configuration in use from now on (the catalog's own address never is).
-        child.update();
+        if (isCurrent()) child.update();
         DiagnosticLog.write(App.get(), "catalog_load", lines + " tried=" + (last ? "last" : "first") + " outcome=ok ms=" + (SystemClock.elapsedRealtime() - started));
     }
 
@@ -361,8 +430,11 @@ public class VodConfig extends BaseConfig {
         initList(object);
         initSite(config, object);
         initParse(config, object);
-        initLive(config, object);
-        initWall(config, object);
+        untold.set(() -> {
+            initLive(config, object);
+            initWall(config, object);
+        });
+        if (isCurrent()) tell();
         config.setLogo(Json.safeString(object, "logo"));
         config.setAssrt(Json.safeString(object, "assrt"));
         config.setNotice(Json.safeString(object, "notice"));
@@ -377,6 +449,12 @@ public class VodConfig extends BaseConfig {
         setFlags(Json.safeListString(object, "flags"));
         setHosts(Json.safeListString(object, "hosts"));
         setAds(Json.safeListString(object, "ads"));
+    }
+
+    /** The live and wallpaper side are the whole app's: only the configuration in use sets them. */
+    private void tell() {
+        Runnable shared = untold.getAndSet(null);
+        if (shared != null) shared.run();
     }
 
     private void initLive(Config config, JsonObject object) {
@@ -395,7 +473,7 @@ public class VodConfig extends BaseConfig {
     }
 
     private void initSite(Config config, JsonObject object) {
-        String spider = Json.safeString(object, "spider");
+        String spider = this.spider = Json.safeString(object, "spider");
         ConfigFacts facts = ConfigFacts.of(object);
         cfg = facts.cfg();
         // On disk before the package's own code runs: that can end the process.
@@ -403,7 +481,7 @@ public class VodConfig extends BaseConfig {
         part("lists");
         step("jar");
         try {
-            BaseLoader.get().parseJar(spider, true, fromSaved);
+            BaseLoader.get().parseJar(spider, this::isCurrent, fromSaved);
             part("jar");
             // Now, from the record its verification left: ten seconds on, the file can be a newer package.
             facts = facts.plugin(JarArtifact.verifiedHash(Path.jar(spider.split(";md5;")[0])));
