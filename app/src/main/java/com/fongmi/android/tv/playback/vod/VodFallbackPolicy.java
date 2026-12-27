@@ -73,6 +73,11 @@ class VodFallbackPolicy {
         host.onSearchResult();
     }
 
+    /** For a page made anew over the kept state (the font size changed): the page before it has taken these from the queue. */
+    void showSources() {
+        if (state.hasSources()) host.renderSources(state.getSources());
+    }
+
     /**
      * Every source has answered. Still waiting for one to try: there is none. Or a configuration loaded meanwhile cut the
      * search short: the sources there now are asked, by title any will do. It used to end without a word, and

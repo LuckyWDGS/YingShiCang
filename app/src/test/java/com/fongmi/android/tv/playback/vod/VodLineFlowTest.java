@@ -61,6 +61,8 @@ public class VodLineFlowTest {
     private Runnable configWait;
     private boolean preloading;
     private final List<VodPlayRequest> preloads = new ArrayList<>();
+    private final List<Integer> drawnSources = new ArrayList<>();
+    private VodDataSource source;
     private VodPlaybackController controller;
     private final SavedHistory policy = new SavedHistory();
     private final Screen screen = new Screen();
@@ -70,7 +72,7 @@ public class VodLineFlowTest {
         DriveLogins.setScanned(Set.of("baidu")::contains);
         saved.setKey(KEY + "@@@" + ID + "@@@0");
         saved.setPosition(C.TIME_UNSET);
-        VodDataSource source = new VodDataSource() {
+        source = new VodDataSource() {
             @Override public String configUrl() { return config; }
             @Override public int configId() { return numberOf(config); }
             @Override public void awaitConfig(Runnable ready) {
@@ -84,10 +86,15 @@ public class VodLineFlowTest {
             @Override public void preloadContent(VodPlayRequest request) { preloads.add(request); }
             @Override public void searchContent(List<Site> sites, String keyword, boolean quick) { searches.add(keyword); }
         };
+        makePage();
+        state.setDetailRequest(KEY, ID, config, numberOf(config));
+    }
+
+    /** What a page made anew has: a controller of its own over the state that was kept. */
+    private void makePage() {
         controller = new VodPlaybackController(screen, source, state, policy, () -> now) {
             @Override MediaMetadata metadata(Episode episode) { return MediaMetadata.EMPTY; }
         };
-        state.setDetailRequest(KEY, ID, config, numberOf(config));
     }
 
     @After
@@ -1305,6 +1312,32 @@ public class VodLineFlowTest {
         assertEquals(KEY, key);
         assertEquals(1, state.getSources().size());
         assertEquals(List.of("QA"), searches);
+    }
+
+    /** The font size was changed: the page before has taken the answers from the queue, the new one draws what is kept. */
+    @Test
+    public void aPageMadeAnewDrawsTheSourcesAlreadyFoundOnce() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        controller.search("QA");
+        otherSource("qb");
+        otherSource("qc");
+        assertEquals(List.of(1, 2), drawnSources);
+        drawnSources.clear();
+        makePage();
+        assertTrue("not before its views and the player are there", drawnSources.isEmpty());
+        controller.onPlaybackServiceReady();
+        assertEquals(List.of(2), drawnSources);
+        otherSource("qd");
+        assertEquals("what comes from now on is added to them", List.of(2, 3), drawnSources);
+    }
+
+    @Test
+    public void aPageWithoutOtherSourcesDrawsNone() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        controller.onPlaybackServiceReady();
+        assertTrue(drawnSources.isEmpty());
     }
 
     @Test
@@ -2557,7 +2590,7 @@ public class VodLineFlowTest {
         @Override public void renderReverseEpisodes(List<Episode> items, boolean scroll) {}
         @Override public void renderQuality(Result result, boolean visible) {}
         @Override public void renderQualityVisible(boolean visible) {}
-        @Override public void renderSources(List<Vod> items) {}
+        @Override public void renderSources(List<Vod> items) { drawnSources.add(items.size()); }
         @Override public void renderHistory(History history) {}
         @Override public void renderUseParse(boolean useParse) {}
         @Override public void renderArtwork(String url) {}
