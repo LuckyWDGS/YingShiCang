@@ -591,9 +591,9 @@ public class SiteApi {
         // Cloud-drive plugins show their login chooser while resolving the address.
         CloudLoginChooser.watch(true);
         try {
-            Result result = player(key, flag, id);
+            Result result = player(asked, key, flag, id);
             timing("source_player", key, start, played(result) + " drive=" + drive(flag) + spiderMs() + " " + net.end());
-            com.fongmi.android.tv.cloudlogin.DriveLogins.played(flag, !result.getUrl().isEmpty());
+            com.fongmi.android.tv.cloudlogin.DriveLogins.played(flag, !result.getUrl().isEmpty(), asked, sites);
             return result;
         } catch (Exception error) {
             timing("source_player", key, start, failure(error) + " drive=" + drive(flag) + spiderMs() + " " + net.end());
@@ -713,9 +713,8 @@ public class SiteApi {
     }
 
     @NonNull
-    private static Result player(@NonNull String key, @NonNull String flag, @NonNull String id) throws Exception {
+    private static Result player(@NonNull Site site, @NonNull String key, @NonNull String flag, @NonNull String id) throws Exception {
         SpiderDebug.log("player", "key=%s,flag=%s,id=%s", key, flag, id);
-        Site site = VodConfig.get().getSite(key);
         Source.get().stop();
         if (PUSH.equals(key) && directMedia(id)) {
             Result result = new Result();

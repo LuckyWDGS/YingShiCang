@@ -49,11 +49,20 @@ public record LoginWay(String path, String verb, String hint, String label) {
      */
     public static boolean isKept(DriveLogins.LoginNeeded login, Site refuser, List<Site> sites) {
         if (login.asks() == DriveLogins.Asks.CENTER) return false;
-        if (login.asks() == DriveLogins.Asks.SCAN) return true;
-        // A script or a plain address keeps no login there, with 我的云盘 in the configuration or without.
-        if (!refuser.getApi().startsWith("csp_")) return false;
-        for (Site site : sites) if (DriveLoginEntry.API.equals(site.getApi())) return samePackage(refuser, site);
+        // The code not scanned in time is that of the plugins that share the login, whichever package they come in.
+        return login.asks() == DriveLogins.Asks.SCAN ? isPlugin(refuser) : usesKept(refuser, sites);
+    }
+
+    /** Whether a source plays its drives with that login. */
+    static boolean usesKept(Site source, List<Site> sites) {
+        // A script or a plain address keeps none there, with 我的云盘 in the configuration or without.
+        if (!isPlugin(source)) return false;
+        for (Site site : sites) if (DriveLoginEntry.API.equals(site.getApi())) return samePackage(source, site);
         return true;
+    }
+
+    private static boolean isPlugin(Site site) {
+        return site.getApi().startsWith("csp_");
     }
 
     /** The same place, for a screen that speaks of several drives: which of them can be logged in to there. */
@@ -74,7 +83,7 @@ public record LoginWay(String path, String verb, String hint, String label) {
 
     /** Every source is given the configuration's package, also those that are none of its classes (Site.objectFrom). */
     private static boolean samePackage(Site one, Site other) {
-        return one.getApi().startsWith("csp_") && other.getApi().startsWith("csp_") && one.getJar().equals(other.getJar());
+        return isPlugin(one) && isPlugin(other) && one.getJar().equals(other.getJar());
     }
 
     String text() {

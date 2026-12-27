@@ -73,7 +73,13 @@ public class LoginWayTest {
         assertFalse(LoginWay.isKept(expired, OTHER, sites));
         assertTrue(LoginWay.isKept(expired, GUARD, sites));
         assertTrue(LoginWay.isKept(code, GUARD, sites));
-        assertFalse("a script keeps none there", LoginWay.isKept(expired, site("脚本", "https://example.com/a.js", ""), List.of(OTHER)));
+        Site script = site("脚本", "https://example.com/a.js", "a.jar");
+        assertFalse("a script keeps none there", LoginWay.isKept(expired, script, List.of(OTHER)));
+        assertFalse(LoginWay.isKept(code, script, sites));
+        // Nor does one that plays with a login of its own say that the other is good again.
+        assertTrue(LoginWay.usesKept(GUARD, sites));
+        assertFalse(LoginWay.usesKept(OTHER, sites));
+        assertFalse(LoginWay.usesKept(script, sites));
         assertTrue("without 我的云盘 nothing speaks against it", LoginWay.isKept(expired, OTHER, List.of(OTHER)));
     }
 

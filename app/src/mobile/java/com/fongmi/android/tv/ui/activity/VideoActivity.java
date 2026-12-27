@@ -297,6 +297,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         saveHistory(true);
         mVod.reset();
         setIntent(intent);
+        checkKeepImg();
         updateNavigationKey();
         checkControl();
         setOrient();
@@ -965,7 +966,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     private void onKeep() {
         Keep keep = findKeep();
         if (keep == null && !mVod.isOpened()) {
-            Notify.show(mVod.isUnopened() ? R.string.keep_unopened : R.string.keep_opening);
+            Notify.show(mVod.isUnopened() || isVisible(mBinding.widget.error) ? R.string.keep_unopened : R.string.keep_opening);
             return;
         }
         Notify.show(keep != null ? R.string.keep_del : R.string.keep_add);

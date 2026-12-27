@@ -441,10 +441,11 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
 
     private void pruneFilteredCards() {
         // Keep raw rows and ranks so expiry/recovery can reveal them again.
-        int before = cards.size();
         display(false);
-        // The only card of the source shown did not open and went: the remote was thrown back to 全部来源, beside an empty page.
-        if (before > 0 && cards.size() == 0 && !selected.isEmpty()) binding.allSource.getChildAt(0).performClick();
+        if (selected.isEmpty() || cards.size() > 0 || getCurrentFocus() != null && selected.equals(getCurrentFocus().getTag())) return;
+        // The only card of the source shown did not open and went, here or with an answer that came meanwhile: the remote was
+        // thrown back to 全部来源, beside an empty page.
+        if (items.stream().anyMatch(item -> selected.equals(item.getSiteKey()))) binding.allSource.getChildAt(0).performClick();
     }
     private void rebuildSources() {
         // Existing rows are retained while asynchronous sources arrive, preserving focus.

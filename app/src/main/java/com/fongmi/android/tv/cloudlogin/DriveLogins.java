@@ -213,10 +213,11 @@ public final class DriveLogins {
     }
 
     /** A line of a scanned-in drive got an address or failed to. */
-    public static void played(String flag, boolean ok) {
+    public static void played(String flag, boolean ok, Site site, List<Site> sites) {
         if (!ok) return;
         REFUSED.remove(family(flag));
-        record(flag, true);
+        // Played with a login of its own it does not make good the one the other package has just been refused with.
+        if (LoginWay.usesKept(site, sites)) record(flag, true);
     }
 
     public static void failed(String flag, Throwable error, Site site, List<Site> sites) {
@@ -282,13 +283,12 @@ public final class DriveLogins {
 
     private static String said(Throwable error, Predicate<String> match) {
         if (com.fongmi.android.tv.resource.ResourceHealth.isCancellation(error)) return null;
-        String said = null;
-        // The innermost one: what wraps it puts the name of its class before the source's words.
+        // The outermost one: it can say where to log in, where the one inside only says that nobody is.
         for (int depth = 0; error != null && depth < 8; depth++, error = error.getCause()) {
             String message = error.getMessage();
-            if (message != null && match.test(message.toLowerCase(Locale.ROOT).replace(" ", ""))) said = message;
+            if (message != null && match.test(message.toLowerCase(Locale.ROOT).replace(" ", ""))) return message;
         }
-        return said;
+        return null;
     }
 
     /** What the source tells the user to do: go to its 配置中心, scan the code it has shown, or only to log in. */
@@ -357,6 +357,8 @@ public final class DriveLogins {
     /** The source's sentence without its tags ([quark](auth)), addresses or line breaks, nor where in its script it was thrown. */
     static String readable(String said) {
         String text = said.replaceFirst("(?s)\\n\\s*at\\s.*", "").replaceAll("https?://\\S+", "…").replaceAll("\\s+", " ").trim();
+        // What wraps an error puts the name of its class before the words, and so does a script's own Error.
+        text = text.replaceFirst("^(?:(?:Uncaught )?[\\w.$]{0,80}(?:Error|Exception): ?)+", "");
         text = text.replaceFirst("^(\\[[^\\]]*\\]|\\([^)]*\\)|\\s)+", "");
         return text.length() > 60 ? text.substring(0, 60) + "…" : text;
     }

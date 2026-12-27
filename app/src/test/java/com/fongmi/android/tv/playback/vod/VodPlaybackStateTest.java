@@ -13,8 +13,8 @@ public class VodPlaybackStateTest {
         state.appendSources(List.of(item("a", "same"), second));
         state.appendSources(List.of());
         assertEquals(2, state.getSources().size());
-        assertSame(first, state.takeNextSource());
-        assertSame(second, state.takeNextSource());
+        assertSame(first, state.removeFirstSource());
+        assertSame(second, state.removeFirstSource());
     }
     @Test public void failedCandidateIsScopedToSourceAndCanBeRetriedInNewSession() {
         VodPlaybackState state = new VodPlaybackState();

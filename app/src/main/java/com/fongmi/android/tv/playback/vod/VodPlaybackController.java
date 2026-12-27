@@ -118,6 +118,7 @@ public class VodPlaybackController {
         origin = null;
         settling = null;
         carried = false;
+        drawn = false;
         shownFailure = null;
         detailAt = -1;
         staleAsked = false;
@@ -179,7 +180,7 @@ public class VodPlaybackController {
      * Another configuration's sources are not asked: the lines on screen and the film are not of theirs.
      */
     public void refreshDetail() {
-        if (state.hasFlags() && isConfigReplaced()) return;
+        if ((state.hasFlags() || state.isInPlace()) && isConfigReplaced()) return;
         if (!isAddressAwaited()) {
             requestDetail();
             return;
@@ -323,6 +324,7 @@ public class VodPlaybackController {
             return;
         }
         cachedDetail = false;
+        drawKept();
         // With its lines on screen the page waits for this detail only if an address does. What plays goes on.
         if (isAddressAwaited()) sayConfigReplaced();
         else if (!state.hasFlags()) {
@@ -376,6 +378,7 @@ public class VodPlaybackController {
                 updateHistory(history, item);
             }
             detailAt = clock.getAsLong();
+            state.setDetail(item);
             refreshFlags(item.getFlags());
             host.renderVodUpdate(item);
         }
@@ -393,7 +396,10 @@ public class VodPlaybackController {
         // Without one the next title's detail is awaited: this is of the one before. Without lines the next source's is, or it
         // did not open: the history is still the one of the source before, and its row went over to this one's id.
         if (history == null || !state.hasFlags() || preloader.isRequestPending()) return;
+        String id = host.getVodId();
         replaceVodId(history, item.getId());
+        // The detail awaited was asked for under the old id, and its answer is no longer taken for this title's.
+        if (cachedDetail && !id.equals(host.getVodId())) dataSource.freshDetail(host.getVodKey(), host.getVodId());
         mergeFlags(item.getFlags());
         updateHistory(history, item);
         host.renderVodUpdate(item);
@@ -647,6 +653,8 @@ public class VodPlaybackController {
         leftTimes = 0;
         setHomeLine(null);
         origin = null;
+        // Nor is the episode this source lacks looked for any more: another source picked later opened on it.
+        state.setCarry(null);
         state.setSelectFirstSource(false);
         if (picked.isSelected()) {
             // None of its episodes is in hand while 第20集 is looked for in other sources (episodeMissing): as on any other
@@ -911,6 +919,7 @@ public class VodPlaybackController {
         // were asked for under the new key when 下集, a card or a line was pressed in between (2026-12-23, found in
         // review): with none in hand such a press does nothing, and the carry opens the episode being watched.
         state.setFlags(Collections.emptyList());
+        state.setDetail(null);
         state.clearDetailConfigId();
         host.prepareSource(item);
         // The failure of the source before stayed on the screen while the one picked after it was asked, which can take many
@@ -1112,7 +1121,7 @@ public class VodPlaybackController {
 
     public void replay() {
         seasons.stay();
-        if (state.getHistory() != null) state.getHistory().setPosition(C.TIME_UNSET);
+        if (ownHistory() != null) ownHistory().setPosition(C.TIME_UNSET);
         if (host.isPlayerEmpty()) refresh();
         else host.replay(startPositionMs());
     }
@@ -1288,7 +1297,7 @@ public class VodPlaybackController {
     }
 
     public void setScale(int scale) {
-        if (state.getHistory() != null) state.getHistory().setScale(scale);
+        if (ownHistory() != null) ownHistory().setScale(scale);
     }
 
     public void setRevSort(boolean revSort) {
@@ -1302,7 +1311,10 @@ public class VodPlaybackController {
     /** said: the source's words, or the app's own (ours), which stand as they are. Returns whether the user has been told. */
     private boolean detailEmpty(String said, boolean ours) {
         // Asked for anew with its lines on the screen (a plugin, RefreshEvent.DETAIL): what is open stays as it is.
-        if (state.hasFlags()) return true;
+        if (state.hasFlags()) {
+            drawKept();
+            return true;
+        }
         settling = null;
         // A source tried in place of a failed one that has nothing either is no reason to close the page: the next one is tried.
         // One picked by hand that says nothing at all had others tried, or left the page empty (2026-12-27, found in review).
@@ -1404,6 +1416,14 @@ public class VodPlaybackController {
         return item;
     }
 
+    // This page has drawn the title.
+    private boolean drawn;
+
+    /** A page made anew (another font size) is given the last answer again. When that was of no use, it shows what there was before. */
+    private void drawKept() {
+        if (!drawn && state.hasFlags() && state.getDetail() != null) detailLoaded(state.getDetail());
+    }
+
     private void detailLoaded(Vod item) {
         VodPlayRequest activeRequest = state.getActiveRequest();
         History history = applyDetail(item);
@@ -1431,6 +1451,8 @@ public class VodPlaybackController {
         carried = applyCarry(history);
         state.setHistory(history);
         lastHistory = history;
+        state.setDetail(item);
+        drawn = true;
         host.renderDetail(item, history);
         host.renderFlags(flags);
         host.renderHistory(history);

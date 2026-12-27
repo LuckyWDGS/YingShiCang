@@ -114,11 +114,9 @@ class VodFallbackPolicy {
         else exhausted();
     }
 
-    /** Whether there is one to try now: a source that comes last (Bilibili), or the one just left, waits until all the others have answered. */
+    /** Whether there is one to try now: a source that comes last (Bilibili) waits until all the others have answered. */
     private boolean hasReadySource() {
-        if (!state.hasSources() || state.isSearchFinished()) return state.hasSources();
-        Vod item = state.getNextSource();
-        return !LastSources.isLast(item.getSite()) && !state.isOffered(item);
+        return state.hasSources() && (state.isSearchFinished() || !LastSources.isLast(state.getSources().get(0).getSite()));
     }
 
     private boolean isSearchReplaced() {
@@ -168,7 +166,7 @@ class VodFallbackPolicy {
         // Once a source was picked by hand the list holds whatever has the name in its title: by itself only the same film is taken.
         if (!force) state.setAutoFallback(true);
         state.getSources().removeIf(this::mismatch);
-        if (hasReadySource() || force && state.hasSources() && !state.isOffered(state.getNextSource())) nextSource();
+        if (hasReadySource() || force && state.hasSources()) nextSource();
         else if (!state.hasFallbackSearchStarted() || force) search(host.getVodName(), true);
         else if (state.isSearchFinished()) exhausted();
         else state.setSelectFirstSource(true); // Wait for later batches; never start a search loop.
@@ -176,7 +174,7 @@ class VodFallbackPolicy {
 
     private void nextSource() {
         if (!state.hasSources()) return;
-        Vod item = state.takeNextSource();
+        Vod item = state.removeFirstSource();
         host.renderSources(state.getSources());
         host.showSwitchSource(item, controller.switchReason());
         state.setSelectFirstSource(false);

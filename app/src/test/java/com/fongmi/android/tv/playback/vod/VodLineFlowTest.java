@@ -2102,6 +2102,9 @@ public class VodLineFlowTest {
         assertFalse(controller.isOpened());
         controller.setRevSort(!reversed);
         controller.setOpening(90_000);
+        saved.setPosition(600_000);
+        controller.replay();
+        assertEquals(600_000, saved.getPosition());
         assertEquals(reversed, saved.isRevSort());
         assertTrue(saved.getLineOpening() <= 0);
     }
@@ -2158,42 +2161,6 @@ public class VodLineFlowTest {
         assertEquals(List.of(KEY + " ", "qc 刚才的片源"), cards());
     }
 
-    /** 换源 (the phone's title held) on a page whose source did not open: on to another, not back to the one just left. */
-    @Test
-    public void anotherSourceIsNotTheOneJustLeft() {
-        searched();
-        saved("线路一", "第5集");
-        open(line("线路一", 12));
-        for (String site : List.of("qb", "qc")) state.appendSources(List.of(cardOf(site)));
-        pickSource("qb");
-        // As leaveSource makes them, with a name that can be read here.
-        Vod left = cardOf(KEY);
-        left.setRemarks(VodPlaybackState.LEFT_REMARK);
-        state.setLeft(left, cardOf(KEY), config);
-        openFailing();
-        state.setSearchKeyword("QA");
-        controller.manualSwitchSource();
-        assertEquals("qc", key);
-        assertEquals("the others stay", List.of(KEY + " 刚才的片源"), cards());
-    }
-
-    @Test
-    public void withNoOtherSourceTheyAreLookedForFirst() {
-        searched();
-        saved("线路一", "第5集");
-        open(line("线路一", 12));
-        pickSource("qb");
-        // As leaveSource makes them, with a name that can be read here.
-        Vod left = cardOf(KEY);
-        left.setRemarks(VodPlaybackState.LEFT_REMARK);
-        state.setLeft(left, cardOf(KEY), config);
-        openFailing();
-        state.setSearchKeyword("QA");
-        controller.manualSwitchSource();
-        assertEquals("qb", key);
-        assertEquals(1, searches.size());
-    }
-
     /** A plugin has the detail asked for again (RefreshEvent.DETAIL) and the source has nothing to say this time. */
     @Test
     public void aDetailAskedForAnewThatIsEmptyLeavesWhatIsOpen() {
@@ -2219,7 +2186,49 @@ public class VodLineFlowTest {
             assertFalse(controller.isUnopened());
             assertTrue(state.hasFlags());
             assertTrue(searches.isEmpty());
+            // Another font size: the page made anew is given that empty answer, and has nothing drawn yet.
+            controller.release();
+            makePage();
+            drawn.clear();
+            if (picked) openFailing();
+            else openNothing();
+            assertEquals(List.of("detail"), drawn);
+            assertEquals("第5集", state.getEpisode().getName());
+            assertEquals(0, finished);
         }
+    }
+
+    /** 第20集 was looked for elsewhere when a line of this source was picked: what is watched since goes along to the next one. */
+    @Test
+    public void anEpisodeNoLongerLookedForIsNotTakenAlong() {
+        openedForAnEpisodeItLacks();
+        controller.pickFlag(state.getFlags().get(0));
+        String here = state.getEpisode().getName();
+        pickSource("qe");
+        open(line("线路A", 24));
+        assertEquals(here, state.getEpisode().getName());
+    }
+
+    /** Bilibili stood first only as the way back. */
+    @Test
+    public void theSourceThatComesLastIsLastAgainOnceAnotherHasOpened() {
+        searched();
+        saved("线路一", "第5集");
+        open(line("线路一", 12));
+        state.appendSources(List.of(cardOf("qb"), cardOf("qc")));
+        pickSource("qb");
+        Vod last = new Vod() {
+            @Override public String getName() { return "QA"; }
+            @Override public String getId() { return "BV1"; }
+        };
+        last.setSite(Site.get("bili", "哔哩哔哩"));
+        last.setRemarks(VodPlaybackState.LEFT_REMARK);
+        state.setLeft(last, last, config);
+        openFailing();
+        assertEquals("bili", state.getSources().get(0).getSiteKey());
+        pickSource("qc");
+        open(line("线路一", 12));
+        assertEquals("bili", state.getSources().get(state.getSources().size() - 1).getSiteKey());
     }
 
     /** Remade in the pause (another font size) the page forgot that the line had been picked, and how often it had been asked. */
@@ -2957,6 +2966,7 @@ public class VodLineFlowTest {
         configReplaced();
         int asked = details;
         controller.reopen();
+        controller.refreshDetail();
         assertEquals(asked, details);
         assertEquals(VodPlaybackController.CONFIG_REPLACED, shown());
     }

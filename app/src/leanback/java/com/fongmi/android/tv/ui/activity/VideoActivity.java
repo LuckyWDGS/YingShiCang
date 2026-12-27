@@ -370,6 +370,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         setIntent(intent);
         // Not what the title before was called: a first season without a number took over 第二季 from it, in the history too.
         mBinding.name.setText(getName());
+        // Of this title: the button still said 加入收藏 for the season before, and took out the one kept of this.
+        checkKeepImg();
         updateNavigationKey();
         checkId();
     }
@@ -544,6 +546,12 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     private void setPlaybackMode() {
         PlaybackAction.setPlaybackMode(player(), mBinding.control.action.player, mBinding.control.action.decode);
+        mBinding.control.action.player.setText(engineName());
+    }
+
+    /** Without its mode, which takes two lines of a button of 更多, and after a press on 硬解/软解 beside it said the old one. */
+    private String engineName() {
+        return PlaybackAction.getEngineText(player()).split("[/·]")[0].trim();
     }
 
     private void setViewModel() {
@@ -1669,7 +1677,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.control.action.screenInfo.setText(isScreenInfoEnabled() ? R.string.vod_info_on : R.string.vod_info_off);
         mBinding.control.action.netSpeed.setText(isNetSpeedEnabled() ? R.string.vod_speed_on : R.string.vod_speed_off);
         mBinding.control.action.dayTime.setText(isDayTimeEnabled() ? R.string.vod_time_on : R.string.vod_time_off);
-        if (service() != null) mBinding.control.action.player.setText(PlaybackAction.getEngineText(player()).split("[/·]")[0].trim());
+        if (service() != null) mBinding.control.action.player.setText(engineName());
         // Of the title of this page: before its film has an address the button said 硬解 with 视频软解 on, and a press took hardware.
         if (service() != null) mBinding.control.action.decode.setText(player().getDecodeText(getPlaybackKey()));
         compactMoreGrid();
@@ -2003,7 +2011,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         part(mBinding.widget.loginPath, notice.way().path().isEmpty() ? "" : notice.way().path() + "  " + notice.way().verb());
         part(mBinding.widget.loginNote, notice.notes());
         // The preview has no room for the picture as well: the last line, that the app stays on the line picked, was pushed out.
-        if (isVisible(mBinding.widget.loginPath) && isVisible(mBinding.widget.loginNote)) mBinding.widget.errorIcon.setVisibility(View.GONE);
+        if (!notice.note().isEmpty()) mBinding.widget.errorIcon.setVisibility(View.GONE);
         hideProgress();
     }
 

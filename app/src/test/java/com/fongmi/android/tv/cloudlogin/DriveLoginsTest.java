@@ -28,7 +28,13 @@ public class DriveLoginsTest {
 
     /** As if the source were of the package whose logins the app sees. */
     private static void refused(String line, Throwable error) {
-        DriveLogins.failed(line, error, new com.fongmi.android.tv.bean.Site(), List.of());
+        DriveLogins.failed(line, error, plugin(), List.of());
+    }
+
+    private static com.fongmi.android.tv.bean.Site plugin() {
+        com.fongmi.android.tv.bean.Site site = new com.fongmi.android.tv.bean.Site();
+        site.setApi("csp_WoGGGuard");
+        return site;
     }
 
     private static boolean expired(Throwable error) {
@@ -174,7 +180,7 @@ public class DriveLoginsTest {
         org.junit.Assert.assertTrue(DriveLogins.marked(scanned, "百度1"));
         refused("夸克1", new java.io.IOException("timeout"));
         org.junit.Assert.assertFalse(DriveLogins.marked(scanned, "夸克2"));
-        DriveLogins.played("夸克2", true);
+        DriveLogins.played("夸克2", true, plugin(), List.of());
         org.junit.Assert.assertTrue(DriveLogins.marked(scanned, "夸克1"));
         org.junit.Assert.assertFalse(DriveLogins.marked(scanned, "线路一"));
         DriveLogins.setScanned(null);
@@ -201,7 +207,7 @@ public class DriveLoginsTest {
         DriveLogins.setScanned(Set.of("quark")::contains);
         assertEquals("夸克", DriveLogins.onlyDrive(lines("夸父原1")));
         DriveLogins.setScanned(NONE);
-        DriveLogins.played("夸父原1", true);
+        DriveLogins.played("夸父原1", true, plugin(), List.of());
         DriveLogins.setScanned(Set.of("quark")::contains);
         assertEquals("夸克✓", DriveLogins.onlyDrive(lines("夸父原1")));
         DriveLogins.setScanned(null);
@@ -212,6 +218,8 @@ public class DriveLoginsTest {
         Throwable script = new Exception("登录已过期，请先登录\n    at play (http://127.0.0.1/a.js:12)\n");
         Throwable wrapped = new java.util.concurrent.ExecutionException(script);
         assertEquals("a script's own words, without the class they were thrown in", "登录已过期，请先登录", DriveLogins.loginNeeded("夸克1", wrapped).said());
+        for (String said : List.of("Error: 登录已过期，请先登录", "UnhandledPromiseRejectionException: 登录已过期，请先登录\n    at play (a.js:1)", "Uncaught TypeError: 登录已过期，请先登录", "java.lang.Exception: Error: 登录已过期，请先登录"))
+            assertEquals(said, "登录已过期，请先登录", DriveLogins.loginNeeded("夸克1", new java.util.concurrent.ExecutionException(new Exception(said))).said());
         assertEquals(61, DriveLogins.readable("请先登录" + "啊".repeat(80)).length());
     }
 
@@ -271,6 +279,14 @@ public class DriveLoginsTest {
         assertEquals(List.of("quark"), DriveLogins.changed(before, DriveLogins.stored(store(java.util.Map.of("quark_ck", "new", "mybd_cookie", "b"), java.util.Map.of()))));
         assertEquals(List.of("ali"), DriveLogins.changed(before, DriveLogins.stored(store(java.util.Map.of("quark_ck", "old", "uc_ck", "x", "mybd_cookie", "b", "ali_user", "a"), java.util.Map.of()))));
         DriveLogins.setScanned(null);
+    }
+
+    /** The outer words say where to go, the ones inside only that nobody is logged in. */
+    @Test
+    public void theWordsThatSayWhereToLogInGoBefore() {
+        DriveLogins.LoginNeeded login = DriveLogins.loginNeeded("夸克1", new Exception("还没有配置夸克 Cookie，请先去配置中心登录夸克", new Exception("账号未登录")));
+        assertEquals("还没有配置夸克 Cookie，请先去配置中心登录夸克", login.said());
+        assertEquals(DriveLogins.Asks.CENTER, login.asks());
     }
 
     /** 夸克 refused by a source Settings has the login of, then 百度 by one that has none anywhere. */

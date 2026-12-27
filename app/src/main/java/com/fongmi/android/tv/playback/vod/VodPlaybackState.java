@@ -59,6 +59,8 @@ public class VodPlaybackState {
     private String leftConfig;
     private VodPlayRequest pausedRetry;
     private String switchReason = "";
+    // The title as it was last drawn: what a page made anew has to show when the last answer is one that was of no use.
+    private Vod detail;
     private boolean pickedSource;
     // The line the user picked by hand, by name. It is retried in place and its failure is shown; the app
     // does not move on to another line or source from it (user 2026-11-28: picking a line and watching the
@@ -113,6 +115,7 @@ public class VodPlaybackState {
         leftConfig = null;
         pausedRetry = null;
         switchReason = "";
+        detail = null;
         pickedSource = false;
         pickedLine = null;
         retries.reset();
@@ -157,13 +160,16 @@ public class VodPlaybackState {
         for (int i = 0; card != null && i < sources.size(); i++) {
             if (sources.get(i) != card) continue;
             sources.set(i, marked);
+            // One that comes last (Bilibili) stood first only to be found again.
+            sources.sort(LastSources.ORDER);
             return true;
         }
         return false;
     }
 
-    /** The one just left: no way on from a source that did not open while there is any other. */
-    boolean isOffered(Vod item) { return item == offered; }
+    @Nullable
+    Vod getDetail() { return detail; }
+    void setDetail(@Nullable Vod value) { detail = value; }
 
     boolean isPickedSource() { return pickedSource; }
     void setPickedSource(boolean value) { pickedSource = value; }
@@ -263,18 +269,8 @@ public class VodPlaybackState {
     /** A configuration was loaded since the search began: under way then, it was cut short, and no later batch comes. */
     boolean isSearchOutdated() { return searchRevision != com.fongmi.android.tv.api.config.VodConfig.getDiscoveryRevision(); }
 
-    /** The first one, but the one just left only when there is no other. */
-    Vod getNextSource() {
-        return sources.get(nextSource());
-    }
-
-    // By its place: two cards are equal once their ids are, whatever their sources.
-    Vod takeNextSource() {
-        return sources.remove(nextSource());
-    }
-
-    private int nextSource() {
-        return sources.size() > 1 && isOffered(sources.get(0)) ? 1 : 0;
+    Vod removeFirstSource() {
+        return sources.remove(0);
     }
 
     boolean hasSources() {
