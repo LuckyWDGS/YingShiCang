@@ -2,7 +2,6 @@ package com.fongmi.android.tv.bean;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -30,20 +29,31 @@ public class SameNameTest {
 
     @Test
     public void aFilmIsOfTheOnlyDramaOfItsName() {
-        assertEquals(ONE, SameName.dramaOf(ONE, List.of(TWO), DRAMA));
-        assertEquals(ONE, SameName.dramaOf(FILM, List.of(FILM, ONE), DRAMA));
-        assertEquals("of which cannot be told", "", SameName.dramaOf(FILM, List.of(TWO, ONE), DRAMA));
-        assertNull(SameName.dramaOf(FILM, List.of(FILM), DRAMA));
+        assertEquals(List.of(ONE), SameName.dramasOf(ONE, List.of(TWO), DRAMA));
+        assertEquals(List.of(ONE), SameName.dramasOf(FILM, List.of(FILM, ONE), DRAMA));
+        assertEquals("one of each source", List.of(ONE, ELSEWHERE), SameName.dramasOf(FILM, List.of(ONE, ELSEWHERE), DRAMA));
+        assertEquals("of which cannot be told", List.of(""), SameName.dramasOf(FILM, List.of(TWO, ONE), DRAMA));
+        assertEquals(List.of(), SameName.dramasOf(FILM, List.of(FILM), DRAMA));
     }
 
     @Test
     public void whatIsWatchedGoesOnAnywhereButUnderAnotherIdOfItsSource() {
-        assertTrue(SameName.goesOn(null, ONE, DRAMA));
-        assertTrue(SameName.goesOn(ONE, ONE, DRAMA));
-        assertTrue(SameName.goesOn(ONE, FILM, DRAMA));
-        assertTrue(SameName.goesOn("", FILM, DRAMA));
-        assertTrue(SameName.goesOn(ONE, ELSEWHERE, DRAMA));
-        assertFalse(SameName.goesOn(ONE, TWO, DRAMA));
-        assertFalse("one of two, and not known which", SameName.goesOn("", TWO, DRAMA));
+        assertTrue(SameName.goesOn(List.of(), ONE, DRAMA));
+        assertTrue(SameName.goesOn(List.of(ONE), ONE, DRAMA));
+        assertTrue(SameName.goesOn(List.of(ONE), FILM, DRAMA));
+        assertTrue(SameName.goesOn(List.of(""), FILM, DRAMA));
+        assertTrue(SameName.goesOn(List.of(ONE), ELSEWHERE, DRAMA));
+        assertFalse(SameName.goesOn(List.of(ONE), TWO, DRAMA));
+        assertFalse("nor with another source in between", SameName.goesOn(List.of(ONE, ELSEWHERE), TWO, DRAMA));
+        assertFalse("one of two, and not known which", SameName.goesOn(List.of(""), TWO, DRAMA));
+    }
+
+    @Test
+    public void whatIsWatchedIsKnownForEverySourceItWentTo() {
+        assertEquals(List.of(ONE), SameName.with(List.of(), ONE, DRAMA));
+        assertEquals(List.of(ONE), SameName.with(List.of(ONE), ONE, DRAMA));
+        assertEquals(List.of(ONE, ELSEWHERE), SameName.with(List.of(ONE), ELSEWHERE, DRAMA));
+        assertEquals("another title", List.of(TWO), SameName.with(List.of(ONE, ELSEWHERE), TWO, DRAMA));
+        assertEquals(List.of(TWO), SameName.with(List.of(""), TWO, DRAMA));
     }
 }

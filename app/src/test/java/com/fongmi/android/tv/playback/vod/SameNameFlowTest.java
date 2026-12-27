@@ -59,6 +59,7 @@ public class SameNameFlowTest {
     private String id = ONE;
     private long now = 1_000_000_000_000L;
     private long position;
+    private long duration = EPISODE_MS;
     private VodPlaybackState state;
     private VodPlaybackController controller;
 
@@ -71,7 +72,7 @@ public class SameNameFlowTest {
             case "isSiteChangeable": case "hasPlaybackSession": return true;
             case "canTrackPlaybackProgress": return position > 0;
             case "getPlayerPosition": return position;
-            case "getPlayerDuration": return EPISODE_MS;
+            case "getPlayerDuration": return duration;
             case "prepareSource": key = ((Vod) args[0]).getSiteKey(); id = ((Vod) args[0]).getId(); return null;
             case "stopPlaybackForRefresh": position = 0; return null;
         }
@@ -177,11 +178,13 @@ public class SameNameFlowTest {
         controller.selectEpisode(state.getFlag().getEpisodes().get(episode - 1));
         play();
         position = at;
-        controller.onTimeChanged(now += 10_000, at, EPISODE_MS);
+        controller.onTimeChanged(now += 10_000, at, duration);
     }
 
     private void leave() throws Exception {
-        controller.saveHistory(true, now += 10_000, position, EPISODE_MS);
+        // As the page does: without a film there is no length to tell.
+        boolean plays = position > 0;
+        controller.saveHistory(true, now += 10_000, plays ? position : C.TIME_UNSET, plays ? duration : C.TIME_UNSET);
         controller.reset();
         position = 0;
         written();
@@ -215,6 +218,11 @@ public class SameNameFlowTest {
     /** What the history page shows: ai81=40 is the first one, left at its episode 40. */
     private String cards() {
         return String.join(" ", new Rows().find(1, 0).stream().map(row -> row.getSiteKey() + row.getVodId() + "=" + number(row)).sorted().toList());
+    }
+
+    private String settledCards() throws Exception {
+        written();
+        return cards();
     }
 
     private String at() {
@@ -283,8 +291,9 @@ public class SameNameFlowTest {
         watch(4, 8_000);
         goesOnWith("ai", TWO);
         assertEquals("4/8000", at());
+        watch(5, 7_000);
         leave();
-        assertEquals("ai81=40 ai93=4 m1=4", cards());
+        assertEquals("ai81=40 ai93=5", cards());
         open("ai", ONE);
         assertEquals("40/60000", at());
     }
@@ -450,6 +459,27 @@ public class SameNameFlowTest {
         assertEquals("not taken for the first one's", "ai81=4 m1=9", cards());
         open("ai", TWO);
         assertEquals(START, at());
+        table.get("ai@@@81@@@1").forget();
+        table.get("m@@@1@@@1").forget();
+        assertTrue("with the last card nothing of the name is known", table.isEmpty());
+    }
+
+    /** With both dramas known, another source's title still has one card when its source is changed. */
+    @Test
+    public void otherSourcesOfThatNameStillShareOneCard() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        leave();
+        open("ai", TWO);
+        watch(7, 1_000);
+        leave();
+        open("m", "1");
+        play();
+        watch(12, 1_000);
+        goesOnWith("n", "1");
+        watch(13, 1_000);
+        leave();
+        assertEquals("ai81=40 ai93=7 n1=13", cards());
     }
 
     private static History row(String site, String id, int episode, long time) {
@@ -485,6 +515,270 @@ public class SameNameFlowTest {
         assertEquals("ai81=42", cards());
         History.sync(1, List.of(row("ai", TWO, 7, 100)));
         assertEquals("ai81=42 ai93=7", cards());
+    }
+
+    /** The files of the next source are longer by a quarter of an hour: by their length they are no longer of one title. */
+    @Test
+    public void aLongerFileElsewhereIsStillTheSameTitle() throws Exception {
+        open("n", "1");
+        watch(7, 60_000);
+        goesOnWith("m", "1");
+        duration = 20 * 60_000;
+        watch(9, 50_000);
+        assertEquals("at once: the process can end", "m1=9", settledCards());
+        leave();
+        open("n", "1");
+        assertEquals("9/50000", at());
+        leave();
+        duration = EPISODE_MS;
+        open("ai", ONE);
+        assertEquals("9/50000", at());
+        watch(40, 60_000);
+        goesOnWith("n", "1");
+        duration = 20 * 60_000;
+        watch(45, 50_000);
+        leave();
+        assertEquals("n1=45", cards());
+    }
+
+    /** m does not play either: the place still comes from n, and it is n's card that goes. */
+    @Test
+    public void itIsTheSourceWatchedThatGivesWay() throws Exception {
+        open("n", "1");
+        watch(7, 60_000);
+        pick("m", "1");
+        opens();
+        pick("m", "2");
+        hasNothing();
+        goesOnWith("m", "3");
+        duration = 20 * 60_000;
+        watch(9, 50_000);
+        leave();
+        assertEquals("m3=9", cards());
+    }
+
+    @Test
+    public void anOlderRecordOfTheSourceTriedIsLeftAsItIs() throws Exception {
+        duration = 20 * 60_000;
+        open("m", "1");
+        play();
+        watch(3, 9_000);
+        leave();
+        duration = EPISODE_MS;
+        open("n", "1");
+        watch(7, 60_000);
+        leave();
+        assertEquals("m1=3 n1=7", cards());
+        open("n", "1");
+        play();
+        pick("m", "1");
+        opens();
+        assertEquals("7/60000", at());
+        leave();
+        assertEquals("it has not played", "m1=3 n1=7", cards());
+    }
+
+    /** Its address is refused and the detail asked anew, or the page is made anew: the place is in no row. */
+    @Test
+    public void whatCameAlongStaysUntilItPlays() throws Exception {
+        open("ai", TWO);
+        watch(7, 30_000);
+        leave();
+        open("ai", ONE);
+        watch(40, 60_000);
+        pick("m", "1");
+        opens();
+        opens();
+        assertEquals("40/60000", at());
+        controller.selectEpisode(state.getFlag().getEpisodes().get(41));
+        opens();
+        assertEquals("one pressed since", "42/" + C.TIME_UNSET, at());
+    }
+
+    @Test
+    public void withNothingToOpenItsOwnPlaceGoesAlong() throws Exception {
+        open("ai", TWO);
+        watch(7, 30_000);
+        goesOnWith("m", "1");
+        watch(9, 20_000);
+        leave();
+        open("ai", ONE);
+        watch(40, 60_000);
+        leave();
+        page("ai", ONE);
+        hasNothing();
+        found(title("ai", TWO, 0), title("m", "1", 0));
+        assertEquals("m", key);
+        opens();
+        assertEquals("not where the other one was left there", "40/60000", at());
+        play();
+        watch(41, 1_000);
+        leave();
+        assertEquals("ai81=40 ai93=7 m1=41", cards());
+        // The other source's card, whose source has it no more.
+        page("m", "1");
+        hasNothing();
+        found(title("n", "1", 0));
+        opens();
+        assertEquals("41/1000", at());
+        play();
+        watch(42, 1_000);
+        leave();
+        assertEquals("ai81=40 ai93=7 n1=42", cards());
+    }
+
+    @Test
+    public void withNothingToOpenAndNeverWatchedItStarts() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        goesOnWith("m", "1");
+        watch(45, 50_000);
+        leave();
+        page("ai", TWO);
+        hasNothing();
+        found(title("m", "1", 0));
+        opens();
+        assertEquals("m was watched for the first one", "1", number(state.getHistory()));
+        play();
+        watch(2, 1_000);
+        leave();
+        assertEquals("ai81=40 m1=2", cards());
+        page("ai", TWO);
+        hasNothing();
+        found(title("m", "1", 0));
+        opens();
+        assertEquals("and since then for this one", "2/1000", at());
+    }
+
+    /** Opened from the kept copy of its detail and left before it plays. */
+    @Test
+    public void whatNeverPlayedIsNotWrittenOverTheRowPutAside() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        goesOnWith("m", "1");
+        watch(41, 5_000);
+        leave();
+        open("ai", ONE);
+        controller.updateVod(title("ai", ONE, 60));
+        leave();
+        assertEquals("m1=41", cards());
+        open("ai", TWO);
+        watch(3, 9_000);
+        leave();
+        assertEquals("ai81=40 ai93=3 m1=41", cards());
+    }
+
+    /** Left without a word of the first one's card until the second had played. */
+    @Test
+    public void theFirstOnesCardIsBackAsSoonAsTheSecondIsKnown() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        goesOnWith("m", "1");
+        watch(41, 5_000);
+        leave();
+        page("ai", TWO);
+        hasNothing();
+        found(title("m", "1", 0));
+        assertEquals("ai81=40 m1=41", settledCards());
+    }
+
+    @Test
+    public void anotherTitleOfTheNameDeletedTakesNothingWithIt() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        goesOnWith("m", "1");
+        watch(41, 5_000);
+        leave();
+        table.put("n@@@9@@@1", film("n@@@9@@@1", 90 * 60_000));
+        table.get("n@@@9@@@1").forget();
+        assertEquals("m1=41", cards());
+        open("ai", TWO);
+        assertEquals(START, at());
+    }
+
+    private static History film(String key, long duration) {
+        History film = new History();
+        film.setKey(key);
+        film.setCid(1);
+        film.setVodName("QA");
+        film.setVodRemarks("第1集");
+        film.setPosition(5);
+        film.setDuration(duration);
+        film.setCreateTime(1);
+        return film;
+    }
+
+    /** With 45 on the other source and 40 episodes on the next, the place of before is not dug up. */
+    @Test
+    public void aRowPutAsideIsNoPlaceToGoOnFrom() throws Exception {
+        open("ai", ONE);
+        watch(3, 60_000);
+        goesOnWith("m", "1");
+        watch(60, 50_000);
+        leave();
+        page("n", "1");
+        controller.onDetailResult(new VodDetailResult(key, id, Result.vod(title(key, id, 40))));
+        assertEquals(C.TIME_UNSET, state.getHistory().getPosition());
+    }
+
+    @Test
+    public void theyAreInTheListForTheUserToPick() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        leave();
+        open("ai", TWO);
+        watch(7, 30_000);
+        goesOnWith("m", "1");
+        watch(9, 20_000);
+        leave();
+        open("m", "1");
+        play();
+        fails();
+        found(title("ai", ONE, 0), title("ai", TWO, 0));
+        controller.onSearchFinished();
+        assertEquals("none of them by itself", "m", key);
+        assertEquals(2, state.getSources().size());
+        controller.selectSource(state.getSources().get(1));
+        opens();
+        assertEquals("7/30000", at());
+    }
+
+    /** Two sources of 短剧漫剧: the second one goes on with the first one's title, not with its namesake. */
+    @Test
+    public void anotherSourceOfThoseInBetweenChangesNothing() throws Exception {
+        sites(new ArrayList<>(List.of(site("ai", "csp_AiDj"), site("aj", "csp_AiDjGuard"), site("m", "csp_M"))));
+        open("ai", TWO);
+        watch(7, 30_000);
+        leave();
+        open("ai", ONE);
+        watch(40, 60_000);
+        goesOnWith("aj", "5");
+        assertEquals("40/60000", at());
+        fails();
+        found(title("ai", TWO, 0), title("m", "1", 0));
+        assertEquals("m", key);
+        opens();
+        assertEquals("40/60000", at());
+        pick("ai", TWO);
+        opens();
+        assertEquals("7/30000", at());
+    }
+
+    /** Its source was taken out of the configuration: two of its titles are not made one by that. */
+    @Test
+    public void titlesOfASourceThatIsGoneAreNotDeleted() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        leave();
+        open("ai", TWO);
+        watch(7, 30_000);
+        leave();
+        sites(new ArrayList<>(List.of(site("m", "csp_M"))));
+        open("m", "1");
+        play();
+        watch(2, 1_000);
+        leave();
+        assertEquals("ai81=40 ai93=7 m1=2", cards());
     }
 
     /** A configuration being loaded anew, or another one in its place: nobody can tell which source is which. */
@@ -528,7 +822,7 @@ public class SameNameFlowTest {
         assertEquals("n1=7", cards());
         play();
         position = 31_000;
-        controller.onTimeChanged(now += 10_000, position, EPISODE_MS);
+        controller.onTimeChanged(now += 10_000, position, duration);
         leave();
         assertEquals("m1=7", cards());
     }

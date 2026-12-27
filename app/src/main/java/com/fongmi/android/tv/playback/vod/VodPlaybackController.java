@@ -905,8 +905,8 @@ public class VodPlaybackController {
         detailAt = -1;
         staleAsked = false;
         state.setCarry(carry());
-        state.setDrama(drama());
-        if (host.getHistoryKey().equals(state.getDrama())) historyPolicy.mark(state.getDrama(), getConfigId(), isOpened() ? state.getHistory().getVodName() : host.getVodName());
+        state.setDramas(dramas());
+        if (state.getDramas().contains(host.getHistoryKey())) historyPolicy.mark(host.getHistoryKey(), getConfigId(), isOpened() ? state.getHistory().getVodName() : host.getVodName());
         if (!autoFallback) leaveSource();
         state.setInPlace(true);
         state.setUnopened(false);
@@ -942,31 +942,38 @@ public class VodPlaybackController {
     private Carry carry() {
         if (state.getCarry() != null) return state.getCarry();
         History history = state.getHistory() != null ? state.getHistory() : lastHistory;
-        if (history == null || history.getVodRemarks() == null || history.getVodRemarks().isEmpty()) return null;
-        return new Carry(history.getKey(), history.getVodFlag(), history.getVodRemarks(), history.getPosition(), history.getDuration());
+        if (history == null) {
+            // Nothing opened here yet, and the episode it was opened for goes along by itself.
+            history = host.getVodMark().isEmpty() ? historyPolicy.leftWith(host.getHistoryKey(), getConfigId(), host.getVodName()) : null;
+            return history == null ? null : Carry.of(history);
+        }
+        return history.getVodRemarks().isEmpty() ? null : Carry.of(history);
     }
 
-    /** The 短剧 watched here: the one in hand, or the one another source goes on with. One picked that did not open is not it. */
-    private String drama() {
+    /** The 短剧 watched here: the one in hand, and those another source goes on with. One picked that did not open is not it. */
+    private List<String> dramas() {
         boolean inHand = state.hasFlags() || !state.isInPlace();
-        return inHand && historyPolicy.isDrama(getConfigId(), host.getVodKey()) ? host.getHistoryKey() : state.getDrama();
+        return inHand && isDrama(host.getVodKey()) ? SameName.with(state.getDramas(), host.getHistoryKey(), this::isDrama) : state.getDramas();
     }
 
-    private boolean goesOn(String watched, String key) {
-        return SameName.goesOn(watched, key, site -> historyPolicy.isDrama(getConfigId(), site));
+    private boolean isDrama(String site) {
+        return historyPolicy.isDrama(getConfigId(), site);
     }
 
     /** The source of the 短剧 watched here has another one of its name: no other source for it. */
     boolean isOtherDrama(Vod item) {
-        return !goesOn(drama(), item.getSiteKey() + AppDatabase.SYMBOL + item.getId() + AppDatabase.SYMBOL + getConfigId());
+        return !SameName.goesOn(dramas(), item.getSiteKey() + AppDatabase.SYMBOL + item.getId() + AppDatabase.SYMBOL + getConfigId(), this::isDrama);
     }
 
     // What goes along to the title in hand. To the other 短剧 of the name nothing does; kept until one opens, for the way back.
     private Carry carryHere() {
-        return goesOn(state.getDrama(), host.getHistoryKey()) ? state.getCarry() : null;
+        return SameName.goesOn(state.getDramas(), host.getHistoryKey(), this::isDrama) ? state.getCarry() : null;
     }
 
     private boolean applyCarry(History history) {
+        // The detail of a source that has not played is given again (asked anew, or for a page made anew): its place is in no row.
+        History held = state.getHistory();
+        if (state.getCarry() == null && held != null && held.isCarried() && held.equals(history)) state.setCarry(Carry.of(held).forAny());
         Carry value = carryHere();
         state.setCarry(null);
         if (value == null || value.key().equals(history.getKey())) return false;
@@ -975,6 +982,7 @@ public class VodPlaybackController {
         // Another source's file: the time counts only while it is the same episode (seamless resets it otherwise).
         history.setPosition(value.duration() > 0 ? value.position() : C.TIME_UNSET);
         history.setDuration(value.duration() > 0 ? value.duration() : C.TIME_UNSET);
+        history.carriedFrom(value.from());
         return true;
     }
 
@@ -1477,7 +1485,7 @@ public class VodPlaybackController {
         boolean again = seasons.takeLinked() && historyPolicy.isWatched(host.getHistoryKey(), getConfigId(), item);
         History history = historyPolicy.findOrCreate(host.getHistoryKey(), getConfigId(), host.getVodMark(), item);
         if (again) historyPolicy.startOver(history, item);
-        if (!state.isInPlace()) state.setDrama(historyPolicy.dramaOf(history));
+        if (!state.isInPlace()) state.setDramas(historyPolicy.dramasOf(history));
         carried = applyCarry(history);
         state.setHistory(history);
         lastHistory = history;
@@ -1532,7 +1540,7 @@ public class VodPlaybackController {
         int number = Util.getNumber(history.getVodRemarks());
         DiagnosticLog.write(App.get(), "vod_episode_missing", "number=" + number + " lines=" + state.getFlags().size() + " carried=" + carried);
         host.resetPlaybackForError("本片源没有第" + number + "集，正在查找其他片源");
-        state.setCarry(new Carry(history.getKey(), history.getVodFlag(), history.getVodRemarks(), history.getPosition(), history.getDuration()));
+        state.setCarry(Carry.of(history));
         if (origin == null) origin = new Origin(host.getVodKey(), host.getVodId(), host.getVodName(), host.getVodPic(), state.getCarry(), state.getDetailConfig());
         fallbackPolicy.episodeMissing();
     }

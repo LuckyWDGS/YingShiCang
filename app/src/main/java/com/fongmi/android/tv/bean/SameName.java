@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 /**
  * Histories of one name, by their keys. In 短剧漫剧 a name stands for as many titles as it has ids (user 2026-12-27: of the
@@ -32,16 +33,22 @@ public final class SameName {
         return false;
     }
 
-    /** The 短剧 a history is of: itself, or the only one of the name; empty when there are two, null when there is none. */
-    public static String dramaOf(String key, List<String> rows, Predicate<String> drama) {
-        if (drama.test(site(key))) return key;
-        if (isShared(key, rows, drama)) return "";
-        return rows.stream().filter(row -> drama.test(site(row))).findFirst().orElse(null);
+    /** The 短剧 a history is of: itself, or those of its name, one for each such source. An empty key: of two, and not known of which. */
+    public static List<String> dramasOf(String key, List<String> rows, Predicate<String> drama) {
+        if (drama.test(site(key))) return List.of(key);
+        if (isShared(key, rows, drama)) return List.of("");
+        return rows.stream().filter(row -> drama.test(site(row))).distinct().toList();
     }
 
-    /** Whether what is watched as this 短剧 goes on under that key: anywhere but under another id of its own source. */
-    public static boolean goesOn(String watched, String key, Predicate<String> drama) {
-        if (watched == null || watched.equals(key) || !drama.test(site(key))) return true;
-        return !watched.isEmpty() && !site(watched).equals(site(key));
+    /** Whether what is watched as these 短剧 goes on under that key: anywhere but under another id of one of their sources. */
+    public static boolean goesOn(List<String> watched, String key, Predicate<String> drama) {
+        if (watched.contains(key) || !drama.test(site(key))) return true;
+        return watched.stream().noneMatch(item -> item.isEmpty() || site(item).equals(site(key)));
+    }
+
+    /** What is watched, now also as the 短剧 of that key; or as that one alone, when it does not go on there. */
+    public static List<String> with(List<String> watched, String key, Predicate<String> drama) {
+        if (!goesOn(watched, key, drama)) return List.of(key);
+        return watched.contains(key) ? watched : Stream.concat(watched.stream(), Stream.of(key)).toList();
     }
 }

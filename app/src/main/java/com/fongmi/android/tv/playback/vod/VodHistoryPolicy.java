@@ -13,6 +13,8 @@ import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.utils.Task;
 
+import java.util.List;
+
 public class VodHistoryPolicy {
 
     // The line to keep as the saved one while playback only passes through another for an episode
@@ -77,14 +79,19 @@ public class VodHistoryPolicy {
         return History.isDrama(cid, site);
     }
 
-    /** The 短剧 a title opened by its card goes on with (SameName.dramaOf). */
-    public String dramaOf(History history) {
-        return SameName.dramaOf(history.getKey(), History.findByName(history.getCid(), history.getVodName()).stream().map(History::getKey).toList(), site -> isDrama(history.getCid(), site));
+    /** The 短剧 a title opened by its card goes on with (SameName.dramasOf). */
+    public List<String> dramasOf(History history) {
+        return SameName.dramasOf(history.getKey(), History.findByName(history.getCid(), history.getVodName()).stream().map(History::getKey).toList(), site -> isDrama(history.getCid(), site));
     }
 
     /** A 短剧 is left for another source. Without a row of its own that one's history would pass for the other of its name. */
     public void mark(String key, int cid, String name) {
         if (!Setting.isIncognito()) History.mark(cid, key, name);
+    }
+
+    /** The place a title is left at that had nothing to open; null: the next source finds it by the name. */
+    public History leftWith(String key, int cid, String name) {
+        return History.leftWith(cid, key, name);
     }
 
     private History create(String key, int cid, Vod item) {
@@ -103,10 +110,12 @@ public class VodHistoryPolicy {
     public void save(History history, boolean exit) {
         if (history == null || !history.canSave() || Setting.isIncognito()) return;
         History copy = copyForSave(history);
+        // Not a place only brought along to a source that has not played: it took the title's card away with it, and
+        // showed none itself, or this one's of an earlier time (2026-12-27, found in review).
+        boolean played = copy.getCreateTime() > 0;
+        if (played) history.arrived();
         Task.executeSerial(() -> {
-            // Not a place only carried along to a source that has not played: it took the title's card away with it, and
-            // showed none itself (2026-12-27, found in review).
-            if (copy.getCreateTime() > 0) copy.merge().save();
+            if (played) copy.merge().save();
             if (exit) RefreshEvent.history();
         });
     }
@@ -129,7 +138,8 @@ public class VodHistoryPolicy {
     }
 
     public void saveCurrent(History history) {
-        if (history == null || Setting.isIncognito()) return;
+        // Never played, it is no history yet: it was written over the row a 短剧 had been put aside with.
+        if (history == null || history.getCreateTime() <= 0 || Setting.isIncognito()) return;
         History copy = copyForSave(history);
         Task.executeSerial(copy::save);
     }
@@ -146,7 +156,10 @@ public class VodHistoryPolicy {
 
     public void updateProgress(History history, long time, long position, long duration) {
         applyProgress(history, time, position, duration);
-        if (history != null && history.canSave() && history.canScheduleSave()) saveCurrent(history);
+        if (history == null || !history.canSave()) return;
+        // At once and not when the title is left: the process can end before that, with both sources' cards there.
+        if (history.isArriving()) save(history);
+        else if (history.canScheduleSave()) saveCurrent(history);
     }
 
     private void applyProgress(History history, long time, long position, long duration) {

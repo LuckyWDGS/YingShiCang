@@ -49,8 +49,8 @@ public class VodPlaybackState {
     // What a change of source leaves behind. Here and not with the page: made anew (another font size) it closed over a
     // source that did not open, or waited for a retry that nobody made any more (2026-12-27, found in review).
     private Carry carry;
-    // The 短剧 that another source goes on with, by its history's key; empty when there are two of the name, null for none.
-    private String drama;
+    // The 短剧 that another source goes on with, by their histories' keys, one of each source of those (SameName.dramasOf).
+    private List<String> dramas = List.of();
     private boolean inPlace;
     private boolean unopened;
     private Vod left;
@@ -72,10 +72,17 @@ public class VodPlaybackState {
     // a short stall used to switch lines at once (user 2026-10-31).
     private final VodRetryBudget retries = new VodRetryBudget();
 
-    /** The episode being watched when the source was changed, and the history it came from (key; empty: for any). */
-    record Carry(String key, String flag, String remarks, long position, long duration) {
+    /**
+     * The episode being watched when the source was changed, and the history it came from (key; empty: for any). from: the
+     * one of the source it was really watched on, which can lie several back.
+     */
+    record Carry(String key, String from, String flag, String remarks, long position, long duration) {
+        static Carry of(History history) {
+            return new Carry(history.getKey(), history.placeKey(), history.getVodFlag(), history.getVodRemarks(), history.getPosition(), history.getDuration());
+        }
+
         Carry forAny() {
-            return new Carry("", flag, remarks, position, duration);
+            return new Carry("", from, flag, remarks, position, duration);
         }
     }
 
@@ -112,7 +119,7 @@ public class VodPlaybackState {
         fallbackSearchStarted = false;
         searchFinished = false;
         carry = null;
-        drama = null;
+        dramas = List.of();
         inPlace = unopened = false;
         left = leftPlain = offered = marked = null;
         leftConfig = null;
@@ -127,9 +134,8 @@ public class VodPlaybackState {
     Carry getCarry() { return carry; }
     void setCarry(@Nullable Carry value) { carry = value; }
 
-    @Nullable
-    String getDrama() { return drama; }
-    void setDrama(@Nullable String value) { drama = value; }
+    List<String> getDramas() { return dramas; }
+    void setDramas(List<String> value) { dramas = value; }
 
     /** The page has shown the title from another source before the one in hand. */
     boolean isInPlace() { return inPlace; }
@@ -275,6 +281,10 @@ public class VodPlaybackState {
 
     /** A configuration was loaded since the search began: under way then, it was cut short, and no later batch comes. */
     boolean isSearchOutdated() { return searchRevision != com.fongmi.android.tv.api.config.VodConfig.getDiscoveryRevision(); }
+
+    void removeSource(Vod item) {
+        sources.removeIf(source -> source == item);
+    }
 
     Vod removeFirstSource() {
         return sources.remove(0);
