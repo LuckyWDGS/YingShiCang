@@ -524,10 +524,13 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
     private void askClearHistory() {
         // That of the cards on screen: a configuration that is just being loaded is not it.
         int cid = mAdapter.size() > 1 && mAdapter.get(1) instanceof History item ? item.getCid() : VodConfig.getCid();
-        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("清空全部观看历史？")
+        android.widget.Button cancel = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("清空全部观看历史？")
                 .setMessage("当前配置的观看记录和进度都会删除，不能撤回。只删一部的话，选中它按确认键。")
                 .setNegativeButton("取消", null).setPositiveButton("清空", (d, w) -> clearHistory(cid))
-                .show().getButton(android.app.AlertDialog.BUTTON_NEGATIVE).requestFocus();
+                .show().getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
+        // Opened by a finger's long press, the remote's next key has to find it (as in RestoreDialog).
+        cancel.setFocusableInTouchMode(true);
+        cancel.requestFocus();
     }
 
     private void clearHistory(int cid) {
