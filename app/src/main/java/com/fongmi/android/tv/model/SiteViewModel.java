@@ -39,7 +39,7 @@ public class SiteViewModel extends ViewModel {
     private final MutableLiveData<String> searchStatus = new MutableLiveData<>();
     private int searchGeneration;
     private int configWait;
-    private int pageRequest;
+    private final PageRequest pageRequest = new PageRequest(VodConfig::getDiscoveryRevision);
     private java.util.concurrent.CompletableFuture<Void> configWaiting;
 
     public LiveData<String> getSearchStatus() { return searchStatus; }
@@ -167,14 +167,30 @@ public class SiteViewModel extends ViewModel {
 
     /** The answer to a request that another has taken the place of is dropped, also when it was on its way here already: a list would show both. */
     private void page(Callable<Result> callable) {
-        int request = ++pageRequest;
+        int request = pageRequest.ask();
         Consumer<Result> deliver = value -> App.post(() -> {
-            if (request == pageRequest) result.setValue(value);
+            if (pageRequest.answered(request, value)) result.setValue(value);
         });
         tasks.execute(TaskType.RESULT, Constant.TIMEOUT_VOD, callable, deliver, error -> {
             error.printStackTrace();
             deliver.accept(NO_ANSWER);
         });
+    }
+
+    /** Whether a result handed over is the answer to what was asked last, of the configuration in use (PageRequest). */
+    public boolean isCurrentPage(Result value) {
+        return pageRequest.isCurrent(value);
+    }
+
+    /** Whether the answer to what was asked last is still to come. */
+    public boolean isPageOpen() {
+        return pageRequest.isOpen();
+    }
+
+    /** Ends what homeContent(key), categoryContent and action have at the source. */
+    public void cancelPage() {
+        pageRequest.cancel();
+        tasks.cancelAll();
     }
 
     public void action(String key, String act) {
