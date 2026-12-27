@@ -775,8 +775,10 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     @Override
-    public void finishVod() {
+    public void finishVod(String reason) {
         finish();
+        // After it: the page in front is the one behind this from here on.
+        Notify.showBehind(reason);
     }
 
     private void checkId() {

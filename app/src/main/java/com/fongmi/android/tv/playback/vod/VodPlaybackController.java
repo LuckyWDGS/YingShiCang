@@ -41,6 +41,9 @@ public class VodPlaybackController {
     // 第20集 failed and the next source started at 第1集).
     private Carry carry;
     private boolean pickedSource;
+    // The page has shown the title from another source before the one in hand, and the one a pick left last.
+    private boolean inPlace;
+    private Vod left;
     // The line the user picked by hand, by name. It is retried in place and its failure is shown; the app
     // does not move on to another line or source from it (user 2026-11-28: picking a line and watching the
     // app go through the others was the worst part). Kept until another line, another source or another title.
@@ -131,6 +134,8 @@ public class VodPlaybackController {
         origin = null;
         settling = null;
         carried = false;
+        inPlace = false;
+        left = null;
         pickedSource = false;
         pickedLine = null;
         shownFailure = null;
@@ -160,7 +165,7 @@ public class VodPlaybackController {
 
     public void checkId() {
         String id = resolveVodId();
-        if (id.isEmpty() || id.startsWith(SEARCH_PREFIX)) detailEmpty(false);
+        if (isNoTitle(id)) detailEmpty("", false);
         else if (!state.isDetailRequested(host.getVodKey(), id)) requestDetail();
     }
 
@@ -257,8 +262,9 @@ public class VodPlaybackController {
             return;
         }
         if (!usable && seasons.isLinked()) seasonUnopened();
-        else if (!usable) detailEmpty(result.hasMsg());
-        else {
+        else if (!usable) {
+            if (detailEmpty(result.getMsg(), false)) return;
+        } else {
             detailAt = clock.getAsLong();
             detailLoaded(result.getVod());
         }
@@ -340,8 +346,7 @@ public class VodPlaybackController {
         // With its lines on screen the page waits for this detail only if an address does. What plays goes on.
         if (isAddressAwaited()) sayConfigReplaced();
         else if (!state.hasFlags()) {
-            detailEmpty(true);
-            host.showDetailMessage(CONFIG_REPLACED);
+            if (!detailEmpty(CONFIG_REPLACED, true)) host.showDetailMessage(CONFIG_REPLACED);
         }
     }
 
@@ -889,6 +894,8 @@ public class VodPlaybackController {
         detailAt = -1;
         staleAsked = false;
         carry = carry();
+        if (!autoFallback) leaveSource();
+        inPlace = true;
         pickedSource = !autoFallback;
         state.setSelectFirstSource(false);
         state.setAutoFallback(autoFallback);
@@ -1219,12 +1226,15 @@ public class VodPlaybackController {
         if (state.getHistory() != null) state.getHistory().setRevPlay(revPlay);
     }
 
-    private void detailEmpty(boolean shouldFinish) {
+    /** said: the source's words, or the app's own (ours), which stand as they are. Returns whether the user has been told. */
+    private boolean detailEmpty(String said, boolean ours) {
         settling = null;
         // A source tried in place of a failed one that has nothing either is no reason to close the page: the next one is tried.
-        if (!state.isAutoFallback() && (shouldFinish || host.isFromCollect())) {
-            host.finishVod();
-            return;
+        if (!state.isAutoFallback() && (!said.isEmpty() || host.isFromCollect())) {
+            boolean gone = isNoTitle(host.getVodId()) || ResourceHealth.isFiltered(state.getResourceRevision(), host.getVodKey(), host.getVodId());
+            if (inPlace) sourceUnopened(said, ours, gone);
+            else host.finishVod(ours ? said : VodOpenFailure.leaving(host.getVodName(), said, gone, host.isFromCollect()));
+            return true;
         }
         String name = host.getVodName();
         if (name.isEmpty()) {
@@ -1234,6 +1244,44 @@ public class VodPlaybackController {
             host.onDetailFallbackScheduled();
             fallbackPolicy.emptyDetail();
         }
+        return false;
+    }
+
+    /**
+     * A source picked for the title in hand has nothing to play, or the first one on the way back to it. The page closed
+     * and took the title with it that the user had been watching (found in review, 2026-12-27). It stays, with the other
+     * sources and the one that was left among them; nothing else is tried by itself, as with a line picked by hand.
+     */
+    private void sourceUnopened(String said, boolean ours, boolean gone) {
+        List<Vod> sources = state.getSources();
+        String site = VodConfig.get().getSite(host.getVodKey()).getName();
+        if (gone) sources.removeIf(item -> isInHand(item));
+        if (left != null && !ours && !isInHand(left) && sources.stream().noneMatch(item -> item.getSiteKey().equals(left.getSiteKey()) && item.getId().equals(left.getId()))) sources.add(0, left);
+        boolean others = sources.stream().anyMatch(item -> !isInHand(item));
+        DiagnosticLog.write(App.get(), "vod_source_unopened", "gone=" + gone + " left=" + (left != null) + " sources=" + sources.size());
+        host.renderFlags(Collections.emptyList());
+        host.renderEpisodes(Collections.emptyList());
+        host.renderSources(sources);
+        host.resetPlaybackForError(ours ? said : VodOpenFailure.staying(site, said, gone, others));
+    }
+
+    private static boolean isNoTitle(String id) {
+        return id.isEmpty() || id.startsWith(SEARCH_PREFIX);
+    }
+
+    private boolean isInHand(Vod item) {
+        return item.getSiteKey().equals(host.getVodKey()) && item.getId().equals(host.getVodId());
+    }
+
+    /** The title as this source has it, to be found among the others when the next one does not open. */
+    private void leaveSource() {
+        if (!state.hasFlags() || SiteApi.PUSH.equals(host.getVodKey())) return;
+        left = new Vod();
+        left.setId(host.getVodId());
+        left.setName(host.getVodName());
+        left.setPic(host.getVodPic());
+        left.setSite(com.fongmi.android.tv.bean.Site.get(host.getVodKey(), VodConfig.get().getSite(host.getVodKey()).getName()));
+        left.setRemarks("刚才的片源");
     }
 
     private void detailLoaded(Vod item) {

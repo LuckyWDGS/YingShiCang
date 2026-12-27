@@ -56,6 +56,7 @@ public class VodLineFlowTest {
     // A film started on this page and not stopped since, failed or not (player().hasPlaySpec()).
     private boolean session;
     private int finished;
+    private final List<String> reasons = new ArrayList<>();
     private boolean fromCollect;
     private String pickedYear = "";
     // The configuration's address, whether it is there, and what waits for it: one at a time, as SiteViewModel.awaitConfig has it.
@@ -947,8 +948,8 @@ public class VodLineFlowTest {
         openCached(line("线路A", 18));
         pickSource("qc");
         openFailing();
-        assertEquals("qb's copy is no word of qc", 1, finished);
-        assertTrue(requests.isEmpty());
+        assertEquals("the page the title was watched on stays", 0, finished);
+        assertTrue("qb's copy is no word of qc", requests.isEmpty());
     }
 
     /** The first source has said itself that it lacks the episode: back there the copy, of just now, plays at once. */
@@ -1704,6 +1705,38 @@ public class VodLineFlowTest {
         assertEquals("2021", state.getYear());
     }
 
+    /** The title being watched went with the page when the source picked for it had nothing. */
+    @Test
+    public void aSourcePickedByHandThatDoesNotOpenLeavesThePageAndTheWayBack() {
+        for (boolean collect : new boolean[]{false, true}) {
+            fromCollect = collect;
+            saved("线路一", "第5集");
+            open(line("线路一", 12));
+            String first = key;
+            pickSource("qb");
+            openFailing();
+            assertEquals(0, finished);
+            assertTrue(errors.toString(), errors.get(errors.size() - 1).contains("打不开"));
+            assertEquals("the one that was left can be picked", first, state.getSources().get(0).getSiteKey());
+            assertFalse(state.isAutoFallback());
+            int asked = requests.size();
+            controller.selectSource(state.getSources().get(0));
+            open(line("线路一", 12));
+            assertEquals("on the episode that was watched", "线路一/5", last().getId());
+            assertEquals(asked + 1, requests.size());
+            controller.reset();
+            key = first;
+        }
+    }
+
+    @Test
+    public void aTitleThatDoesNotOpenClosesItsPageWithTheReason() {
+        openFailing();
+        assertEquals(1, finished);
+        assertTrue(reasons.toString(), reasons.get(0).startsWith("《QA》打不开："));
+        assertTrue("said once, behind the page", notices.isEmpty());
+    }
+
     @Test
     public void aTitleOpenedFromTheSearchThatHasNothingStillClosesThePage() {
         fromCollect = true;
@@ -2051,7 +2084,7 @@ public class VodLineFlowTest {
         configReplaced();
         open(line("线路一", 24));
         assertEquals(1, finished);
-        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), notices);
+        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), reasons);
         assertEquals("nothing of it is taken up", 0, details);
         assertTrue(requests.isEmpty());
         assertFalse(state.hasFlags());
@@ -2172,8 +2205,8 @@ public class VodLineFlowTest {
         pickSource("another");
         configLoads("配置三");
         open(line("线路B", 24));
-        assertEquals(1, finished);
-        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), notices);
+        assertEquals("the page the title was watched on stays with the words", 0, finished);
+        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED, VodPlaybackController.CONFIG_REPLACED), errors);
     }
 
     /** A plugin or a phone has the detail refreshed (/action?do=refresh&type=detail) while the page waits for an address. */
@@ -2709,6 +2742,6 @@ public class VodLineFlowTest {
         @Override public void showSwitchSource(Vod item) {}
         @Override public void showNoNext(boolean reversed) {}
         @Override public void showNoPrev(boolean reversed) {}
-        @Override public void finishVod() { finished++; }
+        @Override public void finishVod(String reason) { finished++; reasons.add(reason); }
     }
 }

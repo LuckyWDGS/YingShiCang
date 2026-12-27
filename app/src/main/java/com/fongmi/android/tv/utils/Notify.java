@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -35,6 +36,9 @@ public class Notify {
     public static final String DEFAULT = "default";
     public static final int ID = 9527;
     private static final long NOTICE_MS = 3500;
+    // A reason to be read on a page the user did not expect to see, and how long one waits for that page.
+    private static final long REASON_MS = 6000;
+    private static final long BEHIND_WITHIN_MS = 10_000;
     private static volatile boolean droppedLogged;
     private final Runnable mHide = this::hideNotice;
     private AlertDialog mDialog;
@@ -86,7 +90,19 @@ public class Notify {
             }
             return;
         }
-        get().makeText(text);
+        get().makeText(text, NOTICE_MS);
+    }
+
+    /**
+     * What a page that closes has to say: on the page behind it, once that is in front. Said while the page still closes
+     * it could only be a system toast, gone after a moment. With the app left meanwhile it is not said at all. Main thread.
+     */
+    public static void showBehind(String text) {
+        if (TextUtils.isEmpty(text)) return;
+        long until = SystemClock.elapsedRealtime() + BEHIND_WITHIN_MS;
+        App.whenInFront(page -> {
+            if (SystemClock.elapsedRealtime() <= until) get().makeText(text, REASON_MS);
+        });
     }
 
     /**
@@ -95,7 +111,7 @@ public class Notify {
      */
     public static boolean offer(String text) {
         Notify notify = get();
-        if (notify.mNotice != null || !notify.showNotice(App.activity(), text)) return false;
+        if (notify.mNotice != null || !notify.showNotice(App.activity(), text, NOTICE_MS)) return false;
         notify.mOffered = notify.mNotice;
         return true;
     }
@@ -124,15 +140,15 @@ public class Notify {
         mDialog.show();
     }
 
-    private void makeText(String text) {
+    private void makeText(String text, long ms) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            App.post(() -> makeText(text));
+            App.post(() -> makeText(text, ms));
             return;
         }
         if (mToast != null) mToast.cancel();
         mToast = null;
         hideNotice();
-        if (showNotice(App.activity(), text)) return;
+        if (showNotice(App.activity(), text, ms)) return;
         mToast = Toast.makeText(App.get(), text, Toast.LENGTH_LONG);
         mToast.show();
     }
@@ -142,7 +158,7 @@ public class Notify {
      * mid-screen, so a foreground activity shows the message in its own untouchable window at the
      * bottom centre, above any dialog already open.
      */
-    private boolean showNotice(Activity activity, String text) {
+    private boolean showNotice(Activity activity, String text, long ms) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return fallback("no_activity");
         // Only once the activity window is attached; its WindowManager then supplies the activity token.
         if (activity.getWindow().getDecorView().getWindowToken() == null) return fallback("no_window");
@@ -170,7 +186,7 @@ public class Notify {
         }
         mNotice = view;
         mNoticeManager = activity.getWindowManager();
-        view.postDelayed(mHide, NOTICE_MS);
+        view.postDelayed(mHide, ms);
         if (activity instanceof LifecycleOwner owner) {
             mNoticeOwner = owner.getLifecycle();
             mNoticeOwner.addObserver(mHostObserver);

@@ -146,7 +146,8 @@ public interface VodPlaybackHost {
 
     void showNoPrev(boolean reversed);
 
-    void finishVod();
+    /** The page closes, with nothing to show. reason: to be said on the page behind it. */
+    void finishVod(String reason);
 
     /** Whether the source of this title lists every season as a title of its own, and the page links them (短剧漫剧 on the TV). */
     default boolean linksSeasons() {
