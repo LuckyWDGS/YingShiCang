@@ -31,9 +31,16 @@ public final class DanmakuMatch {
     private static final Pattern EPISODE = Pattern.compile("第\\s*([0-9]{1,4}|[零〇一二两三四五六七八九十百]{1,6})\\s*[集话話期回]"
             + "|(?i)(?<![a-z])(?:episode|ep?)\\s*0*([0-9]{1,4})(?![0-9])|([0-9]{1,4})\\s*[集话話]");
     private static final Pattern BARE_NUMBER = Pattern.compile("[0-9]{1,4}");
-    /** 更新至12集, 全40集: how many there are, not which one this is. */
-    private static final Pattern TOTAL = Pattern.compile("(?:更新?至|全|共)\\s*第?\\s*[0-9]{1,4}\\s*[集期话話回]|[0-9]{1,4}\\s*[集期话話回]全");
+    /** 更新至12集, 全40集, (80集) 第5集: how many there are, not which one this is. */
+    private static final Pattern TOTAL = Pattern.compile("(?:更新?至|全|共)\\s*第?\\s*[0-9]{1,4}\\s*[集期话話回]|(?<!加)更新?\\s*[0-9]{1,4}(?:\\s*[集期话回]|$)|[0-9]{1,4}\\s*[集期话話回]全"
+            + "|[(\\[【]\\s*(?:[0-9]{1,4}\\s*[-~至到]\\s*)?[0-9]{1,4}\\s*集\\s*[)\\]】](?=.*第)");
+    /** Between two episodes, and neither of them. */
+    private static final Pattern FRACTION = Pattern.compile("第\\s*0*([0-9]{1,3}\\.[0-9])\\s*[集期话回]|^[(\\[【\\s]*0*([0-9]{1,3}\\.5)[)\\]】\\s]*$");
+    /** 第3-4集: two in one file, which begins as the first of them does. 05-24期 is a day. */
+    private static final Pattern RANGE = Pattern.compile("(?<![0-9a-zA-Z./-])(?:第\\s*|(?=[0-9\\s~—–至到-]+[集话]))([0-9]{1,4})\\s*集?\\s*[-~—–至到]\\s*第?\\s*([0-9]{1,4})\\s*[集期话回]");
     private static final Pattern DATE = Pattern.compile("(?<![0-9])(20[0-9]{2})(?:([01][0-9])([0-3][0-9])|\\s*[-./年]\\s*([0-9]{1,2})\\s*[-./月]\\s*([0-9]{1,2}))(?![0-9])");
+    /** 5月24日, 05-24期: neither episode 5 nor 24, and without its year no day to compare. */
+    private static final Pattern DAY = Pattern.compile("(?<![0-9])(?:[0-9]|1[0-2]|0[1-9])\\s*月\\s*[0-9]{1,2}|(?<![0-9a-zA-Z.-])(?:0[1-9]|1[0-2])[-.](?:0[1-9]|[12][0-9]|3[01])\\s*(?:期|$)");
     private static final Pattern YEAR = Pattern.compile("(?<![0-9])((?:19|20)[0-9]{2})(?![0-9])");
     /** Only a season that is named: the number a title ends with (战狼2, 24小时, 1917) can be anything. */
     private static final Pattern SEASON = Pattern.compile("第\\s*([0-9]{1,2}|[一二三四五六七八九十]{1,3})\\s*(?:季(?!度)|部(?![分队门落]))"
@@ -41,39 +48,43 @@ public final class DanmakuMatch {
     private static final Pattern ROMAN = Pattern.compile("(?<=[" + HAN + "])\\s?(III|II|IV)(?![A-Za-z])");
 
     /** Never a main episode: 番外1 is not episode 1. */
-    private static final String EXTRAS = "加更|纯享|预告|花絮|彩蛋|特辑|番外|先导|幕后|抢先看|精编|精华|速看|解说|直拍|衍生|特别篇|特别节目|特典|reaction|special|ova|oad|sp";
+    private static final String EXTRAS = "加更|纯享|预告|花絮|彩蛋|特辑|番外|先导|幕后|抢先看|精编|精华|速看|解说|直拍|衍生|特别篇|特别节目|特典|片花|片段|未播|陪看|超前营业|会员(?=版)|总集|reaction|special|ova|oad|sp|pv|cm|menu|nc(?:op|ed)|plus";
     private static final String EXTRA_TAIL = "(?:版|片|篇|集|期)?";
     /** 上, 上集, 上半场. */
     private static final String PART_TAIL = "(?:集|部|篇|半[场部]?)?", PART = "[上中下]" + PART_TAIL;
     /** Only where a name ends: 第5集 彩蛋大王来了 is an episode's own title. */
     private static final Pattern EXTRA_END = Pattern.compile("(?i)(?<![a-z])(" + EXTRAS + ")" + EXTRA_TAIL + "\\s*[(\\[【]?(?:" + PART + ")?[)\\]】]?[\\s:·_-]*$");
     private static final Pattern EXTRA_NUMBER = Pattern.compile("(?i)(?<![a-z])(" + EXTRAS + ")" + EXTRA_TAIL + "\\s*0*([0-9]{1,3})(?![0-9])");
-    private static final Pattern EXTRA_BEHIND = Pattern.compile("(?i)^\\s*[(\\[【·:_-]?\\s*(?:" + PART + "[)\\]】]?\\s*)?(" + EXTRAS + ")" + EXTRA_TAIL + "\\s*[(\\[【]?(?:" + PART + ")?[)\\]】]?\\s*$");
+    private static final Pattern EXTRA_BEHIND = Pattern.compile("(?i)^\\s*[(\\[【·:_-]?\\s*(?:" + PART + "[)\\]】]?\\s*)?(" + EXTRAS + ")" + EXTRA_TAIL + "(?:(?:" + EXTRAS + ")" + EXTRA_TAIL + ")?\\s*[(\\[【]?(?:" + PART + ")?[)\\]】]?\\s*$");
     /** 第3期 下一站 is no second half: what follows 上/中/下 must not go on in Chinese. */
     private static final Pattern PART_BEHIND = Pattern.compile("(?i)^\\s*[(\\[【·:_-]?\\s*([上中下])" + PART_TAIL + "(?=$|[^" + HAN + "]|" + EXTRAS + ")");
     /** A title that is nothing else is no half: there is a film called 下半场. */
     private static final Pattern PART_ALONE = Pattern.compile(PART);
+    /** 赤壁(下)(2009). */
+    private static final Pattern PART_NOTE = Pattern.compile("[(\\[【]\\s*([上中下])" + PART_TAIL + "\\s*[)\\]】]");
     private static final Pattern PART_END = Pattern.compile("(?i)(?:^|[^" + HAN + "]|" + EXTRAS + ")([上中下])" + PART_TAIL + "\\s*[)\\]】]?\\s*$");
 
     private static final String MEDIA = "\\.(?:mp4|mkv|avi|ts|m2ts|rmvb|rm|flv|mov|wmv|iso|m4v|mpe?g|webm|3gp|vob|m3u8|mpd|strm|mp3|m4a|flac)\\s*$";
+    private static final Pattern MEDIA_END = Pattern.compile("(?i)" + MEDIA);
     /** What stands in a drive file's name beside the episode: sizes, resolutions, codecs, sound, years. */
     private static final Pattern NOISE = Pattern.compile("(?i)\\[(?![0-9]{1,3}\\])[^\\]]*\\]|\\((?![0-9]{1,3}\\))[^)]*\\)|【(?![0-9]{1,3}】)[^】]*】"
             + "|" + MEDIA + "|[0-9]{3,4}\\s*[x×]\\s*[0-9]{3,4}|(?:hd|bd|ts|tc|web)?-?[0-9]{3,4}[pi](?![a-z])"
             + "|(?:hd|bd|ts|tc)-?[0-9]{3,4}(?![0-9])|(?<![0-9])[248]k(?![a-z])|[hx]\\.?26[456]|hdr\\s*10\\+?|[0-9]{1,2}\\s*bit|[0-9]{2,3}\\s*(?:fps|帧)"
-            + "|(?:ddp?|e?ac|aac|dts|truehd|atmos)\\s*-?\\s*[0-9](?:\\.[0-9])?|(?<![0-9])[257]\\.1(?![0-9])|[0-9]+(?:\\.[0-9]+)?\\s*[tgm]b?(?![a-z])|(?<![0-9])(?:19|20)[0-9]{2}(?![0-9])");
+            + "|(?:ddp?|e?ac|aac|dts|truehd|atmos)\\s*-?\\s*[0-9](?:\\.[0-9])?|(?<![0-9])[257]\\.1(?![0-9]|\\s*[tgm]b?(?![a-z]))|[0-9]+(?:\\.[0-9]+)?\\s*[tgm]b?(?![a-z])|(?<![0-9])(?:19|20)[0-9]{2}(?![0-9])");
     private static final Pattern NOTE = Pattern.compile("[\\[(【](?![0-9]{1,3}[\\])】])([^\\])】]*)[\\])】]");
     private static final Pattern LETTER = Pattern.compile("\\p{L}");
     private static final Pattern DIGIT = Pattern.compile("[0-9]");
     private static final Pattern DIGITS = Pattern.compile("(?<![0-9])[0-9]{1,4}(?![0-9])");
-    private static final Pattern NUMBER_END = Pattern.compile("[\\s_.\\-\\[(【]0*([0-9]{1,3})\\s*[)\\]】]?\\s*$");
+    /** 某剧 05(腾讯), or behind the platform and before its own title: 某剧 - 【bilibili】 5 死者的幻影. */
+    private static final Pattern NUMBER_END = Pattern.compile("[\\s_.\\-\\[(【]0*([0-9]{1,3})\\s*[)\\]】]?\\s*(?:[(\\[【][^)\\]】0-9]*[)\\]】]\\s*)?$|(?<=】)\\s*0*([0-9]{1,3})[\\s_.、-]+[^0-9\\s].*$");
 
     private static final Pattern TITLE_MARKS = Pattern.compile("[《》「」『』]");
     private static final Pattern LEADING_NOTE = Pattern.compile("^\\s*(?:\\[[^\\]]*\\]|【[^】]*】|\\([^)]*\\))\\s*");
     private static final Pattern TITLE_END = Pattern.compile("[(\\[【]|\\s[-–—|](?:\\s|$)|(?<=[^a-zA-Z\\s])\\s+from\\s");
     private static final String DUB = "[国粤台中日英韩泰]配";
     /** Behind a title, and nothing of it: picture, dub, state of release. */
-    private static final Pattern DECORATION = Pattern.compile("(?i)[\\s·._-]*(?:[0-9]{3,4}p|(?<![0-9])[248]k|hdr|蓝光|超清|高清|高码率?|臻彩|杜比(?:视界)?|" + DUB + "|国粤双语|双语|国语|粤语|普通话|中英双字|双字|中字|中文字幕|无水印|连载中?|更新中|完结|未删减|完整|正片|全片"
-            + "|(?<![a-z])(?:hd|bd|ts|tc|dvd|web-?dl|webrip))(?:版|配音)*\\s*$");
+    private static final Pattern DECORATION = Pattern.compile("(?i)[\\s·._-]*(?:[0-9]{3,4}p|(?<![0-9])[248]k|[0-9]{2,3}\\s*(?:fps|帧)|hdr|蓝光|原画|超清|高清|高码率?|臻彩|杜比(?:视界)?|" + DUB + "|国粤双语|双语|国语|粤语|普通话|中英双字|双字|中字|内嵌|内封|简繁|简中|繁中|官方|中文|字幕|无水印|连载中?|更新中|完结|未删减|完整|正片|全片"
+            + "|(?<![a-z])(?:hd|bd|ts|tc|dvd|sdr|dv|hq|hevc|web-?dl|webrip))(?:版|配音)*\\s*$");
     /** What the lines of a film call it: how it looks and sounds, and nothing of what it is. */
     private static final Pattern VERSION_WORD = Pattern.compile("(?i)(?:正片|全片|全集|完整|抢先版|(?:在线|立即|点击)?播放|电影|" + DUB + "|原画|蓝光|超清|高清|标清|高码率?|臻彩|杜比|视界|国粤|双语|国语|粤语|普通话|英语|原声|中英|双字|中字|中文|简体|繁体|简繁|简中|繁中|字幕|内嵌|内封|无水印|版|配音"
             + "|blu-?ray|remux|web-?dl|webrip|web|dvd|hevc|avc|aac|ac3|dts|ddp|flac|sdr|hdr|hq|dv|hd|bd|ts|tc|[0-9]{3,4}p|[248]k|[\\s·._+/()\\[\\]-])");
@@ -84,7 +95,14 @@ public final class DanmakuMatch {
     private static final Pattern COLLECTION = Pattern.compile("合集|合辑|系列|专场|影单|片单|部曲|collection");
     /** 腾讯视频 某剧: where it runs, not what it is called. */
     private static final Pattern PLATFORM = Pattern.compile("(?i)^(?:腾讯|爱奇艺|优酷|芒果|哔哩哔哩|b站|搜狐|乐视|咪咕|西瓜|人人|弹弹)(?:视频|影视|tv|play)?(?:[\\s:·_-]+|$)");
+    private static final Pattern PLATFORM_NOTE = Pattern.compile("(?i)from\\s+[a-z0-9_&.]+|【[^】]*】");
     private static final Pattern SEPARATORS = Pattern.compile("[^\\p{L}\\p{N}]+");
+    /** What a title says of itself behind its name. Any other word there makes it another show, film or season: 蜘蛛侠：英雄无归, 鬼灭之刃 柱训练篇, 海贼王 真人版. */
+    private static final Pattern FORM = Pattern.compile("(?:" + PART + "|全集|大陆|(?:电视|连续|短|网|国产?|日|韩|美)剧|国漫|动画片?|动漫|综艺|.*(?<!剧场|电影|舞台|真人|大神)版)?");
+    /** The same behind a Chinese title, where Latin letters are its name in another language; not Z, GT and SEED. */
+    private static final Pattern FORM_LATIN = Pattern.compile("(?:(?!.*(?:final|season|movie)).{5,})?");
+    /** 仙剑奇侠传三 is 仙剑奇侠传3. */
+    private static final Pattern HAN_NUMBER = Pattern.compile("(?<=[" + HAN + "][" + HAN + "])(?<![零一二三四五六七八九十百第])[二三四五六七八九]$");
     /** The number a title ends with. */
     private static final Pattern TITLE_NUMBER = Pattern.compile("(?<![0-9])[0-9]{1,2}$");
     /**
@@ -107,8 +125,8 @@ public final class DanmakuMatch {
     /**
      * What a name says. series: all that stands before the episode, normalized; head and words: the title within it,
      * normalized, whole and in words; name: with what it says of picture and dub; number -1, season -1, date null, part ""
-     * when not said; loose: read from a word or a number that need not mean it; unread: of the playing episode, it is
-     * called something and that tells neither which episode it is nor that it is a film.
+     * when not said; loose: read from a word or a number that need not mean it; unread: it is called something that tells
+     * neither which episode it is nor that it is a film.
      */
     private record Label(String series, List<String> words, String head, String name, Set<Integer> years, int season, int number, String date, String part, Set<String> extras, boolean loose, boolean unread) {
 
@@ -134,6 +152,10 @@ public final class DanmakuMatch {
         private Label with(int season, int number, String part, boolean loose) {
             return new Label(series, words, head, name, years, season, number, date, part, extras, loose, unread);
         }
+
+        private Label unreadable() {
+            return new Label(series, words, head, name, years, season, number, date, part, extras, loose, true);
+        }
     }
 
     /** All there is to read in a result's name. numbered: with the number at its end as the episode, null when it has none or says its episode; shown: for the list. */
@@ -148,9 +170,9 @@ public final class DanmakuMatch {
     /**
      * The show a result belongs to, kept so that the next episode's danmaku comes from the same one. season: the one its
      * name says; extras: what it is and the playing episode is not (a 番外); title, episode, playing: what it was picked for,
-     * and the season of that.
+     * and the season of that; part: 下 of 赤壁(下).
      */
-    public record Show(String series, String head, Set<Integer> years, int season, Set<String> extras, String title, String episode, int playing) {
+    public record Show(String series, String head, Set<Integer> years, int season, Set<String> extras, String title, String part, String episode, int playing) {
     }
 
     /** One title however a source decorates it (某剧, 某剧[4K], 某剧 更新至12集); another season is another title, and so is one of another year. */
@@ -187,10 +209,18 @@ public final class DanmakuMatch {
     private static Reading reading(String name) {
         Label label = label(name);
         Matcher end = NUMBER_END.matcher(text(name));
-        Label numbered = !label.listed() && end.find() ? numbered(read(end.replaceFirst("")), Integer.parseInt(end.group(1))) : null;
+        Label numbered = !label.listed() && end.find() ? numbered(read(end.replaceFirst(""), true), Integer.parseInt(end.group(end.group(1) == null ? 2 : 1))) : null;
         // The title has ended with its season: 某剧 第二季 07.
         if (numbered != null && numbered.season > 0) label = numbered;
+        else if (!label.listed() && (numbered == null || numbered.number != 1) && hasNumber(text(name), label.head)) label = label.unreadable();
         return new Reading(label, numbered, DanmakuName.of(name));
+    }
+
+    /** Behind its title a result has one that nobody can read: 某综艺(2024) - 【qq】 团综7, 无间道(2002) - 【qq】 无间道2. */
+    private static boolean hasNumber(String text, String head) {
+        Matcher title = TITLE_END.matcher(TITLE_MARKS.matcher(text).replaceAll(" "));
+        String rest = title.find() ? text.substring(title.start()) : "";
+        return DIGIT.matcher(SEASON.matcher(NOISE.matcher(withoutTitle(PLATFORM_NOTE.matcher(rest).replaceAll(" "), head)).replaceAll(" ")).replaceAll(" ")).find();
     }
 
     private static Label numbered(Label label, int number) {
@@ -211,15 +241,19 @@ public final class DanmakuMatch {
     public static Danmaku follow(List<Danmaku> items, Show show, String episode) {
         Label asked = label(episode);
         // The user's word goes for the show, and for the season it was picked for when its name says none: only an episode
-        // that names another season is not in it.
+        // that names another season than the one it was picked for is not in it.
         int said = show.season > 0 ? show.season : show.playing;
+        boolean another = asked.season > 0 && !sameSeason(asked.season, show.playing) && !endsWith(show.title, asked.season);
+        // 唐朝诡事录 第二季 picked for S01 of a title of its own: which one S02 is nobody knows.
+        if (another && show.season > 0 && otherSeason(show.season, show.playing)) return null;
         Set<String> extras = new HashSet<>(asked.extras);
         extras.addAll(show.extras);
         List<String> picked = film(show.episode), playing = film(episode);
         int number = number(show.title, episode);
+        String part = part(asked, number, episode, show.title, show.part);
         boolean other = otherFilm(show.head, picked, playing, number >= 0);
-        boolean unread = isAddress(episode) || !playing.isEmpty() && (picked.isEmpty() || other);
-        Label wanted = new Label("", List.of(), show.head, show.head, Set.of(), asked.season > 0 ? asked.season : said, number, asked.date, asked.part, extras, false, unread);
+        boolean unread = isAddress(episode) || isDay(episode) || !playing.isEmpty() && (picked.isEmpty() || other);
+        Label wanted = new Label("", List.of(), show.head, show.head, Set.of(), another ? asked.season : said, number, asked.date, part, extras, false, unread);
         List<Label> labels = labels(items, wanted);
         if (show.season <= 0) labels.replaceAll(it -> it.season > 0 ? it : it.with(said, it.number, it.part, it.loose));
         Danmaku found = pickOf(items, labels, wanted, label -> label.series.equals(show.series));
@@ -276,7 +310,7 @@ public final class DanmakuMatch {
         Label label = playing.number >= 0 && isEpisode(reading.numbered, playing, items) ? reading.numbered : reading.label;
         Set<String> extras = new HashSet<>(label.extras);
         extras.removeAll(label(episode).extras);
-        return label.series.isEmpty() ? null : new Show(label.series, label.head, label.years, label.season, extras, playing.head, episode, playing.season);
+        return label.series.isEmpty() ? null : new Show(label.series, label.head, label.years, label.season, extras, playing.head, titled(labelOfTitle(title), playing.head).part, episode, playing.season);
     }
 
     /** The number a picked name ends with is an episode's: the playing one's, behind the show's own title, or one of several. */
@@ -313,7 +347,7 @@ public final class DanmakuMatch {
     public static boolean sameEpisode(String title, String episode, String otherTitle, String otherEpisode) {
         Label one = wanted(title, episode), other = wanted(otherTitle, otherEpisode);
         boolean season = !otherSeason(one.season, other.season) && sameSeason(one.seasonBesideTitle(), other.seasonBesideTitle());
-        if (!Objects.equals(title, otherTitle) && (one.head.isEmpty() || !one.head.equals(other.head) || !season || otherYears(one.years, other.years))) return false;
+        if (!Objects.equals(title, otherTitle) && (one.head.isEmpty() || !one.head.equals(other.head) || !one.part.equals(other.part) || !season || otherYears(one.years, other.years))) return false;
         if (Objects.equals(episode, otherEpisode) || isVersion(episode) && isVersion(otherEpisode)) return true;
         if (!season || one.number != other.number || !Objects.equals(one.date, other.date) || !one.part.equals(other.part) || !one.extras.equals(other.extras)) return false;
         if (one.listed()) return guess(episode, one.head).agrees(guess(otherEpisode, other.head));
@@ -342,8 +376,8 @@ public final class DanmakuMatch {
     }
 
     public static TitleKey titleKey(String title) {
-        Label label = label(title);
-        return new TitleKey((label.head.isEmpty() ? plain(text(title)) : label.head) + "#" + Math.max(1, label.seasonBesideTitle()) + (label.extras.isEmpty() ? "" : label.extras), label.years);
+        Label label = labelOfTitle(title);
+        return new TitleKey((label.head.isEmpty() ? plain(text(title)) : label.head) + "#" + Math.max(1, label.seasonBesideTitle()) + label.part + (label.extras.isEmpty() ? "" : label.extras), label.years);
     }
 
     private interface Belongs {
@@ -378,9 +412,11 @@ public final class DanmakuMatch {
         List<Integer> episodes = new ArrayList<>();
         for (int i : fitting) if (same(wanted, labels.get(i))) episodes.add(i);
         if (!episodes.isEmpty()) return best(labels, ranks, episodes);
-        boolean listed = false, single = true;
+        boolean listed = false, single = true, known = false;
+        for (int i : fitting) known |= ranks[i] / TITLE_STEP == SAME;
         for (int i : fitting) {
-            if (!labels.get(i).listed()) continue;
+            // The film itself is there: episodes of what cannot be compared with it say nothing.
+            if (!labels.get(i).listed() || known && wanted.film() && ranks[i] / TITLE_STEP == UNKNOWN) continue;
             listed = true;
             single &= labels.get(i).number == 1 && labels.get(i).date == null;
         }
@@ -418,7 +454,7 @@ public final class DanmakuMatch {
     /** -1 when the two contradict each other, else the lower the likelier. */
     private static int rank(Label wanted, Label it) {
         if (wanted.date != null && it.date != null && !wanted.date.equals(it.date)) return -1;
-        if (!wanted.extras.equals(it.extras)) return -1;
+        if (it.unread || !wanted.extras.equals(it.extras)) return -1;
         int title = title(wanted, it);
         int season = season(wanted, it);
         int part = part(wanted.part, it.part);
@@ -444,19 +480,21 @@ public final class DanmakuMatch {
         if (sequel(wanted, it) || sequel(it, wanted)) return SAME;
         if (otherYears(wanted.years, it.years) && Math.max(wanted.season, it.season) < 2) return OTHER;
         if (wanted.head.equals(it.head) || remake(wanted, it) || remake(it, wanted)) return SAME;
-        // A title in another language: the names cannot be compared.
-        if (chinese(wanted.head) != chinese(it.head)) return UNKNOWN;
+        // A title in another language: the names cannot be compared. One of digits alone (1921, 86) is in none.
+        if (chinese(wanted.head) != chinese(it.head) && LETTER.matcher(wanted.head).find() && LETTER.matcher(it.head).find()) return UNKNOWN;
         return within(wanted, it) || within(it, wanted) ? RELATED : OTHER;
     }
 
     /**
-     * The whole of one title stands in the other as words of their own (三体 in 三体 动画版). Run on into more words
-     * (狂飙时刻), or with a number beside it (战狼 2, 航海王 剧场版9), it is another title. Spaces between Latin words part
-     * nothing: House of Cards is not House.
+     * The whole of one title stands in the other as words of their own (三体 in 三体 动画版), and behind it only its form
+     * or its name in another language. Run on into more words (狂飙时刻), or with a number beside it (战狼 2, 航海王 剧场版9),
+     * it is another title. Spaces between Latin words part nothing: House of Cards is not House.
      */
     private static boolean within(Label inner, Label outer) {
-        if (behind(outer.words, inner.head) >= 0) return !DIGIT.matcher(outer.head.replaceFirst(Pattern.quote(inner.head), "")).find();
-        return outer.head.startsWith(inner.head) && outer.head.endsWith("版");
+        int end = behind(outer.words, inner.head);
+        if (end < 0) return outer.head.startsWith(inner.head) && outer.head.endsWith("版") && FORM.matcher(outer.head.substring(inner.head.length())).matches();
+        String rest = String.join("", outer.words.subList(end, outer.words.size()));
+        return !DIGIT.matcher(outer.head.replaceFirst(Pattern.quote(inner.head), "")).find() && (chinese(rest) == chinese(inner.head) ? FORM : FORM_LATIN).matcher(rest).matches();
     }
 
     /** A season only one of them names: the first often goes unnamed, one the title ends with is said already, any other missing on one side is doubt. */
@@ -482,18 +520,28 @@ public final class DanmakuMatch {
     }
 
     private static Label wanted(String title, String episode) {
-        Label it = label(episode), show = label(title);
+        Label show = labelOfTitle(title);
+        // The film 1921, in a line that calls it so; 24 can be the last episode of 24.
+        boolean itself = show.head.length() > 2 && BARE_NUMBER.matcher(show.head).matches() && plain(MEDIA_END.matcher(text(episode)).replaceFirst("")).equals(show.head);
+        Label it = itself ? show : label(episode);
         Set<String> extras = new HashSet<>(it.extras);
         extras.addAll(show.extras);
-        int number = number(show.head, episode);
-        String part = it.part.isEmpty() && number < 0 && it.date == null ? titled(show, show.head).part : titled(it, show.head).part;
-        return new Label("", show.words, show.head, show.name, show.years, it.season > 0 ? it.season : show.season, number, it.date, part, extras, false, isAddress(episode) || isOther(episode, show.head));
+        int number = itself ? -1 : number(show.head, episode);
+        String part = part(titled(it, show.head), number, episode, show.head, titled(show, show.head).part);
+        return new Label("", show.words, show.head, show.name, show.years, it.season > 0 ? it.season : show.season, number, it.date, part, extras, false, isAddress(episode) || isDay(episode) || isOther(episode, show.head));
+    }
+
+    /** Of the playing episode: its own, 赤壁下.mkv too, else for a film what the title says, 赤壁(下). */
+    private static String part(Label it, int number, String episode, String title, String said) {
+        if (!it.part.isEmpty() || number >= 0 || it.date != null) return it.part;
+        String half = half(withoutTitle(text(episode), title));
+        return half.isEmpty() ? said : half;
     }
 
     /** 大结局 of a series and 唐人街探案2 of a collection are no films of that title. A name in another language can be the film's, unless it is numbered. */
     private static boolean isOther(String episode, String title) {
         List<String> film = film(episode);
-        if (film.isEmpty() || names(film, title)) return false;
+        if (film.isEmpty() || names(film, title) || label(episode).head.equals(title) || film(without(text(episode), title)).isEmpty()) return false;
         return chinese(String.join("", film)) == chinese(title) || COLLECTION.matcher(title).find() || Guess.of(episode, title).number >= 0;
     }
 
@@ -514,23 +562,42 @@ public final class DanmakuMatch {
      */
     private static List<Label> labels(List<Danmaku> items, Label wanted) {
         List<Label> labels = new ArrayList<>();
+        // The film 1921 is not its 1921st episode.
+        boolean digits = wanted.film() && BARE_NUMBER.matcher(wanted.head).matches();
         for (Danmaku item : items) {
             Reading reading = readingOf(item);
+            if (digits && plain(text(item.getName())).equals(wanted.head)) {
+                labels.add(labelOfTitle(wanted.head));
+                continue;
+            }
             int title = wanted.film() || reading.numbered == null ? OTHER : title(wanted, reading.numbered);
-            labels.add(title == SAME || title == UNKNOWN ? reading.numbered : titled(reading.label, wanted.head));
+            labels.add(title == OTHER ? titled(reading.label, wanted.head) : reading.numbered);
         }
         return labels;
     }
 
     private static Label label(String name) {
-        return isAddress(name) ? Label.NOTHING : read(text(name));
+        return isAddress(name) ? Label.NOTHING : read(text(name), false);
     }
 
-    private static Label read(String text) {
+    /** One of digits alone (1921, 86) is no episode. */
+    private static Label labelOfTitle(String title) {
+        return isAddress(title) ? Label.NOTHING : read(text(title), true);
+    }
+
+    private static Label read(String text, boolean title) {
         text = TOTAL.matcher(text).replaceAll(" ").trim();
         if (text.isEmpty()) return Label.NOTHING;
-        if (BARE_NUMBER.matcher(text).matches()) return numbered(Label.NOTHING, Integer.parseInt(text));
+        if (!title && BARE_NUMBER.matcher(text).matches()) return numbered(Label.NOTHING, Integer.parseInt(text));
+        text = MEDIA_END.matcher(text).replaceFirst("");
+        Matcher range = RANGE.matcher(text);
+        if (range.find() && Integer.parseInt(range.group(1)) < Integer.parseInt(range.group(2))) text = range.replaceFirst("第$1集");
         Set<String> extras = new HashSet<>();
+        Matcher fraction = FRACTION.matcher(text);
+        if (fraction.find()) {
+            extras.add(fraction.group(1) == null ? fraction.group(2) : fraction.group(1));
+            text = fraction.replaceFirst(" ");
+        }
         // The day is taken out first: it stands behind the episode, before it or between it and the half.
         String date = date(text);
         int day = text.length();
@@ -562,25 +629,38 @@ public final class DanmakuMatch {
             if (next.find()) extras.add(extra(next));
             if (part.isEmpty() && half.find()) part = half.group(1);
         }
-        // 第5集 剧情解说 may be the episode's title or a version of it: taken only when nothing better is there.
-        boolean loose = extras.isEmpty() && EXTRA_END.matcher(behind).find();
+        // 第5集 剧情解说 may be the episode's title or a version of it, 第5集 抢先版 is one: taken only when nothing better is there.
+        boolean loose = extras.isEmpty() && (EXTRA_END.matcher(behind).find() || plain(behind).endsWith("版"));
         int season = season(before);
         if (season == 0) {
             // S00E05: specials, in the numbering drives use.
             extras.add("sp");
             season = -1;
         }
-        Matcher half = PART_END.matcher(text);
-        if (part.isEmpty() && half.find()) part = half.group(1);
-        if (part.isEmpty() && date != null && (half = PART_END.matcher(before)).find()) {
+        if (part.isEmpty()) part = half(text);
+        Matcher half = PART_END.matcher(before), note = PART_NOTE.matcher(before);
+        if (part.isEmpty() && number < 0 && date == null && note.find()) part = note.group(1);
+        if (part.isEmpty() && date != null && half.find()) {
             // 某综艺 下半场 2025-01-18: before the day it is no word of the title.
             part = half.group(1);
             if (!plain(before.substring(0, half.start())).isEmpty()) before = before.substring(0, half.start());
         }
         Set<Integer> years = new HashSet<>();
         for (Matcher year = YEAR.matcher(before); year.find(); ) years.add(Integer.parseInt(year.group(1)));
-        String name = title(before), title = undecorated(name, extras);
-        return new Label(plain(before), words(title), plain(title), plain(name), years, season, number, date, part, extras, loose, false);
+        String name = title(before), head = withHanNumber(undecorated(name, extras));
+        return new Label(plain(before), words(head), plain(head), plain(name), years, season, number, date, part, extras, loose, false);
+    }
+
+    private static String withHanNumber(String title) {
+        Matcher number = HAN_NUMBER.matcher(title);
+        return number.find() ? number.replaceFirst(String.valueOf(count(number.group()))) : title;
+    }
+
+    /** 上, 中 or 下 where a name ends, but for picture, dub and the kind of file; empty when it does not. */
+    private static String half(String text) {
+        if (text.indexOf('上') < 0 && text.indexOf('中') < 0 && text.indexOf('下') < 0) return "";
+        Matcher half = PART_END.matcher(withoutEnd(DECORATION, MEDIA_END.matcher(text).replaceFirst("")));
+        return half.find() ? half.group(1) : "";
     }
 
     /** The title in what stands before the episode: without notes in brackets, platform and season. */
@@ -634,8 +714,13 @@ public final class DanmakuMatch {
         if (isAddress(episode)) return -1;
         Label it = label(episode);
         if (it.listed()) return it.number;
+        if (isDay(episode)) return -1;
         Guess guess = Guess.of(episode, head);
         return head.isEmpty() || guess.leads || guess.rest.isEmpty() || guess.apart && !COLLECTION.matcher(head).find() ? guess.number : -1;
+    }
+
+    private static boolean isDay(String episode) {
+        return DAY.matcher(MEDIA_END.matcher(text(episode)).replaceFirst("")).find();
     }
 
     /** None for a name that calls its number an episode or gives a date. */

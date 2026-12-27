@@ -439,6 +439,18 @@ public class DanmakuMatchTest {
         follows("庆余年2", "S02E05.mkv", "庆余年2 第5集", "S02E06.mkv", 0, "庆余年2 第6集");
     }
 
+    /** Files say S01 of whatever they are: the season picked for that one goes for the others of it. */
+    @Test
+    public void aPickOfAnotherSeasonThanTheFilesSayIsTheUsersWord() {
+        String[] sixth = {"唐朝诡事录 第一季 第6集", "唐朝诡事录 第6集", "唐朝诡事录 第二季 第6集"};
+        follows("唐朝诡事录之西行", "S01E05.mkv", "唐朝诡事录 第二季 第5集", "S01E06.mkv", 2, sixth);
+        follows("唐朝诡事录之西行", "S01E05.mkv", "唐朝诡事录 第二季 第5集", "第6集", 2, sixth);
+        follows("唐朝诡事录之西行", "第5集", "唐朝诡事录 第二季 第5集", "S01E06.mkv", 2, sixth);
+        follows("唐朝诡事录之西行", "S01E05.mkv", "唐朝诡事录 第二季 第5集", "S01E06.mkv", -1, sixth[0], sixth[1]);
+        follows("唐朝诡事录之西行", "S01E05.mkv", "唐朝诡事录 第二季 第5集", "S02E06.mkv", -1, sixth);
+        follows("怪奇物语", "第5集", "怪奇物语 第四季 第5集", "S04E06.mkv", 1, "怪奇物语 第一季 第6集", "怪奇物语 第四季 第6集");
+    }
+
     @Test
     public void halfAndNumberAreReadWhereverTheDateStands() {
         picks("声生不息", "第4期下半场 2025-01-18", 1, "声生不息 第4期上半场 2025-01-18", "声生不息 第4期下半场 2025-01-18");
@@ -642,6 +654,140 @@ public class DanmakuMatchTest {
         picks("Fate/Zero", "05", 1, "Fate/Zero 第4话", "Fate/Zero 第5话");
         picks("9-1-1", "S07E05.mkv", 1, "9-1-1 第六季 第5集", "9-1-1 第七季 第5集");
         picks("1921", "正片", 0, "1921(2021) - 正片");
+    }
+
+    /** What is added behind a title names another film, season or show, but for its form, its picture and its name in another language. */
+    @Test
+    public void wordsBehindATitleMakeAnotherOfIt() {
+        String[][] others = {{"蜘蛛侠", "蜘蛛侠：英雄无归"}, {"碟中谍", "碟中谍：全面瓦解"}, {"你好", "你好，李焕英"}, {"Avatar", "Avatar: The Way of Water"}, {"斗罗大陆", "斗罗大陆 绝世唐门"}, {"鬼灭之刃", "鬼灭之刃 柱训练篇"}, {"死神", "死神 千年血战篇"},
+                {"奔跑吧", "奔跑吧 黄河篇"}, {"大江大河", "大江大河 岁月如歌"}, {"进击的巨人", "进击的巨人 最终季"}, {"进击的巨人", "进击的巨人 The Final Season"}, {"海贼王", "海贼王 真人版"}, {"名侦探柯南", "名侦探柯南 剧场版"}, {"名侦探柯南", "名侦探柯南 贝克街的亡灵"},
+                {"龙珠", "龙珠 Z"}, {"机动战士高达", "机动战士高达 SEED"}, {"西游记", "西游记 续集"}, {"密室大逃脱", "密室大逃脱大神版"}};
+        for (String[] two : others) for (int i = 0; i < 2; i++) {
+            picks(two[i], "第3集", -1, two[1 - i] + " 第3集");
+            picks(two[i], "第3集", 1, two[1 - i] + " 第3集", two[i] + " 第3集");
+            picks(two[i], "正片", -1, two[1 - i] + " 正片");
+            picks(two[i], "正片", -1, two[1 - i] + " 第1集");
+        }
+        for (String title : new String[]{"狂飙 The Knockout", "狂飙 电视剧", "狂飙 国产剧", "狂飙 全集", "狂飙 央视版", "狂飙 4K 60帧", "狂飙 4K DV HDR", "狂飙 HEVC", "狂飙 SDR", "狂飙 原画", "狂飙 双语字幕", "狂飙 官方中字", "狂飙 4K 内封简繁", "狂飙 更39集", "狂飙 更新39", "狂飙 1-39集"}) {
+            picks(title, "第5集", 1, "狂飙(2023) 第4集", "狂飙(2023) 第5集");
+        }
+        // Of a series its last word alone is one of its names.
+        picks("机动战士高达 水星的魔女", "第3集", 1, "机动战士高达 第3集", "水星的魔女 第3集");
+    }
+
+    /** They were read as an episode, and any other title was as good as this one. */
+    @Test
+    public void aTitleOfDigitsAloneIsATitle() {
+        picks("1921", "正片", 1, "建党伟业 正片", "1921(2021) 正片");
+        picks("1921", "正片", -1, "建党伟业 正片");
+        picks("建党伟业", "正片", -1, "1921 正片");
+        picks("1921", "1921", 1, "1920 正片", "1921");
+        picks("1921", "1921.2021.1080p.mkv", 0, "1921(2021)【电影】from qq - 【qq】 1921");
+        picks("2012", "HD", 1, "流浪地球", "2012(2009)");
+        picks("86", "第3集", 1, "狂飙 第3集", "86 第3集");
+        picks("86", "03", -1, "狂飙 第3集");
+        picks("24", "第3集", 1, "24小时 第3集", "24 第3集");
+        picks("24", "24.mkv", 1, "24 第4集", "24 第24集");
+        assertFalse(DanmakuMatch.sameEpisode("24", "第5集", "86", "第5集"));
+        assertFalse(DanmakuMatch.sameEpisode("1921", "正片", "1917", "正片"));
+        assertTrue(DanmakuMatch.sameEpisode("1921", "正片", "1921(2021)", "HD中字"));
+        assertEquals(DanmakuMatch.titleKey("1921"), DanmakuMatch.titleKey("1921[4K]"));
+    }
+
+    @Test
+    public void theHalfOfAFilmIsReadWhereverItStands() {
+        String[] halves = {"赤壁(下)(2009)【电影】from qq - 【qq】 正片", "赤壁(上)(2008)【电影】from qq - 【qq】 正片"};
+        picks("赤壁(上)", "正片", 1, halves);
+        picks("赤壁(下)", "HD", 0, halves);
+        picks("赤壁", "赤壁上.mkv", 1, halves);
+        picks("赤壁", "赤壁下.mkv", 0, halves);
+        picks("赤壁", "赤壁(下).2009.1080p.mkv", 0, halves);
+        picks("赤壁", "上.mp4", 1, halves);
+        picks("赤壁", "下部.mp4", 0, halves);
+        picks("赤壁(上)", "正片", -1, halves[0]);
+        picks("赤壁(下)", "正片", -1, halves[1]);
+        picks("赤壁 下", "正片", 1, "赤壁 上 国语", "赤壁 下 国语");
+        picks("下半场", "下半场.mkv", 0, "下半场 国语");
+        assertFalse(DanmakuMatch.sameEpisode("赤壁(上)", "正片", "赤壁(下)", "HD"));
+        assertTrue(DanmakuMatch.sameEpisode("赤壁(上)", "正片", "赤壁(上)[4K]", "HD"));
+        assertNotEquals(DanmakuMatch.titleKey("赤壁(上)"), DanmakuMatch.titleKey("赤壁(下)"));
+        follows("赤壁(下)", "正片", "赤壁(下)(2009) 正片", "HD", 1, "赤壁(上)(2008) 正片", "赤壁(下)(2009) 正片");
+        follows("赤壁", "赤壁上.mkv", "赤壁(上) 正片", "赤壁下.mkv", 1, "赤壁(上) 正片", "赤壁(下) 正片");
+        follows("赤壁", "赤壁上.mkv", "赤壁(上) 正片", "赤壁下.mkv", -1, "赤壁(上) 正片");
+        follows("下半场", "正片", "下半场(2019) 正片", "HD", 0, "下半场(2019) 正片");
+    }
+
+    @Test
+    public void severalEpisodesInOneAndNoneOfThem() {
+        String[] listed = {"狂飙 第1集", "狂飙 第2集", "狂飙 第3集", "狂飙 第4集"};
+        // Two in one file: it begins as the first does.
+        picks("狂飙", "第3-4集", 2, listed);
+        picks("狂飙", "第03-04集.mkv", 2, listed);
+        picks("狂飙", "第4集", -1, "狂飙 第1-2集", "狂飙 第3-4集");
+        assertFalse(DanmakuMatch.sameEpisode("狂飙", "第1-2集", "狂飙", "第3-4集"));
+        // Between two, a day, and how many there are.
+        for (String between : new String[]{"第3.5集", "03.5", "3.5.mkv"}) picks("狂飙", between, -1, listed);
+        picks("狂飙", "第3.5集", 1, "狂飙 第3集", "狂飙 第3.5集");
+        picks("某综艺", "2024-05-24期", 1, "某综艺 第5期 2024-05-17", "某综艺 2024-05-24");
+        for (String day : new String[]{"05-24期", "05-24", "5月24日", "05月24日.mp4", "01-05.mkv"}) {
+            picks("某综艺", day, -1, "某综艺 第1期", "某综艺 第5期", "某综艺 第24期");
+            picks("某综艺", day, -1, "某综艺 第1期");
+        }
+        picks("某综艺", "第3期 5月24日", 1, "某综艺 第5期", "某综艺 第3期");
+        picks("某剧", "S4-03", 1, "某剧 第一季 第3集", "某剧 第四季 第3集");
+        picks("某综艺", "第5-6期", 0, "某综艺 第5期", "某综艺 第6期");
+        picks("斗罗", "第5集", -1, "斗罗大陆 第5集");
+        picks("某短剧", "第5集", 1, "某短剧（80集） 第4集", "某短剧（80集） 第5集");
+        picks("某短剧", "第80集", -1, "某短剧（80集） 第4集", "某短剧（1-80集） 第5集");
+        picks("某短剧（1-80集）", "05", 1, "某短剧 第1集", "某短剧 第5集");
+    }
+
+    @Test
+    public void aNumberInChineseAtTheEndOfATitleIsThatNumber() {
+        picks("仙剑奇侠传三", "第5集", 1, "仙剑奇侠传 第5集", "仙剑奇侠传3 第5集");
+        picks("仙剑奇侠传3", "第5集", 1, "仙剑奇侠传二 第5集", "仙剑奇侠传三 第5集");
+        picks("爱情公寓三", "第5集", 1, "爱情公寓 第二季 第5集", "爱情公寓 第三季 第5集");
+        picks("仙剑奇侠传", "第5集", -1, "仙剑奇侠传三 第5集");
+        assertTrue(DanmakuMatch.sameEpisode("仙剑奇侠传三", "第5集", "仙剑奇侠传3", "05"));
+        assertEquals(DanmakuMatch.titleKey("仙剑奇侠传三"), DanmakuMatch.titleKey("仙剑奇侠传3"));
+    }
+
+    @Test
+    public void moreThatIsNoMainEpisode() {
+        String[] listed = {"某综艺 第1期", "某综艺 第2期", "某综艺 第3期"};
+        for (String extra : new String[]{"第1期片花", "第1期 片段", "第1期 PV", "PV1", "CM01", "Menu01", "NCOP1", "第3期未播花絮", "第3期超前营业", "超前营业第3期", "陪看第3期", "第3期Plus", "第3期（会员版）"}) picks("某综艺", extra, -1, listed);
+        picks("某综艺", "第3期 会员版", 1, "某综艺 第3期", "某综艺 第3期会员版");
+        picks("某综艺", "第3期", 1, "某综艺 第3期 会员版", "某综艺 第3期");
+        picks("某剧", "第1集", 1, "某剧 第1集 片花", "某剧 第1集");
+        // One that may be the same is taken when nothing better is there.
+        picks("某剧", "第1集", 1, "某剧 第1集 会员抢先版", "某剧 第1集");
+        picks("某剧", "第1集", 0, "某剧 第1集 会员抢先版", "某剧 第2集");
+        picks("某剧", "第1集会员", 0, "某剧 第1集", "某剧 第2集");
+    }
+
+    /** The first of the list used to be taken when none of the names was understood. */
+    @Test
+    public void aNumberBehindThePlatformIsReadOrMakesDoubt() {
+        String anime = "葬送的芙莉莲(2023)【日番】from bilibili1 - 【bilibili1】 ";
+        picks("葬送的芙莉莲", "05", 1, anime + "4 灵魂沉睡之地", anime + "5 死者的幻影");
+        picks("葬送的芙莉莲", "05", -1, anime + "4 灵魂沉睡之地");
+        follows("葬送的芙莉莲", "05", anime + "5 死者的幻影", "06", 1, anime + "5 死者的幻影", anime + "6 村里的英雄");
+        picks("狂飙", "第5集", 1, "狂飙 04(腾讯)", "狂飙 05(腾讯)");
+        picks("三体", "第5集", 1, "三体 动画版(2022) - 【bilibili】 04", "三体 动画版(2022) - 【bilibili】 05");
+        picks("某综艺", "第3期", -1, "某综艺(2024)【综艺】from qq - 【qq】 团综7");
+        picks("无间道", "正片", -1, "无间道(2002)【电影】from qq - 【qq】 无间道2");
+        picks("无间道", "正片", 1, "无间道(2002)【电影】from qq - 【qq】 无间道 2", "无间道(2002)【电影】from qq - 【qq】 无间道");
+        picks("无间道", "正片", 0, "无间道(2002)【电影】from 360 - 【360】 1080P");
+        // Episodes of what cannot be compared say nothing beside the film itself.
+        picks("功夫", "正片", 1, "Kung Fu Panda 第2集", "功夫(2004)");
+    }
+
+    @Test
+    public void whatElseAFilesNameSays() {
+        for (String size : new String[]{"[2.1GB] ", "[5.1G]", "[7.1 GB] ", "[3.2GB] "}) picks("狂飙", size + "5.mkv", 1, "狂飙 第1集", "狂飙 第5集");
+        // The film's own file is the film, whatever its title looks like.
+        picks("唐人街探案1900", "唐人街探案1900.2025.4K.mkv", 0, "唐人街探案1900(2025) 第1集");
+        picks("封神第一部：朝歌风云", "封神第一部：朝歌风云.2023.2160p.mkv", 0, "封神第一部：朝歌风云(2023) 第1集");
     }
 
     /** Each group as the service has it: another title, in whatever language, is no likelier than the next. */

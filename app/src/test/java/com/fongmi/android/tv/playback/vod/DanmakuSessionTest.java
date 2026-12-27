@@ -775,6 +775,52 @@ public class DanmakuSessionTest {
     }
 
     @Test
+    public void whatIsShownForOneHalfOfAFilmIsNotForTheOther() {
+        plays("两部片(上)", "正片");
+        session.open(() -> {});
+        answers(last(), item("两部片(下) 正片", "second"), item("两部片(上) 正片", "first"), item("两部片传奇 正片", "other"));
+        assertEquals("first", onScreen());
+        session.pick(session.getResults().get(0));
+        session.close();
+        plays("两部片(下)", "正片");
+        assertEquals("-", onScreen());
+        assertFalse(session.isFollowing());
+        answers(last(), item("两部片(上) 正片", "first"), item("两部片(下) 正片", "second"));
+        assertEquals("second", onScreen());
+        plays("两部片(上)", "HD", "own");
+        answers(last(), item("两部片(下) 正片", "second"), item("两部片(上) 正片", "first"));
+        assertEquals("first", onScreen());
+    }
+
+    /** On again before the address of a retry has come: searched at once, and what is found goes along to that address. */
+    @Test
+    public void offAndOnWhileARetryIsAwaited() {
+        plays("关了又开", "第5集");
+        Asked first = last();
+        session.await("关了又开", "第5集");
+        on = false;
+        session.checkSwitch();
+        on = true;
+        session.checkSwitch();
+        assertTrue(first.stopped);
+        assertEquals(2, asked.size());
+        answers(last(), item("关了又开 第5集", "right"));
+        plays("关了又开", "第5集");
+        assertEquals("right", onScreen());
+        assertEquals(2, asked.size());
+        // The next episode's: nothing is asked before it is there.
+        session.await("关了又开", "第6集");
+        on = false;
+        session.checkSwitch();
+        on = true;
+        session.checkSwitch();
+        assertEquals(2, asked.size());
+        plays("关了又开", "第6集");
+        assertEquals("第6集", last().episode);
+        assertEquals(3, asked.size());
+    }
+
+    @Test
     public void whatTheSourceHasItselfIsNoRowOfTheSearch() {
         plays("两边都有", "第5集", "both", "own");
         session.open(() -> {});
