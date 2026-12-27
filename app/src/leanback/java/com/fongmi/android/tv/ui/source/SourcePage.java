@@ -31,12 +31,12 @@ public final class SourcePage {
 
     /** The categories a link or a folder names, without anything else of the source. */
     public static SourcePage of(Result result) {
-        return new SourcePage(present(result.getTypes()), List.of(), null);
+        return new SourcePage(types(result), List.of(), null);
     }
 
     /** The source's own page. Its first cards come before its categories: what is set up in a source is often there. */
     public static SourcePage of(Result result, String homeName) {
-        List<Class> types = present(result.getTypes());
+        List<Class> types = types(result);
         List<Vod> cards = present(result.getList());
         if (cards.isEmpty()) return new SourcePage(types, cards, null);
         Class home = new Class();
@@ -47,6 +47,13 @@ public final class SourcePage {
         tabs.add(home);
         tabs.addAll(types);
         return new SourcePage(tabs, cards, home);
+    }
+
+    /** With their filters closed. Whether they are open is kept in a category: a link's stay with its intent, and a source can send the field. */
+    private static List<Class> types(Result result) {
+        List<Class> types = present(result.getTypes());
+        types.forEach(type -> type.setFilter(false));
+        return types;
     }
 
     private static <T> List<T> present(List<T> items) {

@@ -154,6 +154,9 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
     }
 
     private void setRecyclerView() {
+        // A ViewPager takes the remote itself when its list has nothing for it (loading, or empty): Down from the tabs then
+        // went to where nothing shows it, and once the cards came Down did not reach them.
+        mBinding.pager.setFocusable(false);
         mBinding.recycler.setHorizontalSpacing(ResUtil.dp2px(16));
         mBinding.recycler.setRowHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
         mBinding.recycler.setAdapter(mAdapter = new TypeAdapter(this));
@@ -288,8 +291,6 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
         App.removeCallbacks(mRunnable);
         if (mOldView != null) mOldView.setSelected(false);
         mOldView = null;
-        // The categories of a link are kept with the intent, and with them whether their filters are open.
-        if (mPage != null) mPage.getTabs().forEach(tab -> tab.setFilter(false));
         mPage = null;
         mBinding.pager.setAdapter(null);
         mBinding.pager.setVisibility(View.GONE);

@@ -40,6 +40,7 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
     private DialogSiteBinding binding;
     private SiteListener listener;
     private SiteAdapter adapter;
+    private boolean restored;
     private boolean choose;
     private boolean action;
     private Site picked;
@@ -100,6 +101,7 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
     @Override
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
         Dialog dialog = super.onCreateDialog(savedInstanceState);
+        restored = savedInstanceState != null;
         if (dialog instanceof ComponentDialog component) component.getOnBackPressedDispatcher().addCallback(back);
         return dialog;
     }
@@ -204,7 +206,8 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
     @Override
     public void onStart() {
         super.onStart();
-        if (adapter.getItemCount() == 0) dismiss();
+        // One that Android brings back knows neither what it was opened for nor who asked: OK in it did nothing.
+        if (restored || adapter.getItemCount() == 0) dismiss();
         else setWidth();
     }
 }

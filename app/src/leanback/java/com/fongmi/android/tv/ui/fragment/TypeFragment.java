@@ -323,9 +323,11 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
     /** Takes the cards away and says that others are on their way; the filters stay. */
     private void clearVideo() {
         mLast = null;
-        mFocusCards |= mBinding.recycler.hasFocus();
+        boolean focused = mBinding.recycler.hasFocus();
         int filterSize = filterVisible ? mFilters.size() : 0;
         if (mAdapter.size() > filterSize) mAdapter.removeItems(filterSize, mAdapter.size() - filterSize);
+        // With filters open the remote stays among them, or goes to the tabs because the user takes it there.
+        mFocusCards |= focused && mAdapter.size() == 0;
         mStatus = getString(R.string.source_list_loading);
         setStatus();
     }

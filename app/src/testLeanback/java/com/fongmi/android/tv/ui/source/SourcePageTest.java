@@ -99,6 +99,18 @@ public class SourcePageTest {
         assertEquals("某人", names(SourcePage.of(result)));
     }
 
+    /** Marked open without being shown, filters took a press of OK and one of Back that did nothing. */
+    @Test
+    public void aPageStartsWithItsFiltersClosed() {
+        Class sent = new Gson().fromJson("{\"type_id\":\"1\",\"type_name\":\"电影\",\"filter\":true}", Class.class);
+        assertTrue("The source's own field is read into it", sent.getFilter());
+        assertFalse(page(List.of(), sent).getTabs().get(0).getFilter());
+        Result link = new Result();
+        link.setTypes(List.of(type("actor", "某人", "class")));
+        SourcePage.of(link).getTabs().get(0).setFilter(true);
+        assertFalse("The page made again from the same intent", SourcePage.of(link).getTabs().get(0).getFilter());
+    }
+
     @Test
     public void foldersAmongTheFirstCardsOfASourceOfFilesOpenAsFolders() {
         Class drive = new Gson().fromJson("{\"type_id\":\"a\",\"type_name\":\"盘\",\"type_flag\":\"1\"}", Class.class);
