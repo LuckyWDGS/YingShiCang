@@ -33,7 +33,7 @@ public class MaintenanceActivity extends AppCompatActivity {
         label("影视仓+ " + BuildConfig.VERSION_NAME + " · " + BuildConfig.FLAVOR, 15);
         usage = label("", 16); refreshUsage();
         label("日志上传", 22);
-        label("遇到问题时上传诊断日志和设备信息（型号、系统、解码能力、片源数量），不含账号、播放地址或片名。配置地址每次先问你，选了才附上。",14);
+        label("遇到问题时上传诊断日志和设备信息（型号、系统、解码能力、片源数量、配置识别码），不含账号、播放地址或片名。配置地址每次先问你，选了才附上。",14);
         label("本机设备 ID：" + DeviceId.get(this) + "（反馈问题时一并告诉开发者）",16);
         // The receiver is built into the release; users never type or change it.
         button("上传日志", v -> startUpload());
