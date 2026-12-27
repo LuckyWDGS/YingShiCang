@@ -33,7 +33,6 @@ import com.bumptech.glide.request.transition.Transition;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.api.DanmakuApi;
 import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Danmaku;
@@ -57,6 +56,7 @@ import com.fongmi.android.tv.playback.PlaybackAction;
 import com.fongmi.android.tv.playback.PlaybackIntent;
 import com.fongmi.android.tv.playback.PlaybackReset;
 import com.fongmi.android.tv.playback.PlaybackResult;
+import com.fongmi.android.tv.playback.vod.DanmakuSession;
 import com.fongmi.android.tv.playback.vod.VodDetailResult;
 import com.fongmi.android.tv.playback.vod.VodPlayRequest;
 import com.fongmi.android.tv.playback.vod.VodQualityPreference;
@@ -79,6 +79,7 @@ import com.fongmi.android.tv.ui.episode.DetailRows;
 import com.fongmi.android.tv.ui.episode.EpisodeRanges;
 import com.fongmi.android.tv.ui.dialog.ChapterDialog;
 import com.fongmi.android.tv.ui.dialog.ContentDialog;
+import com.fongmi.android.tv.ui.dialog.DanmakuPickDialog;
 import com.fongmi.android.tv.ui.dialog.EditionDialog;
 import com.fongmi.android.tv.ui.dialog.ParseDialog;
 import com.fongmi.android.tv.ui.dialog.PlayerEngineDialog;
@@ -139,12 +140,15 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     // A view the plugin put in the strip waits one message to be moved to 更多; said in the log once per screen.
     private boolean mStripTidyPending;
     private boolean mStripTidyLogged;
-    // The playing episode's request, kept so switching danmaku on can fetch it for this episode.
-    private Result mDanmakuResult;
-    private History mDanmakuHistory;
-    private Episode mDanmakuEpisode;
+    private final DanmakuSession mDanmaku = new DanmakuSession(VodPlaybackMedia.danmakuSearch(), (spec, anew) -> { if (service() != null) player().syncDanmaku(spec, anew); });
+    public static final int DANMAKU_LOADING = -1, DANMAKU_FAILED = -2;
+    // How many comments the danmaku shown has, or how its load stands.
+    private int mDanmakuCount = DANMAKU_LOADING;
     // When the playing episode's address arrived: a plugin's push is logged with its age against it.
     private long mDanmakuAt;
+    // What a plugin pushes by itself lands within a second of the address (users' logs, 386 to 945ms); one the user
+    // picks in the plugin's own window takes longer.
+    private static final long DANMAKU_PUSH_BY_USER_MS = 5_000;
     private static final long PAUSED_HIDE_MS = java.util.concurrent.TimeUnit.MINUTES.toMillis(5);
     private View mFocus2;
     // The action-strip control that last had focus, for Up from the time bar.
@@ -413,6 +417,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
             updateMoreLabels();
             updateDayTime();
         });
+        mBinding.control.action.danmakuPick.setOnClickListener(view -> { hideControl(); DanmakuPickDialog.show(this); });
         mBinding.control.action.speed.setOnLongClickListener(view -> onSpeedLong());
         mBinding.control.action.ending.setOnLongClickListener(view -> onEndingReset());
         mBinding.control.action.opening.setOnLongClickListener(view -> onOpeningReset());
@@ -677,13 +682,10 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public void loadDanmaku(Result result, History history, Episode episode) {
-        mDanmakuResult = result;
-        mDanmakuHistory = history;
-        mDanmakuEpisode = episode;
         mDanmakuAt = android.os.SystemClock.elapsedRealtime();
         // Danmaku the user switched on stays on from episode to episode, with 自动搜索 off too.
         boolean follow = isDanmakuOn() && result.getDanmaku().isEmpty();
-        VodPlaybackMedia.searchDanmaku(result, history, episode, player().danmakuReceiver(false), player().danmakuReceiver(true), follow ? () -> {} : null);
+        VodPlaybackMedia.loadDanmaku(mDanmaku, playSpec(), result, history, episode, follow);
     }
 
     @Override
@@ -1514,7 +1516,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         if (!(fresh instanceof TextView text)) return;
         android.widget.GridLayout grid = mBinding.control.action.moreGrid;
         List<View> own = Arrays.asList(mBinding.control.action.player, mBinding.control.action.decode, mBinding.control.action.render,
-                mBinding.control.action.repeat, mBinding.control.action.screenInfo, mBinding.control.action.netSpeed, mBinding.control.action.dayTime,
+                mBinding.control.action.repeat, mBinding.control.action.screenInfo, mBinding.control.action.netSpeed, mBinding.control.action.dayTime, mBinding.control.action.danmakuPick,
                 mBinding.control.action.parse, mBinding.control.action.video, mBinding.control.action.edition, mBinding.control.action.chapter);
         for (int i = grid.getChildCount() - 1; i >= 0; i--) {
             View old = grid.getChildAt(i);
@@ -1657,7 +1659,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         hideControl();
     }
 
-    // A tap turns danmaku on or off (no picker). Turning it on fetches the playing episode's danmaku at once.
+    // A tap turns danmaku on or off (no picker: that is 换弹幕 in 更多). Turning it on fetches the playing episode's danmaku at once.
     private void onDanmaku() {
         boolean on = !isDanmakuOn();
         player().enableDanmaku(on);
@@ -1665,9 +1667,9 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         DiagnosticLog.write(App.get(), "danmaku_toggle", "on=" + on + " selected=" + selected + " api=" + !DanmakuSetting.getEffectiveApiUrl().isEmpty());
         // A source's danmaku comes through its plugin, which can take half a minute the first time.
         if (on && selected) Notify.show(R.string.danmaku_loading);
-        if (on && !selected && mDanmakuResult != null && mDanmakuEpisode != null) {
+        if (on && !selected && mDanmaku.getSpec() != null) {
             Notify.show(R.string.danmaku_searching);
-            VodPlaybackMedia.searchDanmaku(mDanmakuResult, mDanmakuHistory, mDanmakuEpisode, player().danmakuReceiver(false), player().danmakuReceiver(true), this::onDanmakuMissing);
+            mDanmaku.searchNow(this::onDanmakuMissing);
         }
         updateDanmakuLabel();
         setR1Callback();
@@ -1678,11 +1680,62 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     @Override
-    protected void onDanmakuFailed() {
-        if (isDanmakuOn()) Notify.show(R.string.danmaku_load_failed);
+    protected void onDanmakuLoading() {
+        setDanmakuCount(DANMAKU_LOADING);
     }
 
-    private boolean isDanmakuOn() {
+    @Override
+    protected void onDanmakuLoaded(int count) {
+        setDanmakuCount(count);
+    }
+
+    @Override
+    protected void onDanmakuGone(boolean failed) {
+        setDanmakuCount(failed ? DANMAKU_FAILED : 0);
+        if (!isDanmakuOn()) return;
+        if (mDanmaku.isByHand()) {
+            // The window says it itself while it is open.
+            if (!mDanmaku.isOpen()) Notify.show(R.string.danmaku_pick_gone);
+            return;
+        }
+        Runnable missing = () -> { if (failed && isDanmakuOn()) Notify.show(R.string.danmaku_load_failed); };
+        if (!mDanmaku.searchInstead(missing)) missing.run();
+    }
+
+    private void setDanmakuCount(int count) {
+        mDanmakuCount = count;
+        mDanmaku.changed();
+    }
+
+    public int getDanmakuCount() {
+        return mDanmakuCount;
+    }
+
+    public DanmakuSession getDanmaku() {
+        return mDanmaku;
+    }
+
+    /** 换弹幕: this one, whatever arrives later. */
+    public void pickDanmaku(Danmaku item) {
+        mDanmaku.pick(item);
+        onDanmakuChosen(item.getOrigin());
+    }
+
+    /** 换弹幕: automatic again. */
+    public void restoreDanmaku() {
+        mDanmaku.restore();
+        onDanmakuChosen("auto");
+    }
+
+    private void onDanmakuChosen(String kind) {
+        // Choosing one says that danmaku is wanted.
+        if (!isDanmakuOn() && service() != null) player().enableDanmaku(true);
+        updateDanmakuLabel();
+        mDanmaku.changed();
+        DiagnosticLog.write(App.get(), "danmaku_choice", "kind=" + kind + " results=" + mDanmaku.getResults().size());
+    }
+
+    public boolean isDanmakuOn() {
         return DanmakuSetting.isLoad() && DanmakuSetting.isShow();
     }
 
@@ -2023,11 +2076,16 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     /**
      * A plugin hands over a danmaku (its own search window, 弹幕云搜). It says nothing of the episode it is
      * for and goes on whatever plays now, so the log keeps how long this episode had been open: one that
-     * lands right after a change of episode was asked for the episode before.
+     * lands right after a change of episode was asked for the episode before. One the user picked in 换弹幕 stays.
      */
     private void onDanmakuPushed(String path) {
-        DiagnosticLog.write(App.get(), "danmaku_push", "age=" + (mDanmakuAt == 0 ? -1 : android.os.SystemClock.elapsedRealtime() - mDanmakuAt) + "ms");
-        player().setDanmaku(Danmaku.from(path).origin(Danmaku.PUSH));
+        long age = mDanmakuAt == 0 ? -1 : android.os.SystemClock.elapsedRealtime() - mDanmakuAt;
+        boolean byUser = age >= DANMAKU_PUSH_BY_USER_MS;
+        boolean playing = playSpec() != null;
+        boolean shown = playing && mDanmaku.push(Danmaku.from(path).origin(Danmaku.PUSH), byUser);
+        DiagnosticLog.write(App.get(), "danmaku_push", "age=" + age + "ms shown=" + shown);
+        // Asked for in the plugin's own window, it would otherwise seem to have done nothing.
+        if (byUser && playing && !shown && mDanmaku.isByHand()) Notify.show(R.string.danmaku_pick_pushed);
     }
 
     @Override
@@ -2455,7 +2513,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mClock.release();
         mDayTime.release();
         saveHistory(true);
-        DanmakuApi.cancel();
+        mDanmaku.release();
         RefreshEvent.keep();
         App.removeCallbacks(mR1, mR2, mR3, mR4);
         super.onDestroy();

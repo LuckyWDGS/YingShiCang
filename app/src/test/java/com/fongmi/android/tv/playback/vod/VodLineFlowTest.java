@@ -37,6 +37,7 @@ public class VodLineFlowTest {
     private final List<String> searches = new ArrayList<>();
     private final List<String> errors = new ArrayList<>();
     private final List<String> notices = new ArrayList<>();
+    private final List<String> danmaku = new ArrayList<>();
     private int freshDetails;
     // As the database does once another source's history of the same title is saved.
     private boolean mergedAway;
@@ -2468,6 +2469,19 @@ public class VodLineFlowTest {
         assertEquals("asked under the one before", numberOf("配置二"), controller.getConfigId());
     }
 
+    /** Each quality is an address of its own, which knows nothing of the danmaku found for the one before. */
+    @Test
+    public void anotherQualityAsksForTheEpisodesDanmakuAgain() {
+        saved("线路一", "第2集");
+        open(line("线路一", 3));
+        addressArrives();
+        assertEquals(List.of("第2集"), danmaku);
+        Result other = new Result();
+        other.setUrl("http://127.0.0.1/other");
+        controller.selectQuality(other);
+        assertEquals(List.of("第2集", "第2集"), danmaku);
+    }
+
     private final class SavedHistory extends VodHistoryPolicy {
         // The first source's history is the saved one; another source has its own (stale, or none yet).
         @Override public History findOrCreate(String key, int cid, String mark, Vod item) {
@@ -2530,7 +2544,7 @@ public class VodLineFlowTest {
         @Override public void startPlayback(Result result, boolean useParse, long startPositionMs, MediaMetadata metadata) { filmKey = getHistoryKey(); }
         @Override public boolean preloadPlayback(Result result, long startPositionMs, MediaMetadata metadata) { return preloading; }
         @Override public void clearPreload() {}
-        @Override public void loadDanmaku(Result result, History history, Episode episode) {}
+        @Override public void loadDanmaku(Result result, History history, Episode episode) { danmaku.add(episode.getName()); }
         @Override public void renderDetail(Vod item, History history) {}
         @Override public void renderVodUpdate(Vod item) {}
         @Override public void renderEmptyDetail() {}
