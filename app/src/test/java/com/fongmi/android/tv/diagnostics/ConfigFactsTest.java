@@ -48,7 +48,8 @@ public class ConfigFactsTest {
     @Test
     public void nothingButTheMarkAndNumbersIsKept() {
         ConfigFacts facts = of(CONFIG).plugin("0123456789abcdef".repeat(4));
-        assertEquals("0123456789abcdef", facts.plugin());
+        // As long as in plugin_package and crash_context, to be found there.
+        assertEquals("0123456789ab", facts.plugin());
         assertTrue(facts.toString(), facts.toString().matches("[\\w\\[\\]=, ]+"));
         assertEquals("", facts.plugin(null).plugin());
         assertEquals("", facts.plugin("https://example.com/a.jar").plugin());

@@ -246,7 +246,7 @@ public class JarLoader {
         load(key, file, null);
     }
 
-    /** sha: the file's SHA-256 when the caller already has it (the verified copy's marker). */
+    /** sha: the file's SHA-256 when the caller already has it (JarArtifact, which verified the file). */
     private void load(String key, File file, String sha) {
         checkCancellation();
         if (!Path.exists(file) || !file.setReadOnly()) throw new IllegalStateException("源插件文件不可用");
@@ -414,7 +414,7 @@ public class JarLoader {
                 return;
             }
         }
-        fetch(key, jar, checksum(declared), file -> load(key, file));
+        fetch(key, jar, checksum(declared), (file, sha) -> load(key, file, sha));
     }
 
     /** The package could not be fetched (not cancelled, not a bad file): its sources take this answer for a while. */
@@ -486,17 +486,26 @@ public class JarLoader {
         if (file == null || before == null || !loaders.containsKey(key)) return;
         long started = android.os.SystemClock.elapsedRealtime();
         String outcome;
+        String[] now = {null};
         try {
             synchronized (locks.computeIfAbsent(key, k -> new Object())) {
-                fetch(key, address, checksum(declared), fetched -> { });
+                fetch(key, address, checksum(declared), (fetched, sha) -> now[0] = sha);
             }
-            outcome = before.equals(JarArtifact.hash(file, "SHA-256")) ? "same" : "changed";
+            outcome = before.equals(now[0]) ? "same" : "changed";
         } catch (Throwable e) {
             Throwable cause = e.getCause() == null ? e : e.getCause();
             outcome = "kept:" + cause.getClass().getSimpleName();
         }
         com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_refresh",
                 "ms=" + (android.os.SystemClock.elapsedRealtime() - started) + " outcome=" + outcome);
+    }
+
+    /**
+     * The SHA-256 of the package this process uses for the address, null when it has none: a packed one stays loaded
+     * when the file at the address becomes another (PackedLoaders).
+     */
+    public String loadedHash(String jar) {
+        return hashes.get(Crypto.md5(jar));
     }
 
     public DexClassLoader dex(String jar) {

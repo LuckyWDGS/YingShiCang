@@ -124,6 +124,11 @@ public class BaseLoader {
         if (recent) jarLoader.setRecent(key);
     }
 
+    /** The SHA-256 of the plugin package in use for this address (JarLoader.loadedHash). */
+    public String loadedHash(String jar) {
+        return jarLoader.loadedHash(jar);
+    }
+
     public DexClassLoader dex(String jar) {
         return jarLoader.dex(jar);
     }
