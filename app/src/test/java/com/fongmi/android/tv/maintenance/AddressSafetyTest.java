@@ -22,7 +22,9 @@ public class AddressSafetyTest {
                 "http://xn--z7x900a.com", "http://example.fun:63/小米/DEMO.json", "https://7213.example.vip/%E5%B0%8F%E7%B1%B3",
                 "https://raw.githubusercontent.com/CatVodSpider/TVBox/refs/heads/main/0827.json", "https://gitlab.com/someone/tvbox/-/raw/main/tv1.json?ref_type=heads",
                 "https://gitee.com/someone/tvbox/raw/master/tvbox2024.json", "https://cdn.jsdelivr.net/gh/someone/tvbox@main/m3u8/index.js",
-                "https://example.com/box/v1.2.3/api.json?v=2", "https://example.com/tv?type=json&raw=true", "https://example.com/tv?");
+                "https://example.com/box/v1.2.3/api.json?v=2", "https://example.com/tv?type=json&raw=true", "https://example.com/tv?",
+                "https://raw.githubusercontent.com/CatVodTVOfficial/TVBoxOSC/main/tv.json", "https://gh-proxy.com/raw.githubusercontent.com/gaotianliuyun/hjdhnx/master/subject.json",
+                "https://example.com/zhongzhuang/fantaiying.txt", "https://example.com/Yoursmile7/tvboxconfig.json");
     }
 
     /** Whatever the name: k, code, pin and sig are as good a key as token. */
@@ -30,7 +32,8 @@ public class AddressSafetyTest {
     public void aQueryIsKeptUnlessItOnlyChoosesAForm() {
         kept("query", "https://example.com/tv?token=abc", "https://example.com/tv?k=abc", "https://example.com/tv?code=1234", "https://example.com/tv?pin=1",
                 "https://example.com/tv?sig=x", "https://example.com/tv?AbCdEf", "https://example.com/tv?v=2&u=me", "https://example.com/tv?v=a8f3k2d9",
-                "https://example.com/tv?type=sk%2D12", "https://example.com/tv?ref=0123456789", "https://example.com/tv?v=2&");
+                "https://example.com/tv?type=sk%2D12", "https://example.com/tv?ref=0123456789", "https://example.com/tv?v=2&",
+                "https://example.com/tv?v=kqxzwvbn", "https://example.com/tv?type=KQXZWVBN");
     }
 
     @Test
@@ -42,6 +45,20 @@ public class AddressSafetyTest {
                 "https://example.com/会员/小王", "https://example.com/AiQxYzWq", "https://example.com/tv;id=2", "https://example.com/tv%20box", "https://example.com/%2561",
                 "https://example.com/%zz", "https://example.com/https%3A%2F%2Fme%3Aword%40host.com", "https://example.com/bWU6c2VjcmV0", "https://example.com/a@b/tv.json",
                 "https://example.com/0812/0923/1011/tv.json");
+    }
+
+    /** user12 says whose it is as well as user/12 does. */
+    @Test
+    public void aPrivateWordIsFoundWithANumberOrInsideAnother() {
+        kept("path", "https://example.com/user12/tv.json", "https://example.com/vip8/tv.json", "https://example.com/uid7.json", "https://example.com/myToken/tv.json",
+                "https://example.com/userKey/tv.json", "https://example.com/mytoken/tv.json", "https://example.com/MYSECRET.json");
+        kept("host", "https://vip1.example.com/tv", "https://usertoken.example.com/tv");
+    }
+
+    /** Letters alone can be a code too: too few vowels for a word, or longer than any name. */
+    @Test
+    public void aCodeOfLettersInThePathIsKept() {
+        kept("path", "https://example.com/kqzvbaxwmn/tv.json", "https://example.com/KQZVBAXWMN/tv.json", "https://example.com/mzakwertopqlibnd/tv.json", "https://example.com/tzbakwxdfeqm.json");
     }
 
     @Test
@@ -68,7 +85,8 @@ public class AddressSafetyTest {
         kept("lan", "http://localhost:9978/tv", "http://nas:5000/tv", "http://box.local/tv", "http://tv.lan", "http://a.home.arpa/tv");
         kept("ip", "http://192.168.1.8/tv", "http://8.8.8.8/tv", "http://127.1/tv", "http://0x7f000001/tv", "http://2130706433/tv", "http://[2001:db8::1]:80/tv", "http://192。168。1。8/tv");
         kept("dynamic", "http://me.ddns.net:8080/tv", "https://abc.synology.me/tv", "http://me.oicp.net/tv", "http://nas.example.com/tv", "http://home.example.com/tv",
-                "http://myddns.example.com/tv", "http://1-2-3-4.nip.io/tv", "https://quiet-fox.trycloudflare.com/tv");
+                "http://myddns.example.com/tv", "http://1-2-3-4.nip.io/tv", "https://quiet-fox.trycloudflare.com/tv",
+                "http://me.tplinkdns.com/tv", "http://me.x3322.net/tv", "http://me.myfritz.net/tv", "http://me.dns.army/tv");
     }
 
     /** The code of a customer can stand in the name of the host. */

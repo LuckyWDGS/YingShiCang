@@ -22,15 +22,18 @@ public final class AddressSafety {
     /** What a file may end in; "m3u8" and "mp4" would read as codes otherwise. */
     private static final Set<String> EXTENSIONS = Set.of("json", "txt", "js", "py", "php", "jar", "xml", "html", "htm", "md", "m3u", "m3u8",
             "asp", "aspx", "jsp", "bmp", "png", "jpg", "jpeg", "gif", "webp", "conf", "cfg", "ini", "zip", "bin", "mp3", "mp4");
-    private static final Set<String> WORDS = Set.of("m3u8", "p2p", "mp3", "mp4", "h264", "h265", "utf8");
+    private static final Set<String> WORDS = Set.of("m3u8", "p2p", "mp3", "mp4", "h264", "h265", "utf8", "githubusercontent");
     /** A path that has one of these names whose it is, or is followed by what must not be passed on. */
     private static final Set<String> PRIVATE = Set.of("token", "tokens", "key", "keys", "apikey", "auth", "oauth", "sign", "signature", "sig",
             "user", "users", "uid", "uuid", "account", "accounts", "member", "members", "vip", "subscribe", "subscription", "sub", "password",
             "passwd", "pass", "pwd", "pw", "pin", "code", "secret", "secrets", "private", "personal", "login", "session", "cookie", "ticket", "share");
+    /** And these also in the middle of a word: mytoken, usersecret. */
+    private static final List<String> PRIVATE_PARTS = List.of("token", "secret", "passw", "apikey", "subscri");
     private static final List<String> PRIVATE_HAN = List.of("口令", "密码", "密钥", "会员", "私人", "私有", "个人", "账号", "帐号", "订阅", "授权", "用户");
     /** Parameters that choose a version or a form; anything else, however short, may be a key (k, code, pin, sig …). */
     private static final Set<String> PARAMETERS = Set.of("v", "ver", "version", "type", "format", "raw", "ref", "ref_type", "inline", "lang", "charset");
-    private static final Pattern VALUE = Pattern.compile("[A-Za-z]{1,8}|\\d{1,2}(\\.\\d{1,2}){0,2}");
+    /** The values such a parameter has; eight letters nobody can read are a key under any name (v=kqxzwvbn). */
+    private static final Pattern VALUE = Pattern.compile("(?i)true|false|main|master|heads|tags|json|txt|text|raw|html|js|m3u8?|tvbox|zh|cn|en|gbk|v?\\d{1,2}(\\.\\d{1,2}){0,2}");
     /** Names that are only good inside a network. */
     private static final Set<String> LOCAL = Set.of("local", "localhost", "localdomain", "lan", "internal", "intranet", "corp", "home", "arpa",
             "private", "test", "invalid", "example", "onion", "router");
@@ -46,7 +49,7 @@ public final class AddressSafety {
             "quickconnect.to", "quickconnect.cn", "myqnapcloud.com", "myqnapcloud.cn", "mynetname.net", "fnos.net", "5ddd.com",
             "ddns.net", "ddns.me", "ddns.org", "dyndns.org", "dyndns.info", "dnsalias.com", "dnsalias.net", "homeip.net", "homelinux.org", "no-ip.org", "no-ip.biz", "no-ip.info",
             "hopto.org", "zapto.org", "sytes.net", "serveftp.com", "servehttp.com", "myftp.org", "myvnc.com", "redirectme.net", "webhop.me",
-            "duckdns.org", "dynu.net", "dynv6.net", "freeddns.org", "mooo.com", "nsupdate.info", "freemyip.com", "nip.io", "sslip.io", "xip.io",
+            "duckdns.org", "dynu.net", "dynv6.net", "dns.army", "dns.navy", "v6.army", "v6.navy", "v6.rocks", "freeddns.org", "mywire.org", "tplinkdns.com", "myfritz.net", "x3322.net", "x3322.org", "luyouxia.net", "bounceme.net", "gotdns.ch", "mooo.com", "nsupdate.info", "freemyip.com", "nip.io", "sslip.io", "xip.io",
             "ngrok.io", "ngrok.app", "ngrok.dev", "ngrok-free.app", "ngrok-free.dev", "trycloudflare.com", "cfargotunnel.com", "loca.lt", "ts.net",
             "cpolar.cn", "cpolar.top", "cpolar.io", "natappfree.cc", "natapp1.cc", "nat123.net", "nat123.cc", "vaiwan.com", "vaiwan.cn", "natfrp.cloud", "sakurafrp.com");
 
@@ -177,7 +180,9 @@ public final class AddressSafety {
         if (digits(segment) > 4 || switches(segment.replaceAll("[^A-Za-z0-9]", "")) > 3) return false;
         for (String part : segment.split("[^A-Za-z0-9]+")) {
             if (part.isEmpty() || WORDS.contains(part.toLowerCase(Locale.ROOT))) continue;
-            if (PRIVATE.contains(part.toLowerCase(Locale.ROOT))) return false;
+            // Numbered or run together they are the same words: user12, vip8, myToken, mytoken.
+            for (String name : part.split("[0-9]+|(?<=[a-z])(?=[A-Z])")) if (PRIVATE.contains(name.toLowerCase(Locale.ROOT))) return false;
+            for (String name : PRIVATE_PARTS) if (part.toLowerCase(Locale.ROOT).contains(name)) return false;
             String number = part.replaceAll("[^0-9]", "");
             if (!number.isEmpty() && !label && !number(number)) return false;
             if (switches(part) > 1 || !word(part.replaceAll("[0-9]", ""))) return false;
@@ -197,16 +202,27 @@ public final class AddressSafety {
         return count;
     }
 
-    /** Letters that can be said, or a short abbreviation; CatVodSpider is one, AiQxYzWq is not. */
+    /**
+     * Letters that can be said, or a short abbreviation; CatVodSpider and hjdhnx are such, AiQxYzWq is not, nor is
+     * kqzvbaxwmn: a code of letters alone has too few vowels, or goes on for longer than names do.
+     */
     private static boolean word(String letters) {
         if (letters.length() > 20) return false;
-        int humps = 0, consonants = 0;
+        int humps = 0, run = 0, vowels = 0, consonants = 0, most = 0;
         for (int i = 0; i < letters.length(); i++) {
             char c = letters.charAt(i);
-            if (i > 0 && Character.isUpperCase(c) && Character.isLowerCase(letters.charAt(i - 1))) humps++;
-            consonants = "aeiouyAEIOUY".indexOf(c) < 0 ? consonants + 1 : 0;
-            if (consonants > 6) return false;
+            if (i > 0 && Character.isUpperCase(c) && Character.isLowerCase(letters.charAt(i - 1))) {
+                humps++;
+                run = 0;
+            }
+            if (++run > 14) return false;
+            boolean vowel = "aeiouyAEIOUY".indexOf(c) >= 0;
+            if (vowel) vowels++;
+            consonants = vowel ? 0 : consonants + 1;
+            most = Math.max(most, consonants);
         }
-        return letters.length() < 5 || humps <= 3 && humps * 4 <= letters.length();
+        if (letters.length() < 5) return true;
+        if (humps > 3 || humps * 4 > letters.length()) return false;
+        return letters.length() < 8 ? most <= 6 : most <= 4 && vowels * 4 >= letters.length();
     }
 }
