@@ -81,6 +81,12 @@ public final class DanmakuPickDialog extends BaseSideSheetDialog implements Danm
         screen().getDanmaku().open(this::render);
     }
 
+    /** On the row in use, with rows above it in sight: at the very top it hid 自动选择 and 改搜索词 (LDPlayer, 2026-12-26). */
+    private void open(int position) {
+        focus(position);
+        ((LinearLayoutManager) binding.recycler.getLayoutManager()).scrollToPositionWithOffset(position, ResUtil.dp2px(140));
+    }
+
     /** Scrolls to a row and puts the remote on it with the layout that shows it. */
     private void focus(int position) {
         binding.recycler.scrollToPosition(position);
@@ -99,7 +105,7 @@ public final class DanmakuPickDialog extends BaseSideSheetDialog implements Danm
         boolean first = adapter.getItemCount() == 0;
         if (!adapter.setRows(getRows()) || adapter.getItemCount() == 0) return;
         // Also when the rows come after the window, opened before the first address: no key leads from the empty list into them.
-        if (first) focus(adapter.getStart());
+        if (first) open(adapter.getStart());
         else OneShotPreDrawListener.add(binding.recycler, this::keepFocus);
     }
 
