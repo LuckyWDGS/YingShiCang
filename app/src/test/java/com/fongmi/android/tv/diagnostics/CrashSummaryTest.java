@@ -2,6 +2,7 @@ package com.fongmi.android.tv.diagnostics;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -38,6 +39,8 @@ public class CrashSummaryTest {
         }
         for (Throwable error : new Throwable[]{new RuntimeException("片名"), new java.io.IOException("片名"), new java.io.FileNotFoundException("/sdcard/片名.mp4"), new NumberFormatException("For input string: \"片名\""),
                 new IllegalArgumentException("片名"), new AssertionError("片名"), new Own("片名"),
+                // The runtime's own type, and the words of whoever threw it.
+                new IllegalStateException("没有找到 片名"), new NullPointerException("片名"),
                 // Made from its cause, an error repeats what that one says.
                 new IllegalStateException(new java.io.IOException("片名")), new SecurityException(new RuntimeException(new java.io.IOException("片名"))),
                 new IllegalStateException(new IllegalStateException(new java.io.IOException("片名"))), new RuntimeException("片名", new RuntimeException("片名", new RuntimeException("片名")))}) {
@@ -46,6 +49,17 @@ public class CrashSummaryTest {
             assertFalse(summary, summary.contains("片名"));
         }
         assertTrue(DiagnosticLog.crashSummary(new SecurityException("Permission Denial: dat=content://media/片名 cmp=a.b/.C")).startsWith("java.lang.SecurityException: Permission Denial: dat=[url] cmp=a.b/.C at "));
+    }
+
+    /** Gson says what it was given, all of it, in the runtime's own type. */
+    @Test
+    public void theValueGsonWasGivenStaysOut() {
+        for (String json : new String[]{"\"Some Title\"", "[{\"name\":\"Some Title\",\n\"file\":\"/sdcard/a.mkv\"}]", "12345"}) {
+            IllegalStateException error = assertThrows(IllegalStateException.class, () -> com.google.gson.JsonParser.parseString(json).getAsJsonObject());
+            assertTrue(error.getMessage(), error.getMessage().contains(com.google.gson.JsonParser.parseString(json).toString()));
+            assertTrue(DiagnosticLog.crashSummary(error).startsWith("java.lang.IllegalStateException: Not a JSON Object at "));
+            assertTrue(DiagnosticLog.crashSummary(new IllegalStateException(error)).startsWith("java.lang.IllegalStateException: java.lang.IllegalStateException: Not a JSON Object at "));
+        }
     }
 
     @Test

@@ -139,7 +139,10 @@ public final class DiagnosticLog {
             String inner = cause.getMessage();
             if (inner != null && !inner.isEmpty() && !told(cause) && message.contains(inner)) return "";
         }
-        return ": " + message.replaceAll("[A-Za-z][A-Za-z0-9+.-]*://\\S+", "[url]");
+        // Gson writes the value it was given behind its own words: IllegalStateException: Not a JSON Object: "…"
+        String text = message.replaceFirst("(?s)(Not a JSON \\w+):.*", "$1").replaceAll("[A-Za-z][A-Za-z0-9+.-]*://\\S+", "[url]");
+        // The runtime writes no Chinese: that is a title, or a sentence of the plugin's.
+        return text.codePoints().anyMatch(c -> Character.UnicodeScript.of(c) == Character.UnicodeScript.HAN) ? "" : ": " + text;
     }
 
     /** Exception, top frames and a short cause chain, bounded so a crash cannot flood the log; its message only when it names code. */
