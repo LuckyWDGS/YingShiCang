@@ -18,6 +18,7 @@ import com.fongmi.android.tv.server.Nano;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.service.PlaybackService;
+import com.fongmi.android.tv.source.SourceManager;
 import com.fongmi.android.tv.utils.FileUtil;
 import com.fongmi.android.tv.utils.Notify;
 import com.github.catvod.net.OkHttp;
@@ -186,19 +187,21 @@ public class Action implements Process {
         if (config.getUrl() == null) return;
         if (config.getUrl().equals(VodConfig.getUrl())) {
             if (force) History.delete(config.getId());
-            History.sync(targets);
+            History.sync(config.getId(), targets);
             RefreshEvent.history();
         } else {
-            VodConfig.load(config, getCallback(targets, force, config.getId()));
+            SourceManager.open(config, getCallback(config, targets, force));
         }
     }
 
-    private Callback getCallback(List<History> targets, boolean force, int cid) {
+    private Callback getCallback(Config config, List<History> targets, boolean force) {
         return new Callback() {
             @Override
             public void success() {
-                if (force) History.delete(cid);
-                History.sync(targets);
+                int cid = VodConfig.getCid();
+                // An address that has become a catalog leads to one of its lines, with a history of its own: nothing of that is replaced.
+                if (force && config.getUrl().equals(VodConfig.getUrl())) History.delete(cid);
+                History.sync(cid, targets);
                 RefreshEvent.history();
             }
 

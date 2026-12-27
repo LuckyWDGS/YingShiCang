@@ -52,6 +52,11 @@ public class Danmaku {
         return name == null || name.isEmpty() ? getUrl() : name;
     }
 
+    /** Without a name getName() answers the address, which may carry a token: not to be read, shown or kept as a name. */
+    public boolean isNamed() {
+        return name != null && !name.trim().isEmpty() && !name.equals(url) && !name.contains("://");
+    }
+
     public String getUrl() {
         return url == null ? "" : url;
     }

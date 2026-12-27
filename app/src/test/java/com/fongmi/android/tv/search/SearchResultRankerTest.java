@@ -208,6 +208,35 @@ public class SearchResultRankerTest {
         assertEquals(0, query.score(queryTitle));
     }
 
+    @Test
+    public void oneSeasonIsTheSameWorkHoweverItIsWritten() {
+        for (String title : List.of("现在就出发4", "现在就出发第四季", "现在就出发 第4季", "现在就出发S04", "现在就出发第四季 4K", "现在就出发4[2026]"))
+            assertTrue(title, SearchResultRanker.sameWork(title, "", "现在就出发 第四季", "2026"));
+        for (String title : List.of("现在就出发", "现在就出发3", "现在就出发第三季", "现在就出发 4K", "现在就出发4番外"))
+            assertFalse(title, SearchResultRanker.sameWork(title, "", "现在就出发4", ""));
+    }
+
+    @Test
+    public void yearsFarApartAreTwoFilmsOfOneName() {
+        assertTrue(SearchResultRanker.sameWork("倚天屠龙记", "2019", "倚天屠龙记", "2019"));
+        assertTrue("began in one year, runs in the next", SearchResultRanker.sameWork("现在就出发4", "2025", "现在就出发4", "2026"));
+        assertTrue(SearchResultRanker.sameWork("倚天屠龙记", "", "倚天屠龙记", "2019"));
+        assertFalse(SearchResultRanker.sameWork("倚天屠龙记", "2003", "倚天屠龙记", "2019"));
+    }
+
+    @Test
+    public void aYearToldInTheTitleAloneCountsToo() {
+        for (String title : List.of("天龙八部 [2003]", "天龙八部(2003)", "天龙八部【2003】", "天龙八部 2003 4K")) {
+            assertEquals("the title itself is the same", 0, SearchResultRanker.titleRank(title, "天龙八部"));
+            assertFalse(title, SearchResultRanker.sameWork(title, "", "天龙八部", "2021"));
+            assertTrue(title, SearchResultRanker.sameWork(title, "", "天龙八部", "2003"));
+            assertTrue("nobody knows which one is wanted", SearchResultRanker.sameWork(title, "", "天龙八部", ""));
+        }
+        assertTrue("a year apart", SearchResultRanker.sameWork("天龙八部 [2020]", "", "天龙八部", "2021"));
+        assertTrue("its own field says more", SearchResultRanker.sameWork("天龙八部 [2003]", "2021", "天龙八部", "2021"));
+        assertTrue("a year that is the name", SearchResultRanker.sameWork("1917", "", "1917", "2019"));
+    }
+
     private static List<String> sortedTitles(SearchResultRanker.Query query, String... titles) {
         List<ScoredTitle> scored = new ArrayList<>();
         for (String title : titles) scored.add(new ScoredTitle(title, query.score(title)));

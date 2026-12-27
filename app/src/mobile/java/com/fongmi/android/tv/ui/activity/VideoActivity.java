@@ -42,7 +42,6 @@ import com.bumptech.glide.request.transition.Transition;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.api.DanmakuApi;
 import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Danmaku;
@@ -66,6 +65,7 @@ import com.fongmi.android.tv.playback.PlaybackIntent;
 import com.fongmi.android.tv.playback.PlaybackOrientation;
 import com.fongmi.android.tv.playback.PlaybackReset;
 import com.fongmi.android.tv.playback.PlaybackResult;
+import com.fongmi.android.tv.playback.vod.DanmakuSession;
 import com.fongmi.android.tv.playback.vod.VodDetailResult;
 import com.fongmi.android.tv.playback.vod.VodPlayRequest;
 import com.fongmi.android.tv.playback.vod.VodPlaybackController;
@@ -88,6 +88,7 @@ import com.fongmi.android.tv.ui.dialog.CastDialog;
 import com.fongmi.android.tv.ui.dialog.ChapterDialog;
 import com.fongmi.android.tv.ui.dialog.ControlDialog;
 import com.fongmi.android.tv.ui.dialog.DanmakuDialog;
+import com.fongmi.android.tv.ui.dialog.DanmakuSearchDialog;
 import com.fongmi.android.tv.ui.dialog.EditionDialog;
 import com.fongmi.android.tv.ui.dialog.EpisodeGridDialog;
 import com.fongmi.android.tv.ui.dialog.EpisodeListDialog;
@@ -120,6 +121,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     private ActivityVideoBinding mBinding;
     private VideoViewModel mViewModel;
     private VodPlaybackController mVod;
+    private final DanmakuSession mDanmaku = new DanmakuSession(VodPlaybackMedia.danmakuSearch(), (spec, anew) -> { if (service() != null) player().syncDanmaku(spec, anew); });
     private FlagAdapter mFlagAdapter;
     private EpisodeAdapter mEpisodeAdapter;
     private QualityAdapter mQualityAdapter;
@@ -295,6 +297,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         saveHistory(true);
         mVod.reset();
         setIntent(intent);
+        checkKeepImg();
         updateNavigationKey();
         checkControl();
         setOrient();
@@ -449,7 +452,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private void onSearchObserved(Result result) {
-        mVod.onSearchResult(result);
+        for (Result batch : mViewModel.takeSearch()) mVod.onSearchResult(batch);
     }
 
     @Override
@@ -464,7 +467,15 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void setVodId(String id) {
+        String from = getHistoryKey();
         getIntent().putExtra("id", id);
+        // The film in the player is of the same title (TV page).
+        if (service() != null) player().renameTitle(from, getHistoryKey());
+    }
+
+    /** The key the title in hand had until now: what was chosen for it (硬解/软解) stays. */
+    private void followTitle(String from) {
+        if (service() != null) player().followTitle(from, getHistoryKey());
     }
 
     @Override
@@ -551,8 +562,11 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void prepareSource(Vod item) {
+        String from = getHistoryKey();
         getIntent().putExtra("key", item.getSiteKey());
         getIntent().putExtra("id", item.getId());
+        followTitle(from);
+        checkKeepImg();
         mBinding.swipeLayout.setRefreshing(true);
         mBinding.swipeLayout.setEnabled(false);
         putPic(getIntent(), item.getPic());
@@ -574,7 +588,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void resetPlaybackForError(String msg) {
-        mBinding.swipeLayout.setEnabled(true);
+        endRefresh();
         PlaybackReset.afterError(player(), () -> mClock.setCallback(null));
         showError(msg);
     }
@@ -592,7 +606,17 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public boolean preloadPlayback(Result result, long startPositionMs, MediaMetadata metadata) {
-        return player().preload(PlaySpec.from(result, getHistoryKey(), metadata), startPositionMs, isShortDrama());
+        return player().preload(PlaySpec.from(result, getHistoryKey(), metadata).setRefusalFinal(hasSource()), startPositionMs, isShortDrama());
+    }
+
+    /** The title is a source's, which can be asked for another address; one pushed or cast has only that. */
+    private boolean hasSource() {
+        return !SiteApi.PUSH.equals(getKey()) && !getIntent().getBooleanExtra("cast", false);
+    }
+
+    @Override
+    protected boolean isRefusalFinal() {
+        return hasSource() && mVod.isUntried();
     }
 
     @Override
@@ -601,8 +625,14 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     @Override
+    public void awaitDanmaku(History history, Episode episode) {
+        mDanmaku.await(history.getVodName(), episode.getName());
+    }
+
+    @Override
     public void loadDanmaku(Result result, History history, Episode episode) {
-        VodPlaybackMedia.searchDanmaku(result, history, episode, player().danmakuReceiver(false), player().danmakuReceiver(true));
+        VodPlaybackMedia.loadDanmaku(mDanmaku, playSpec(), result, history, episode, false);
+        DanmakuSearchDialog.playChanged(this);
     }
 
     @Override
@@ -635,6 +665,15 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     @Override
     public void renderEmptyDetail() {
         showEmpty();
+    }
+
+    @Override
+    public void renderUnopened(History history) {
+        App.removeCallbacks(mR4);
+        mBinding.progressLayout.showContent();
+        if (mBinding.name.getText().length() == 0) mBinding.name.setText(getVodName());
+        if (mHistory == null) mHistory = history;
+        checkKeepImg();
     }
 
     @Override
@@ -747,13 +786,13 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     @Override
-    public void showSwitchLine(Flag flag) {
-        Notify.show(getString(R.string.play_switch_flag, flag.getFlag()));
+    public void showSwitchLine(Flag flag, String reason) {
+        Notify.show(VodPlaybackHost.withReason(reason, getString(R.string.play_switch_flag, flag.getFlag())));
     }
 
     @Override
-    public void showSwitchSource(Vod item) {
-        Notify.show(getString(R.string.play_switch_site, item.getSiteName()));
+    public void showSwitchSource(Vod item, String reason) {
+        Notify.show(VodPlaybackHost.withReason(reason, getString(R.string.play_switch_site, item.getSiteName())));
     }
 
     @Override
@@ -767,8 +806,10 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     @Override
-    public void finishVod() {
+    public void finishVod(String reason) {
         finish();
+        // After it: the page in front is the one behind this from here on.
+        Notify.showBehind(reason);
     }
 
     private void checkId() {
@@ -781,8 +822,14 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     private void showEmpty() {
         showError(getString(R.string.error_detail));
-        mBinding.swipeLayout.setEnabled(true);
+        endRefresh();
         mBinding.progressLayout.showEmpty();
+    }
+
+    /** The page can be pulled down again. While it counts as refreshing no pull is taken, enabled or not. */
+    private void endRefresh() {
+        mBinding.swipeLayout.setRefreshing(false);
+        mBinding.swipeLayout.setEnabled(true);
     }
 
     private void setText(Vod item) {
@@ -888,6 +935,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private void onReverse() {
+        if (mHistory == null) return;
         mVod.setRevSort(!mHistory.isRevSort());
         mVod.reverseEpisode(false);
     }
@@ -917,6 +965,10 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     private void onKeep() {
         Keep keep = findKeep();
+        if (keep == null && !mVod.isOpened()) {
+            Notify.show(mVod.isUnopened() || isVisible(mBinding.widget.error) ? R.string.keep_unopened : R.string.keep_opening);
+            return;
+        }
         Notify.show(keep != null ? R.string.keep_del : R.string.keep_add);
         if (keep != null) keep.delete();
         else createKeep();
@@ -993,6 +1045,11 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         return DanmakuSetting.isLoad() && DanmakuSetting.isShow();
     }
 
+    @Override
+    protected void onDanmakuChanged() {
+        mDanmaku.checkSwitch();
+    }
+
     private void onDanmakuShow() {
         DanmakuSetting.putShow(!DanmakuSetting.isShow());
         checkDanmakuImg();
@@ -1046,8 +1103,9 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private void onDecode() {
-        mClock.setCallback(null);
-        player().toggleDecode();
+        // The clock keeps going: with the same decoder after all nothing would start it again (TV page).
+        player().toggleDecode(getPlaybackKey());
+        setPlaybackMode();
         setR1Callback();
     }
 
@@ -1103,6 +1161,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     private void onSwipeRefresh() {
         if (mBinding.progressLayout.isEmpty()) mVod.requestDetail();
+        else if (mVod.isUnopened()) mVod.reopen();
         else mVod.refresh();
     }
 
@@ -1185,6 +1244,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     private void showControl() {
         if (service() == null || isInPictureInPictureMode()) return;
         checkDanmakuImg();
+        mBinding.control.action.decode.setText(player().getDecodeText(getPlaybackKey()));
         mBinding.control.danmaku.setVisibility(isLock() || !player().haveDanmaku() ? View.GONE : View.VISIBLE);
         mBinding.control.setting.setVisibility(mHistory == null || isFullscreen() ? View.GONE : View.VISIBLE);
         mBinding.control.right.rotate.setVisibility(isFullscreen() && !isLock() ? View.VISIBLE : View.GONE);
@@ -1352,7 +1412,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     protected void onError(String msg) {
-        mVod.playbackError(msg, player().takeSourceRefused());
+        mVod.playbackError(msg, player().takeSourceRefused(), player().takeAddressRefused());
     }
 
     @Override
@@ -1422,7 +1482,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         else if (event.getType() == RefreshEvent.Type.PLAYER) mVod.refresh();
         else if (event.getType() == RefreshEvent.Type.VOD) mVod.updateVod(event.getVod());
         else if (event.getType() == RefreshEvent.Type.SUBTITLE) player().setSub(Sub.from(event.getPath()));
-        else if (event.getType() == RefreshEvent.Type.DANMAKU) player().setDanmaku(Danmaku.from(event.getPath()).origin(Danmaku.PUSH));
+        else if (event.getType() == RefreshEvent.Type.DANMAKU && playSpec() != null) mDanmaku.push(Danmaku.from(event.getPath()).origin(Danmaku.PUSH), true);
     }
 
     @Override
@@ -1688,10 +1748,11 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     protected void onDestroy() {
+        mVod.release();
         mClock.release();
         saveHistory(true);
         Timer.get().reset();
-        DanmakuApi.cancel();
+        mDanmaku.release();
         RefreshEvent.keep();
         App.removeCallbacks(mR1, mR2, mR3, mR4);
         super.onDestroy();

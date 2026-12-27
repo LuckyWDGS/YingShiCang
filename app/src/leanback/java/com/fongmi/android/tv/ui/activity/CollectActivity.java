@@ -34,10 +34,12 @@ import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.databinding.ActivityCollectBinding;
 import com.fongmi.android.tv.discovery.AiDramaRunner;
 import com.fongmi.android.tv.discovery.ShortDramaTitles;
+import com.fongmi.android.tv.discovery.SourceEmptyNotice;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.android.tv.resource.ResourceHealth;
 import com.fongmi.android.tv.search.SearchPaging;
+import com.fongmi.android.tv.search.LastSources;
 import com.fongmi.android.tv.search.SearchResultRanker;
 import com.fongmi.android.tv.search.SearchSourceGate;
 import com.fongmi.android.tv.setting.Setting;
@@ -145,19 +147,26 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         binding.results.setAdapter(new ItemBridgeAdapter(cards));
         model.getSearch().observe(this, result -> {
             if (result == null) return;
-            append(result.getSearchRawList(), false);
+            // Not the value itself: while a title was open several answers came, and LiveData keeps the last one only.
+            takeAnswers();
         });
         model.getSearchStatus().observe(this, status -> {
             Matcher progress = Pattern.compile("(\\d+)/(\\d+)").matcher(status);
             binding.progress.setText(progress.find() ? "搜索(" + progress.group(1) + "/" + progress.group(2) + ")" : "搜索(0/0)");
             searchComplete = status.startsWith("搜索完成") || status.equals("没有启用的搜索源");
+            if (searchComplete) logShown("done");
             if (displayQueued) flushDisplay();
             updateEmpty();
         });
         model.getSearchDone().observe(this, generation -> {
-            if (model.isCurrentSearch(generation)) searchEnded();
+            if (!model.isCurrentSearch(generation)) return;
+            takeAnswers();
+            searchEnded();
         });
         search();
+    }
+    private void takeAnswers() {
+        for (Result batch : model.takeSearch()) append(batch.getSearchRawList(), false);
     }
     @Override protected void initEvent() {
         binding.getRoot().getViewTreeObserver().addOnGlobalFocusChangeListener(this::followSourceFocus);
@@ -269,7 +278,23 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
     }
 
     @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); search(); }
+    // One line a search: how many sources were listed, which is what the user counts (2026-12-26). Counts only.
+    private boolean shownLogged = true;
+    private int opened;
+
+    private void logShown(String outcome) {
+        if (shownLogged) return;
+        shownLogged = true;
+        com.fongmi.android.tv.diagnostics.DiagnosticLog.write(this, "search_shown", "outcome=" + outcome + " by=" + origin()
+                + " listed=" + listed.size() + " cards=" + items.size() + " with=" + sources.size() + " opened=" + opened);
+    }
+
+    private String origin() {
+        return target != null ? "card" : letters != null ? "letters" : "page";
+    }
+
     private void forgetResults() {
+        logShown("left");
         paging.reset();
         Task.purgeSearchTasks();
         model.resetSearch(); items.clear(); identities.clear(); ranks.clear(); sources.clear(); listed.clear(); selected = "";
@@ -305,6 +330,8 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         Site drama = letters == null ? null : AiDramaRunner.site(VodConfig.get());
         if (drama != null && !sites.contains(drama)) { eligible = new ArrayList<>(sites); eligible.add(drama); }
         searchComplete = false;
+        shownLogged = false; opened = 0;
+        model.searchFrom(origin());
         binding.progress.setText("搜索(0/" + eligible.size() + ")");
         binding.results.setContentDescription(keyword() + "，影片列表");
         display(items.isEmpty()); rebuildSources();
@@ -358,8 +385,10 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
 
     // Above every candidate's score: from the fifth candidate on it passes SearchResultRanker's UNRELATED.
     private static final int TERM_STEP = 60_000, NOT_RELATED = 10_000_000;
+    // Behind every card of another source, whatever its score (LastSources).
+    private static final int LAST = 1_000_000_000;
 
-    /** By relevance alone, whatever the source (bilibili is no longer put last, user 2026-11-03). */
+    /** By relevance alone; which source it is from only counts for those that come last (LastSources). */
     private int rank(Vod item) {
         return letters != null ? letterScore(item.getName()) : queryRanker.score(item.getName());
     }
@@ -374,7 +403,7 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
                 int rank = target != null ? target.score(item.getName(), item.getYear()) : rank(item);
                 if (ResourceHealth.isSearchCard(item) && (target == null || target.accepts(rank)) && lettersMatch(item.getName())) {
                     items.add(item);
-                    ranks.put(item, rank);
+                    ranks.put(item, LastSources.isLast(item.getSite()) ? LAST + rank : rank);
                     if (listed.add(item.getSiteKey())) sourceChanged = true;
                 }
             }
@@ -413,26 +442,36 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
     private void pruneFilteredCards() {
         // Keep raw rows and ranks so expiry/recovery can reveal them again.
         display(false);
+        if (selected.isEmpty() || cards.size() > 0 || getCurrentFocus() != null && selected.equals(getCurrentFocus().getTag())) return;
+        // The only card of the source shown did not open and went, here or with an answer that came meanwhile: the remote was
+        // thrown back to 全部来源, beside an empty page.
+        if (items.stream().anyMatch(item -> selected.equals(item.getSiteKey()))) binding.allSource.getChildAt(0).performClick();
     }
     private void rebuildSources() {
         // Existing rows are retained while asynchronous sources arrive, preserving focus.
         // 全部来源 stays pinned above the list; only the individual sources scroll.
         if (sources.isEmpty()) binding.sources.removeAllViews();
-        if (binding.allSource.getChildCount() == 0) addSource(binding.allSource, "", "全部来源");
+        if (binding.allSource.getChildCount() == 0) addSource(binding.allSource, "", "全部来源", 0);
         for (var source : sources.entrySet()) {
             if (!listed.contains(source.getKey())) continue;
-            if (binding.sources.findViewWithTag(source.getKey()) == null) addSource(binding.sources, source.getKey(), source.getValue().getName());
+            if (binding.sources.findViewWithTag(source.getKey()) == null) addSource(binding.sources, source.getKey(), source.getValue().getName(), place(source.getValue()));
         }
         updateSourceSelection();
     }
-    private void addSource(ViewGroup parent, String key, String label) {
+    /** Where a new source goes in the column: under the others, but above those that come last (LastSources). */
+    private int place(Site site) {
+        int place = binding.sources.getChildCount();
+        while (!LastSources.isLast(site) && place > 0 && LastSources.isLast(sources.get(binding.sources.getChildAt(place - 1).getTag()))) place--;
+        return place;
+    }
+    private void addSource(ViewGroup parent, String key, String label, int place) {
         TextView button = new TextView(this);
         button.setText(label); button.setTag(key); button.setTextColor(ResUtil.getColor(R.color.tv_theme_text)); button.setTextSize(14);
         button.setGravity(Gravity.CENTER_VERTICAL); button.setPadding(ResUtil.dp2px(10), 0, ResUtil.dp2px(10), 0);
         button.setSingleLine(true); button.setEllipsize(TextUtils.TruncateAt.END);
         button.setFocusable(true); button.setFocusableInTouchMode(false); button.setBackgroundResource(R.drawable.source_sidebar_selector);
         var params = new LinearLayout.LayoutParams(-1, ResUtil.dp2px(40)); params.bottomMargin = ResUtil.dp2px(4);
-        parent.addView(button, params);
+        parent.addView(button, place, params);
         button.setOnClickListener(v -> {
             // Returning to a source starts a new user-driven paging attempt.
             boolean changed = !selected.equals(key);
@@ -508,14 +547,16 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         // The penalty is 0 or 1: a stable partition equals the former stable sort
         // and keeps relevance/arrival order, with one health lookup per card.
         List<Vod> visible = new ArrayList<>();
-        List<Vod> penalized = new ArrayList<>();
+        List<Vod> penalized = new ArrayList<>(), last = new ArrayList<>(), lastPenalized = new ArrayList<>();
         for (Vod item : items) {
             if (!selected.isEmpty() && !selected.equals(item.getSiteKey())) continue;
             if (ResourceHealth.isFiltered(revision, item.getSiteKey(), item.getId())) continue;
-            if (ResourceHealth.searchPenalty(revision, item.getSiteKey(), item.getId()) > 0) penalized.add(item);
-            else visible.add(item);
+            boolean behind = ranks.get(item) >= LAST, failed = ResourceHealth.searchPenalty(revision, item.getSiteKey(), item.getId()) > 0;
+            (behind ? failed ? lastPenalized : last : failed ? penalized : visible).add(item);
         }
         visible.addAll(penalized);
+        visible.addAll(last);
+        visible.addAll(lastPenalized);
         binding.results.setContentDescription(keyword() + "，影片列表，共" + visible.size() + "项");
         cards.setItems(visible, new DiffCallback<Vod>() {
             @Override public boolean areItemsTheSame(Vod oldItem, Vod newItem) {
@@ -553,7 +594,7 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
     private void updateEmpty() {
         binding.empty.setVisibility(cards.size() == 0 ? View.VISIBLE : View.GONE);
         if (searchSources.isWaitingForConfig()) binding.empty.setText("正在加载搜索源…");
-        else if (eligible != null && eligible.isEmpty()) binding.empty.setText("没有启用的搜索源，请先选择搜索源");
+        else if (eligible != null && eligible.isEmpty()) binding.empty.setText(SourceEmptyNotice.text(!TextUtils.isEmpty(VodConfig.getUrl()), !VodConfig.get().getSites().isEmpty(), "没有启用的搜索源，请先选择搜索源"));
         else if (target != null && !selected.isEmpty() && paging.emptyScans() >= 3 && !paging.isExhausted(selected))
             binding.empty.setText("此来源暂未找到匹配内容，可点击来源继续查找");
         else if (target != null && searchComplete) binding.empty.setText("未找到与所选影片匹配的内容，可切换来源继续查找");
@@ -566,6 +607,7 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
             return;
         }
         setResult(Activity.RESULT_OK);
+        opened++;
         if (item.isFolder()) VodActivity.start(this, item.getSiteKey(), Result.folder(item));
         else VideoActivity.collect(this, item.getSiteKey(), item.getId(), item.getName(), item.getPic());
     }
@@ -609,5 +651,5 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         try { return FocusFinder.getInstance().findNextFocus((ViewGroup) binding.getRoot(), focused, View.FOCUS_LEFT); }
         catch (IllegalArgumentException detached) { return null; }
     }
-    @Override protected void onDestroy() { binding.results.removeCallbacks(queuedDisplay); binding.results.removeCallbacks(focusSelect); searchSources.cancel(); cancelPage(); model.stopSearch(); super.onDestroy(); }
+    @Override protected void onDestroy() { logShown("left"); binding.results.removeCallbacks(queuedDisplay); binding.results.removeCallbacks(focusSelect); searchSources.cancel(); cancelPage(); model.stopSearch(); super.onDestroy(); }
 }

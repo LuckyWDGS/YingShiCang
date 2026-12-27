@@ -31,6 +31,7 @@ import com.fongmi.android.tv.bean.Track;
 import com.fongmi.android.tv.impl.ParseCallback;
 import com.fongmi.android.tv.player.effect.PlayerEffectManager;
 import com.fongmi.android.tv.player.effect.audio.AudioEffectBands;
+import com.fongmi.android.tv.player.engine.DecodeChoice;
 import com.fongmi.android.tv.player.engine.PlayerEngine;
 import com.fongmi.android.tv.player.engine.PlayerEngineFactory;
 import com.fongmi.android.tv.player.engine.SoftwareHevcFallback;
@@ -42,6 +43,7 @@ import com.fongmi.android.tv.player.track.TrackSelectionState;
 import com.fongmi.android.tv.player.mpv.MpvHang;
 import com.fongmi.android.tv.player.mpv.MpvPlayerEngine;
 import com.fongmi.android.tv.setting.DanmakuSetting;
+import com.fongmi.android.tv.setting.DecodeSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.PreloadSetting;
 import com.fongmi.android.tv.setting.SpeedSetting;
@@ -81,9 +83,11 @@ public class PlayerManager implements ParseCallback {
     private boolean started;
     // The error being reported came from the source's own local server (SourceRefusal).
     private boolean sourceRefused;
+    // It was a server's refusal, taken at its first word (RefusedAddressPolicy).
+    private boolean addressRefused;
     private final TrackSelectionState trackSelection = new TrackSelectionState();
     private int retry;
-    private int decode;
+    private final DecodeChoice decode = new DecodeChoice(DecodeSetting::isVideoPrefer);
     /** The current PlaySpec that has already had one ephemeral MPV fallback. */
     private PlaySpec softwareHevcFallbackSpec;
     private final SoftwareHevcFallback.ManualSelectionPolicy<PlaySpec> fallbackSelection =
@@ -91,7 +95,6 @@ public class PlayerManager implements ParseCallback {
 
     public PlayerManager(Callback callback) {
         this.callback = callback;
-        this.decode = PlayerEngine.HARD;
         this.runnable = this::onPlayTimeout;
         this.pendingStartPositionMs = C.TIME_UNSET;
         this.playbackTimeoutMs = Constant.TIMEOUT_PLAY;
@@ -176,6 +179,12 @@ public class PlayerManager implements ParseCallback {
         return spec != null ? spec.getDanmakus() : List.of();
     }
 
+    /** What plays, and holds its danmaku; null when nothing does. */
+    @Nullable
+    public PlaySpec getPlaySpec() {
+        return spec;
+    }
+
     private void notifyDanmakuSourceChanged() {
         callback.onDanmakuSourceChanged(getSelectedDanmakuUri());
     }
@@ -214,6 +223,19 @@ public class PlayerManager implements ParseCallback {
 
     public boolean hasPlaySpec() {
         return spec != null;
+    }
+
+    /** The address of the film in hand is still being looked for on a web page. */
+    public boolean isParsing() {
+        // A search that has failed for good leaves the film without an address as well, but nothing to wait for.
+        return parseJob != null && spec != null && TextUtils.isEmpty(spec.getUrl());
+    }
+
+    /** Nothing starts by itself any more, and there is no film in hand. */
+    public void dropPending() {
+        reset();
+        stop();
+        clear();
     }
 
     public boolean canPreloadNext() {
@@ -285,7 +307,12 @@ public class PlayerManager implements ParseCallback {
     }
 
     public String getDecodeText() {
-        return ResUtil.getStringArray(R.array.select_decode)[decode];
+        return ResUtil.getStringArray(R.array.select_decode)[decode.of(engine.getType())];
+    }
+
+    /** key: of the page the button is on, whose film may not have started yet: what it will start with (DecodeChoice). */
+    public String getDecodeText(String key) {
+        return ResUtil.getStringArray(R.array.select_decode)[decode.of(engine.getType(), key)];
     }
 
     public boolean canSetAudioSetting() {
@@ -446,6 +473,13 @@ public class PlayerManager implements ParseCallback {
         return value;
     }
 
+    /** As takeSourceRefused, of an address refused by a server elsewhere that was asked only once. */
+    public boolean takeAddressRefused() {
+        boolean value = addressRefused;
+        addressRefused = false;
+        return value;
+    }
+
     private boolean isMpvEngine() {
         return engine != null && engine.getType() == PlayerEngine.Type.MPV;
     }
@@ -565,8 +599,21 @@ public class PlayerManager implements ParseCallback {
         TrackUtil.reset(player);
     }
 
-    public void toggleDecode() {
-        setDecode(isHard() ? PlayerEngine.SOFT : PlayerEngine.HARD);
+    /** key: of the page the button is on (DecodeChoice). */
+    public void toggleDecode(String key) {
+        decode.toggle(engine.getType(), key);
+        applyDecode();
+    }
+
+    /** The source gave the title in hand another id: its film stays the page's, and what was pressed for it holds. */
+    public void renameTitle(String from, String to) {
+        followTitle(from, to);
+        if (spec != null && from.equals(spec.getKey())) spec.setKey(to);
+    }
+
+    /** The title in hand goes on under another key, with another film (DecodeChoice). */
+    public void followTitle(String from, String to) {
+        decode.follow(from, to);
     }
 
     private void handleDecodeError(PlaybackException e) {
@@ -574,24 +621,20 @@ public class PlayerManager implements ParseCallback {
             if (currentMediaMatchesSpec() && player.getPlayerError() == e) observeResource(false);
             callback.onError(engine.getErrorMessage(e));
         }
-        else retryDecode(isHard() ? PlayerEngine.SOFT : PlayerEngine.HARD);
+        else retryDecode();
     }
 
-    private void retryDecode(int decode) {
-        setDecode(decode);
+    private void retryDecode() {
+        decode.onDecoderFailed(engine.getType());
+        applyDecode();
         PlaybackSnapshot snapshot = PlaybackSnapshot.capture(player);
         startCurrent(snapshot.positionMs());
         snapshot.restore(player);
     }
 
-    private void setDecode(int decode) {
-        this.decode = decode;
-        engine.setDecode(decode);
+    private void applyDecode() {
+        engine.setDecode(decode.of(engine.getType()));
         callback.onDecodeChanged();
-    }
-
-    private boolean isHard() {
-        return decode == PlayerEngine.HARD;
     }
 
     private void onPlayTimeout() {
@@ -600,6 +643,7 @@ public class PlayerManager implements ParseCallback {
         // dequeued; in that case the old player must not surface a timeout for
         // the new request.
         if (!currentMediaMatchesSpec()) return;
+        DiagnosticLog.write(App.get(), "playback_gave_up", "reason=limit ms=" + playbackTimeoutMs);
         observeResource(false);
         callback.onError(ResUtil.getString(R.string.error_play_timeout));
         stop();
@@ -717,6 +761,7 @@ public class PlayerManager implements ParseCallback {
             notifyDanmakuSourceChanged();
             App.post(runnable, playbackTimeoutMs);
             callback.onPrepare();
+            callback.onDecodeChanged();
             return true;
         } catch (Throwable ignored) {
             replacement.release();
@@ -729,6 +774,8 @@ public class PlayerManager implements ParseCallback {
 
     private boolean trySoftwareHevcFallback() {
         if (spec == null || engine == null || engine.getType() != PlayerEngine.Type.EXO) return false;
+        // Asked for, by the button or by 视频软解: MPV would go back to the hardware decoder that was to be left alone.
+        if (decode.of(PlayerEngine.Type.EXO) == PlayerEngine.SOFT) return false;
         // A previous player's READY event can arrive while a new quality is
         // still parsing. Its decoder observation belongs to that old media.
         if (!currentMediaMatchesSpec() || TextUtils.isEmpty(spec.getUrl())
@@ -767,13 +814,13 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void parse(String key, Result result, boolean useParse, MediaMetadata metadata) {
-        parse(key, result, useParse, metadata, C.TIME_UNSET);
+        parse(key, result, useParse, metadata, C.TIME_UNSET, false);
     }
 
-    public void parse(String key, Result result, boolean useParse, MediaMetadata metadata, long startPositionMs) {
+    public void parse(String key, Result result, boolean useParse, MediaMetadata metadata, long startPositionMs, boolean refusalFinal) {
         stopParse();
         pendingStartPositionMs = startPositionMs;
-        PlaySpec requested = PlaySpec.fromParse(result, key, metadata);
+        PlaySpec requested = PlaySpec.fromParse(result, key, metadata).setRefusalFinal(refusalFinal);
         // A parse request always owns a new PlaySpec.  Drop the previous
         // temporary HEVC fallback marker here as well as in start(), otherwise
         // a long lived manager could retain an old media graph until the next
@@ -811,7 +858,11 @@ public class PlayerManager implements ParseCallback {
         App.removeCallbacks(runnable);
         playbackTimeoutMs = timeout;
         health.start(spec);
+        decode.onStart(spec.getKey());
         ensureEngine(spec.checkUa());
+        // MPV has its own already: no order goes to it that changes nothing.
+        if (engine.getType() == PlayerEngine.Type.EXO) applyDecode();
+        else callback.onDecodeChanged();
         pendingPreload = null;
         trackSelection.reset();
         engine.start(spec, startPositionMs);
@@ -845,10 +896,9 @@ public class PlayerManager implements ParseCallback {
         return item == null ? null : item.getUri();
     }
 
-    public void setDanmaku(Danmaku item) {
-        if (spec == null) return;
-        spec.selectDanmaku(item);
-        notifyDanmakuSourceChanged();
+    /** By hand: nothing that arrives by itself takes its place. */
+    public void pickDanmaku(Danmaku item) {
+        if (spec != null) syncDanmaku(spec, spec.pickDanmaku(item));
     }
 
     public void toggleDanmaku(Danmaku item) {
@@ -857,11 +907,20 @@ public class PlayerManager implements ParseCallback {
         notifyDanmakuSourceChanged();
     }
 
-    public void addDanmaku(Danmaku item) {
-        if (spec != null && spec.addDanmaku(item)) notifyDanmakuSourceChanged();
+    /**
+     * What this play's danmaku is has changed; one that is no longer playing changes nothing on screen. anew: the
+     * same address is loaded again, which by itself would count as loaded.
+     */
+    public void syncDanmaku(PlaySpec changed, boolean anew) {
+        if (changed == null || changed != spec) return;
+        if (anew) callback.onDanmakuSourceChanged(null);
+        notifyDanmakuSourceChanged();
     }
 
-    /** The danmaku being shown came back empty or failed for good: this play's next one is shown. False when there is none. */
+    /**
+     * The danmaku being shown came back empty or failed for good: this play's next one is shown. False when there is
+     * none, and for one picked by hand.
+     */
     public boolean replaceEmptyDanmaku(Uri uri) {
         if (spec == null || uri == null || !uri.equals(getSelectedDanmakuUri())) return false;
         if (!spec.replaceEmptyDanmaku()) return false;
@@ -873,15 +932,6 @@ public class PlayerManager implements ParseCallback {
     public String getSelectedDanmakuOrigin() {
         Danmaku item = spec != null ? spec.getSelectedDanmaku() : null;
         return item == null ? "-" : item.getOrigin();
-    }
-
-    public java.util.function.Consumer<Danmaku> danmakuReceiver(boolean append) {
-        PlaySpec requested = spec;
-        return item -> {
-            if (requested == null || spec != requested) return;
-            if (append) addDanmaku(item);
-            else setDanmaku(item);
-        };
     }
 
     @Override
@@ -902,6 +952,7 @@ public class PlayerManager implements ParseCallback {
     public void onParseError() {
         App.removeCallbacks(runnable);
         pendingStartPositionMs = C.TIME_UNSET;
+        DiagnosticLog.write(App.get(), "playback_gave_up", "reason=parse");
         observeResource(false);
         callback.onError(ResUtil.getString(R.string.error_play_parse));
     }
@@ -980,6 +1031,7 @@ public class PlayerManager implements ParseCallback {
                     && currentMediaMatchesSpec()) App.removeCallbacks(runnable);
             if (state == Player.STATE_READY && trySoftwareHevcFallback()) return;
             if (state == Player.STATE_READY) {
+                spec.setRefusalFinal(false);
                 startPreloadIfReady();
                 observeResource(true);
             }
@@ -1022,6 +1074,7 @@ public class PlayerManager implements ParseCallback {
                     || player.getPlayerError() != e) return;
             com.fongmi.android.tv.player.exo.SourceRefusal refusal = com.fongmi.android.tv.player.exo.SourceRefusal.of(e);
             sourceRefused = refusal != null;
+            addressRefused = spec.isRefusalFinal() && com.fongmi.android.tv.player.exo.ExoUtil.isAddressRefused(e);
             DiagnosticLog.write(App.get(), "playback_error", e.getErrorCodeName() + " engine=" + (engine instanceof com.fongmi.android.tv.player.exo.ExoPlayerEngine ? "exo" : "mpv") + (refusal == null ? "" : " " + refusal.log()));
             PlayerEngine.ErrorAction action = engine.handleError(e);
             // Ending the session here left a live stream that carried on with no session in the log (TCL, 2026-11-10).

@@ -13,6 +13,8 @@ import java.util.Map;
  * launches after the first abort then lost one source class each. A package already loaded is
  * therefore used again: same content, its loader as it is; changed content at the same place, the
  * loader this process has (the new file is used from the next start, as after plugin_refresh).
+ * This is not the whole of it: read again on 2026-12-26, the logs of three devices (3.7.0 to 3.7.8)
+ * have the first abort after the first load of the process.
  */
 final class PackedLoaders<L> {
 

@@ -8,6 +8,8 @@ import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.resource.ResourceHealth;
+import com.fongmi.android.tv.search.LastSources;
+import com.fongmi.android.tv.search.SearchResultRanker;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -61,15 +63,36 @@ class VodFallbackPolicy {
     }
 
     void onSearchResult(Result result) {
-        if (result == null) return;
+        // One waited for is tried all the same: its detail tells, and the search is made anew (searchFinished).
+        if (result == null || isForeign() && !state.isSelectFirstSource()) return;
         List<Vod> items = new ArrayList<>(result.getList());
         items.removeIf(this::mismatch);
         state.getSources().removeIf(this::mismatch);
         state.appendSources(items);
-        if (state.isSelectFirstSource() && state.hasSources()) nextSource();
+        controller.offerLeft();
+        if (state.isSelectFirstSource() && hasReadySource()) nextSource();
         else host.renderSources(state.getSources());
         if (items.isEmpty()) return;
         host.onSearchResult();
+    }
+
+    /** For a page made anew over the kept state (the font size changed): the page before it has taken these from the queue. */
+    void showSources() {
+        // Those of another configuration cannot be opened in this one: a key can stand for another source there.
+        if (state.hasSources() && !isForeign()) host.renderSources(state.getSources());
+    }
+
+    /** The candidates are of a configuration that is no longer in use. */
+    private boolean isForeign() {
+        return state.isSearchOutdated() && isSearchReplaced();
+    }
+
+    /** At the press on one of them: they leave the page, and nothing is asked. */
+    boolean dropForeign() {
+        if (!state.hasSources() || !isForeign()) return false;
+        state.getSources().clear();
+        host.renderSources(state.getSources());
+        return true;
     }
 
     /**
@@ -78,7 +101,7 @@ class VodFallbackPolicy {
      * 正在查找其他片源 stayed for good (2026-12-23, found in review).
      */
     void searchFinished() {
-        boolean waiting = state.isSelectFirstSource() && !state.hasSources();
+        boolean waiting = state.isSelectFirstSource();
         if (state.isSearchOutdated()) {
             if (!waiting) return; // Made up for when another source is needed (fallbackToNextSource).
             DiagnosticLog.write(App.get(), "vod_config_changed", "for=search replaced=" + isSearchReplaced());
@@ -86,7 +109,14 @@ class VodFallbackPolicy {
             return;
         }
         state.setSearchFinished(true);
-        if (waiting) exhausted();
+        if (!waiting) return;
+        if (state.hasSources()) nextSource();
+        else exhausted();
+    }
+
+    /** Whether there is one to try now: a source that comes last (Bilibili) waits until all the others have answered. */
+    private boolean hasReadySource() {
+        return state.hasSources() && (state.isSearchFinished() || !LastSources.isLast(state.getSources().get(0).getSite()));
     }
 
     private boolean isSearchReplaced() {
@@ -123,7 +153,7 @@ class VodFallbackPolicy {
         for (int i = 1; i < flags.size(); i++) {
             Flag flag = flags.get((position + i) % flags.size());
             if (state.hasFailedLine(flag) || state.needsLogin(flag) || flag.lacks(episode)) continue;
-            host.showSwitchLine(flag);
+            host.showSwitchLine(flag, controller.switchReason());
             controller.fallbackFlag(flag);
             return true;
         }
@@ -133,8 +163,10 @@ class VodFallbackPolicy {
     private void fallbackToNextSource(boolean force) {
         if (!force) state.addFailedId(host.getVodKey(), host.getVodId());
         forgetOutdatedSearch();
+        // Once a source was picked by hand the list holds whatever has the name in its title: by itself only the same film is taken.
+        if (!force) state.setAutoFallback(true);
         state.getSources().removeIf(this::mismatch);
-        if (state.hasSources()) nextSource();
+        if (hasReadySource() || force && state.hasSources()) nextSource();
         else if (!state.hasFallbackSearchStarted() || force) search(host.getVodName(), true);
         else if (state.isSearchFinished()) exhausted();
         else state.setSelectFirstSource(true); // Wait for later batches; never start a search loop.
@@ -144,7 +176,7 @@ class VodFallbackPolicy {
         if (!state.hasSources()) return;
         Vod item = state.removeFirstSource();
         host.renderSources(state.getSources());
-        host.showSwitchSource(item);
+        host.showSwitchSource(item, controller.switchReason());
         state.setSelectFirstSource(false);
         controller.fallbackSource(item);
     }
@@ -165,7 +197,9 @@ class VodFallbackPolicy {
         if (host.getVodKey().equals(item.getSiteKey()) && host.getVodId().equals(item.getId())) return true;
         if (state.hasFailedId(item.getSiteKey(), item.getId())) return true;
         if (ResourceHealth.isFiltered(VodConfig.getDiscoveryRevision(), item.getSiteKey(), item.getId())) return true;
-        if (state.isAutoFallback()) return !item.getName().equals(state.getSearchKeyword());
-        return !item.getName().contains(state.getSearchKeyword());
+        // 第四季, 第4季 and 4 are the same season and a quality mark is no part of the title: compared to the letter, a
+        // title found under one spelling had none of its other sources tried (2026-12-26, found in review).
+        if (state.isAutoFallback()) return !SearchResultRanker.sameWork(item.getName(), item.getYear(), state.getSearchKeyword(), state.getYear());
+        return !item.getName().contains(state.getSearchKeyword()) && SearchResultRanker.titleRank(item.getName(), state.getSearchKeyword()) > 2;
     }
 }

@@ -2,6 +2,7 @@ package com.fongmi.android.tv.resource;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.diagnostics.DiagnosticLog;
+import com.fongmi.android.tv.utils.Task;
 import com.github.catvod.utils.Crypto;
 import com.github.catvod.utils.Prefers;
 import com.google.gson.Gson;
@@ -9,9 +10,13 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -34,6 +39,13 @@ public final class SourceBench {
     private final LongSupplier clock;
     private final Consumer<String> saver;
     private final Consumer<String> report;
+    private final Executor writer;
+    // One write after another, so that the later state is the one kept.
+    private final Object writing = new Object();
+    private final List<String> rested = new ArrayList<>();
+    private boolean queued;
+    // Sources that were cut off or refused when last asked. In memory only: a line that is bad today says nothing about tomorrow.
+    private final Set<String> lost = new HashSet<>();
 
     private static final class Entry {
         int rounds;
@@ -45,9 +57,14 @@ public final class SourceBench {
     }
 
     SourceBench(LongSupplier clock, String saved, Consumer<String> saver, Consumer<String> report) {
+        this(clock, saved, saver, report, Runnable::run);
+    }
+
+    SourceBench(LongSupplier clock, String saved, Consumer<String> saver, Consumer<String> report, Executor writer) {
         this.clock = clock;
         this.saver = saver;
         this.report = report;
+        this.writer = writer;
         load(saved);
     }
 
@@ -64,7 +81,7 @@ public final class SourceBench {
     private static synchronized SourceBench lane(String name) {
         String key = "source_bench_" + name;
         return new SourceBench(System::currentTimeMillis, Prefers.getString(key), value -> Prefers.put(key, value),
-                message -> DiagnosticLog.write(App.get(), "source_bench", "lane=" + name + " " + message));
+                message -> DiagnosticLog.write(App.get(), "source_bench", "lane=" + name + " " + message), Task::execute);
     }
 
     /** The items not resting, or all of them when every one is: better a slow answer than none. */
@@ -88,19 +105,40 @@ public final class SourceBench {
         return left > 0 && left <= REST_MS ? left : 0;
     }
 
-    public synchronized void failed(String id) {
-        if (id == null || id.isEmpty() || resting(id)) return;
-        Entry entry = entries.computeIfAbsent(id, key -> new Entry());
-        entry.rounds = Math.min(entry.rounds + 1, FAILED_ROUNDS);
-        if (entry.rounds >= FAILED_ROUNDS) {
-            entry.until = clock.getAsLong() + REST_MS;
-            report.accept("rest=" + Crypto.md5(id));
+    public void failed(String id) {
+        failed(java.util.Collections.singletonList(id));
+    }
+
+    /** All that failed in one round, written once: with a write for each, Back during a search waited for hundreds of them. */
+    public synchronized void failed(Collection<String> ids) {
+        boolean changed = false;
+        for (String id : ids) {
+            if (id == null || id.isEmpty() || resting(id)) continue;
+            Entry entry = entries.computeIfAbsent(id, key -> new Entry());
+            entry.rounds = Math.min(entry.rounds + 1, FAILED_ROUNDS);
+            if (entry.rounds >= FAILED_ROUNDS) {
+                entry.until = clock.getAsLong() + REST_MS;
+                rested.add(id);
+            }
+            changed = true;
         }
-        save();
+        if (changed) save();
     }
 
     public synchronized void answered(String id) {
+        lost.remove(id);
         if (entries.remove(id) != null) save();
+    }
+
+    /** ids: cut off or refused in a round in which another source answered; failed: all that failed in it, some in another way. */
+    public synchronized void lost(Collection<String> ids, Collection<String> failed) {
+        lost.removeAll(failed);
+        lost.addAll(ids);
+    }
+
+    /** It was so when it was last asked, too: that is the source, not a line that broke just now. */
+    public synchronized boolean wasLost(String id) {
+        return lost.contains(id);
     }
 
     private void load(String saved) {
@@ -120,9 +158,23 @@ public final class SourceBench {
     }
 
     private void save() {
-        JsonObject object = new JsonObject();
-        Gson gson = new Gson();
-        entries.forEach((id, entry) -> object.add(id, gson.toJsonTree(new long[]{entry.rounds, entry.until})));
-        saver.accept(object.toString());
+        if (queued) return;
+        queued = true;
+        writer.execute(this::write);
+    }
+
+    private void write() {
+        synchronized (writing) {
+            Map<String, long[]> kept = new HashMap<>();
+            List<String> resting;
+            synchronized (this) {
+                queued = false;
+                entries.forEach((id, entry) -> kept.put(id, new long[]{entry.rounds, entry.until}));
+                resting = new ArrayList<>(rested);
+                rested.clear();
+            }
+            saver.accept(new Gson().toJson(kept));
+            resting.forEach(id -> report.accept("rest=" + Crypto.md5(id)));
+        }
     }
 }

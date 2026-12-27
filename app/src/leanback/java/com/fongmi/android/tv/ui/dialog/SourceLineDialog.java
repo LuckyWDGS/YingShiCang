@@ -22,6 +22,7 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Config;
+import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.impl.ConfigListener;
@@ -67,6 +68,8 @@ public class SourceLineDialog extends DialogFragment {
     private String selected = MANUAL;
     private String pendingMessage;
     private boolean busy;
+    /** Busy with a switch that SourceManager knows of, not with a live line or a catalog. */
+    private boolean switching;
     private boolean started;
     private Runnable pendingShow;
 
@@ -655,6 +658,7 @@ public class SourceLineDialog extends DialogFragment {
 
     private void controls(boolean value) {
         busy = value;
+        switching = false;
         setCancelable(!value);
         add.setEnabled(!value);
         close.setEnabled(!value);
@@ -698,6 +702,7 @@ public class SourceLineDialog extends DialogFragment {
                 if (row != null) row.requestFocus();
             }
         };
+        switching = !live();
         if (live()) activateLive(item, callback);
         else SourceManager.activate(item, callback);
     }
@@ -724,6 +729,20 @@ public class SourceLineDialog extends DialogFragment {
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
+    public void loaded(ConfigEvent event) {
+        if (event.type() == ConfigEvent.Type.COMMON) replaced();
+    }
+
+    /** Another load (a cast, a phone) in the place of the one asked for here: that one no longer answers. */
+    private void replaced() {
+        if (!switching || SourceManager.busy()) return;
+        controls(false);
+        book = CatalogStore.read(type);
+        render();
+        message("切换没有完成，已改为加载其他配置");
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
     public void saved(SourceManager.Saved event) {
         if (!busy) render();
     }
@@ -742,6 +761,7 @@ public class SourceLineDialog extends DialogFragment {
         getDialog().getWindow().setDimAmount(0.72f);
         getDialog().getWindow().setLayout((int) (ResUtil.getScreenWidth() * (twoColumns() ? .72f : .54f)), -2);
         EventBus.getDefault().register(this);
+        replaced();
         // Asked once the window is attached (earlier, nothing took it and the first press only found a focus).
         if (!started) root.post(this::focusStart);
         started = true;

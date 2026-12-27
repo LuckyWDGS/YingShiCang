@@ -8,6 +8,7 @@ import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.resource.ResourceHealth;
 import com.fongmi.android.tv.resource.SourceBench;
 import com.fongmi.android.tv.resource.SourceIdentity;
+import com.fongmi.android.tv.search.LastSources;
 import com.fongmi.android.tv.utils.Task;
 import com.google.common.util.concurrent.FluentFuture;
 import com.google.common.util.concurrent.MoreExecutors;
@@ -26,6 +27,8 @@ final class ViewModelSearchRunner {
     private static final long RETRY_DELAY_MS = 700;
     // A letters search asks every source up to eight times; a source failing twice running is not asked again.
     private static final int RUN_FAILURES = 2;
+    // With this share of the sources (and at least three) newly cut off or refused, it is the network and not the sources.
+    private static final int LOST_SHARE = 5, LOST_LEAST = 3;
     private final com.google.common.util.concurrent.ListeningExecutorService workers;
     private final com.google.common.util.concurrent.ListeningExecutorService crawlerWorkers;
     private final ScheduledExecutorService scheduler;
@@ -37,6 +40,14 @@ final class ViewModelSearchRunner {
     private final Map<Site, String> sourceIds = new IdentityHashMap<>();
     private final Map<Site, Integer> runFailures = new IdentityHashMap<>();
     private boolean answered;
+    // Sources whose last failure was a lost or refused connection, those with cards, those that answered "nothing".
+    private final Set<Site> lost = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<Site> withCards = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<Site> empty = Collections.newSetFromMap(new IdentityHashMap<>());
+    // The longest an answer waited for a free thread, and how many ran out of time before they had one.
+    private long waitedMs;
+    private int neverRan;
+    private String origin = "";
     private int activeHttp, activeCrawlers;
     private boolean dispatching;
     // While the results screen is behind a detail or the player, no further source is started (sources
@@ -90,11 +101,18 @@ final class ViewModelSearchRunner {
         final TaskResource resource;
         final boolean crawler;
         final Attempt attempt;
+        final long made = System.nanoTime();
+        volatile long ran;
         Future<?> submitted;
         Future<?> future;
         Job(Callable<Result> task, Attempt attempt) {
             resource = new TaskResource(task); this.attempt = attempt; crawler = attempt.site.getType() == 3;
         }
+        /** The task as it is given to a thread: when it ran is told apart from how long it waited for one. */
+        Callable<Result> timed(Callable<Result> task) {
+            return () -> { ran = System.nanoTime(); return task.call(); };
+        }
+        long waitedMs() { return ((ran == 0 ? System.nanoTime() : ran) - made) / 1_000_000; }
         void cancel() {
             resource.close();
             if (submitted != null) submitted.cancel(true);
@@ -106,6 +124,7 @@ final class ViewModelSearchRunner {
     private final List<Future<?>> retries = new ArrayList<>();
     private final AtomicInteger epoch = new AtomicInteger();
     private ArrayDeque<Attempt> pending;
+    private final java.util.Set<Site> lastOnes = new java.util.HashSet<>();
     private int total, completed, failed, hits;
     private String lastError = "";
     private Consumer<String> status;
@@ -129,9 +148,13 @@ final class ViewModelSearchRunner {
         leftOut = sites.size() - usable.size();
         for (Site site : usable) sourceIds.put(site, SourceIdentity.of(scope, site));
         List<Site> active = bench.active(usable, sourceIds::get);
-        for (int query = 0; query < queries; query++) for (Site site : active) pending.add(new Attempt(site, 0, query));
+        lastOnes.clear();
+        for (Site site : active) if (LastSources.isLast(site)) lastOnes.add(site);
+        for (boolean last : new boolean[]{false, true})
+            for (int query = 0; query < queries; query++) for (Site site : active) if (lastOnes.contains(site) == last) pending.add(new Attempt(site, 0, query));
         total = active.size() * queries; completed = failed = hits = 0; lastError = ""; status = progress;
         runFailures.clear(); answered = false;
+        lost.clear(); withCards.clear(); empty.clear(); waitedMs = 0; neverRan = 0;
         errors.clear(); roundStart = System.nanoTime(); roundOpen = total > 0;
         report();
         dispatch(current,factory,results);
@@ -160,6 +183,11 @@ final class ViewModelSearchRunner {
         return jobs.size();
     }
 
+    /** Where the next searches come from, for their line: the results page as typed, for a card, or a detail. */
+    synchronized void from(String origin) {
+        this.origin = origin;
+    }
+
     /** A platform class name: library and app classes are renamed in release builds (Guava's TimeoutFutureException). */
     static String kind(Throwable error) {
         Class<?> type = error.getClass();
@@ -183,9 +211,16 @@ final class ViewModelSearchRunner {
     private void closeRound(String outcome) {
         if (!roundOpen) return;
         roundOpen = false;
+        boolean trouble = networkTrouble();
+        countFailures(trouble);
         StringBuilder line = new StringBuilder("outcome=").append(outcome).append(" asked=").append(completed).append('/').append(total)
                 .append(" hits=").append(hits).append(" failed=").append(failed).append(" missing=").append(leftOut)
-                .append(" ms=").append((System.nanoTime() - roundStart) / 1_000_000);
+                .append(" ms=").append((System.nanoTime() - roundStart) / 1_000_000)
+                .append(" with=").append(withCards.size()).append(" empty=").append(empty.size())
+                .append(" waited=").append(waitedMs);
+        if (neverRan > 0) line.append(" unasked=").append(neverRan);
+        if (trouble) line.append(" lost=").append(lost.size());
+        if (!origin.isEmpty()) line.append(" by=").append(origin);
         if (!errors.isEmpty()) line.append(" errors=").append(errors.entrySet().stream()
                 .sorted((a, b) -> b.getValue().equals(a.getValue()) ? a.getKey().compareTo(b.getKey()) : b.getValue() - a.getValue())
                 .limit(6).map(entry -> entry.getKey() + ":" + entry.getValue()).collect(Collectors.joining(",")));
@@ -213,7 +248,7 @@ final class ViewModelSearchRunner {
                 jobs.add(job);
                 try {
                     Task.purgeSearchTasks();
-                    var submitted = (crawler ? crawlerWorkers : workers).submit(task);
+                    var submitted = (crawler ? crawlerWorkers : workers).submit(job.timed(task));
                     job.submitted = submitted;
                     FluentFuture<Result> future = FluentFuture.from(submitted)
                             .withTimeout(timeout,TimeUnit.MILLISECONDS,scheduler);
@@ -237,9 +272,11 @@ final class ViewModelSearchRunner {
         return true;
     }
     private Attempt nextAvailable() {
+        // Another source's second query, waiting for its first, leaves no gap for one of them.
+        boolean others = !lastOnes.isEmpty() && pending.stream().anyMatch(attempt -> !lastOnes.contains(attempt.site));
         for (Iterator<Attempt> iterator = pending.iterator(); iterator.hasNext();) {
             Attempt attempt = iterator.next();
-            if (busy(attempt.site)) continue;
+            if (busy(attempt.site) || others && lastOnes.contains(attempt.site)) continue;
             if (attempt.site.getType() == 3 ? activeCrawlers < crawlerParallelism : activeHttp < parallelism) {
                 iterator.remove(); return attempt;
             }
@@ -263,6 +300,7 @@ final class ViewModelSearchRunner {
         // sources), which makes a search appear stuck or finish prematurely.
         if (!jobs.remove(job)) return;
         if (job.crawler) activeCrawlers--; else activeHttp--;
+        waitedMs = Math.max(waitedMs, job.waitedMs());
         Task.purgeSearchTasks();
         if (isTransientFailure(error) && job.attempt.retries < MAX_RETRIES) {
             try {
@@ -277,10 +315,11 @@ final class ViewModelSearchRunner {
         completed++;
         if(error!=null){
             failed++;
+            if (job.ran == 0) neverRan++;
             errors.merge(kind(error), 1, Integer::sum);
             String message=String.valueOf(error);
             lastError=message.contains("架构") ? "插件架构不兼容" : message.contains("Timeout") ? "部分站点超时" : "部分站点加载失败";
-            sourceFailed(job.attempt.site);
+            sourceFailed(job.attempt.site, error);
         } else if(value!=null){
             // Keep only entries that can lead to a real detail page. Empty shells and
             // parser status rows otherwise make the aggregate search look successful.
@@ -294,19 +333,22 @@ final class ViewModelSearchRunner {
                 value.setSearchRawList(raw);
                 value.setList(valid);
                 hits += valid.size();
+                if (!valid.isEmpty()) withCards.add(job.attempt.site);
                 results.accept(value);
                 sourceAnswered(job.attempt.site);
-            }
+            } else sourceEmpty(job.attempt.site);
         }
-        report();
         if (completed == total) closeRound("done");
+        report();
         dispatch(current,factory,results);
     }
 
-    /** One failed round per source and search, and only once another source has shown the network works. */
-    private void sourceFailed(Site site) {
+    /** One failed round per source and search, counted when the search is over (countFailures). */
+    private void sourceFailed(Site site, Throwable error) {
+        // A start that was called off says nothing about the source.
+        if (isCalledOff(error)) return;
         int failures = runFailures.merge(site, 1, Integer::sum);
-        if (answered && failures == 1) bench.failed(sourceIds.get(site));
+        if (isConnectionFailure(error)) lost.add(site); else lost.remove(site);
         if (failures < RUN_FAILURES) return;
         for (Iterator<Attempt> iterator = pending.iterator(); iterator.hasNext();) {
             if (iterator.next().site != site) continue;
@@ -315,10 +357,61 @@ final class ViewModelSearchRunner {
     }
 
     private void sourceAnswered(Site site) {
-        runFailures.remove(site);
-        bench.answered(sourceIds.get(site));
-        if (!answered) runFailures.keySet().forEach(failing -> bench.failed(sourceIds.get(failing)));
+        forgive(site);
         answered = true;
+    }
+
+    /**
+     * "Nothing for this word" is an answer: the source works, and its earlier failures no longer count towards a rest.
+     * It does not show that the network does, as a plugin that swallows its errors says the same without one.
+     */
+    private void sourceEmpty(Site site) {
+        empty.add(site);
+        forgive(site);
+    }
+
+    private void forgive(Site site) {
+        runFailures.remove(site);
+        lost.remove(site);
+        bench.answered(sourceIds.get(site));
+    }
+
+    /**
+     * Failures count only when another source has shown that the network works, and not when many were cut off or refused
+     * at once: a line that broke for a moment rested 20 sources and more in one search, and the next ones were asked of
+     * what was left (53 searches in the logs up to 3.8.1).
+     */
+    private void countFailures(boolean trouble) {
+        if (!answered) return;
+        if (!trouble) bench.failed(ids(runFailures.keySet()));
+        bench.lost(ids(lost), ids(runFailures.keySet()));
+    }
+
+    /**
+     * Those already lost when they were last asked do not speak for the line: with a fifth of the sources gone for good
+     * every search was taken for a broken line, and nothing was rested any more (2026-12-26, found in review).
+     */
+    private boolean networkTrouble() {
+        long now = lost.stream().filter(site -> !bench.wasLost(sourceIds.get(site))).count();
+        return now >= LOST_LEAST && now * LOST_SHARE >= sourceIds.size();
+    }
+
+    private List<String> ids(Set<Site> sites) {
+        return sites.stream().map(sourceIds::get).collect(Collectors.toList());
+    }
+
+    private static boolean isCalledOff(Throwable error) {
+        for (int depth = 0; error != null && depth < 8; depth++, error = error.getCause())
+            if (error instanceof java.util.concurrent.CancellationException) return true;
+        return false;
+    }
+
+    private static boolean isConnectionFailure(Throwable error) {
+        for (int depth = 0; error != null && depth < 8; depth++, error = error.getCause()) {
+            if (error instanceof java.net.SocketException || error instanceof java.net.UnknownHostException
+                    || error instanceof java.net.SocketTimeoutException || error instanceof java.io.EOFException) return true;
+        }
+        return false;
     }
 
     private static boolean isTransientFailure(Throwable error) {

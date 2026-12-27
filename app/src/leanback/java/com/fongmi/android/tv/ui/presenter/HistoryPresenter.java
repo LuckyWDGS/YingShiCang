@@ -12,16 +12,21 @@ import com.bumptech.glide.Glide;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.databinding.AdapterVodBinding;
 import com.fongmi.android.tv.follow.FollowChecker;
+import com.fongmi.android.tv.follow.SeasonList;
 import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.PosterLabel;
 import com.fongmi.android.tv.api.config.VodConfig;
+
+import java.util.Set;
 
 public class HistoryPresenter extends Presenter {
 
     private final OnClickListener listener;
     private int width, height;
     private boolean delete;
+    // All titles of the history: a card says that there is another season only when none after it was watched.
+    private Set<SeasonList.Title> watched = Set.of();
 
     public HistoryPresenter(OnClickListener listener) {
         this.listener = listener;
@@ -51,6 +56,15 @@ public class HistoryPresenter extends Presenter {
         this.delete = delete;
     }
 
+    public void setWatched(Set<SeasonList.Title> watched) {
+        this.watched = watched;
+    }
+
+    /** 有更新, 新出第2季, 已有第2季 or nothing. */
+    public String getMark(History item) {
+        return FollowChecker.mark(item.getKey(), watched, "");
+    }
+
     private void setClickListener(View root, History item) {
         root.setOnLongClickListener(view -> listener.onLongClick());
         root.setOnClickListener(view -> {
@@ -76,15 +90,12 @@ public class HistoryPresenter extends Presenter {
     @Override
     public void onBindViewHolder(@NonNull Presenter.ViewHolder viewHolder, Object object) {
         History item = (History) object;
-        boolean same = item.getVodName().equals(item.getVodRemarks());
         ViewHolder holder = (ViewHolder) viewHolder;
         setClickListener(holder.view, item);
         holder.binding.name.setText(item.getVodName());
         String source = PosterLabel.source(item.getCid() == VodConfig.getCid() ? item.getSiteName() : "", item.getSiteKey());
-        if (FollowChecker.updated(item.getKey())) source = source.isEmpty() ? "有更新" : "有更新 · " + source;
-        String episode = same ? "" : PosterLabel.history(item.getVodRemarks());
-        String watched = PosterLabel.watched(item.getPosition(), item.getDuration());
-        if (!watched.isEmpty()) episode = episode.isEmpty() ? watched : episode + " · " + watched;
+        source = FollowChecker.mark(item.getKey(), watched, source);
+        String episode = PosterLabel.progress(item.getVodName(), item.getVodRemarks(), item.getPosition(), item.getDuration());
         holder.binding.site.setText(source);
         holder.binding.site.setMaxWidth(width);
         holder.binding.remark.setText(episode);

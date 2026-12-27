@@ -70,7 +70,8 @@ public class SiteApi {
      * independent so HTTP sources can still make progress, but bound the
      * crawler initialization and the single-process Python bridge separately.
      */
-    private static final Semaphore CRAWLER_INIT_GATE = new Semaphore(4, true);
+    private static final int CRAWLER_STARTS = 4;
+    private static final Semaphore CRAWLER_INIT_GATE = new Semaphore(CRAWLER_STARTS, true);
 
     static {
         // A callback of the audited source that never returns no longer holds the instance (heldMs only).
@@ -171,14 +172,34 @@ public class SiteApi {
         if (site == null || !isSpider(site) || site.cachedSpider() != null) return;
         SEARCH_WARMUP.execute(() -> {
             if (revision != VodConfig.getDiscoveryRevision() || site.cachedSpider() != null || site.knownMissing()) return;
-            try { withPermit(CRAWLER_INIT_GATE, site::spider); }
+            try { SEARCH_STARTS.ahead(plugin(site), site::spider); }
             catch (Throwable ignored) { /* The search reports its own failure. */ }
         });
     }
 
+    // The gate's four permits decide how many start at once; as many again may go on after their search (PluginStarts).
+    private static final PluginStarts SEARCH_STARTS = searchStarts();
+    // Longer than the 15 s a search gives its source: what ends in this time is there for the next search.
+    private static final long PLUGIN_START_MS = 30_000;
+
+    private static PluginStarts searchStarts() {
+        // One for each source searched at once, for the starts that go on without one and for those ahead (SEARCH_WARMUP).
+        int threads = com.fongmi.android.tv.utils.Task.SEARCH_CRAWLER_PARALLELISM + 2 * CRAWLER_STARTS;
+        java.util.concurrent.ThreadPoolExecutor workers = new java.util.concurrent.ThreadPoolExecutor(threads, threads, 30, TimeUnit.SECONDS,
+                new java.util.concurrent.LinkedBlockingQueue<>(), com.fongmi.android.tv.utils.BackgroundThreads.factory("search-start"));
+        workers.allowCoreThreadTimeOut(true);
+        return new PluginStarts(workers, com.fongmi.android.tv.utils.Task.scheduler(), CRAWLER_INIT_GATE, CRAWLER_STARTS, PLUGIN_START_MS);
+    }
+
     private static Spider searchSpider(Site site, SearchRequestScope scope) throws Exception {
         Spider cached = site.cachedSpider();
-        return cached != null ? cached : withPermit(CRAWLER_INIT_GATE, scope, site::spider);
+        if (cached != null) return cached;
+        return SEARCH_STARTS.start(plugin(site), scope.remainingMillis(), site::spider);
+    }
+
+    /** The loader keeps a plugin by the same four, until the configuration is loaded anew. */
+    private static List<Object> plugin(Site site) {
+        return List.of(VodConfig.getDiscoveryRevision(), site.getKey(), site.getApi(), site.getExt(), site.getJar());
     }
 
     /**
@@ -457,17 +478,29 @@ public class SiteApi {
 
     @NonNull
     public static Result homeContent(@NonNull Site site) throws Exception {
+        return homeContent(site, false, SystemClock.elapsedRealtime() + Constant.TIMEOUT_VOD);
+    }
+
+    /**
+     * After a crash the first plugin asked is left out once, so that Home, which asks by itself, does not end the same way
+     * again. A page the user opened ({@code opened}) is not Home: left out, it said that the source had nothing.
+     * {@code deadline} (SystemClock.elapsedRealtime) is when the caller stops waiting.
+     */
+    @NonNull
+    public static Result homeContent(@NonNull Site site, boolean opened, long deadline) throws Exception {
         if (isSpider(site)) {
             Spider spider = recentCrawler(site);
-            boolean crash = Prefers.getBoolean("crash");
+            boolean crash = !opened && Prefers.getBoolean("crash");
             String home = crash ? "" : spiderCall(spider, "home", Constant.TIMEOUT_VOD, () -> spider.homeContent(true));
-            String video = crash ? "" : spiderCall(spider, "homeVideo", Constant.TIMEOUT_VOD, spider::homeVideoContent);
+            // On a thread of its own, so that one without an answer can be given up; not of the pool this call came from.
+            long left = HomeCards.videoMs(deadline - SystemClock.elapsedRealtime());
+            String video = crash ? "" : HomeCards.video(com.fongmi.android.tv.utils.Task.largeExecutor(), left,
+                    () -> spiderCall(spider, "homeVideo", left, spider::homeVideoContent));
             Prefers.put("crash", false);
             SpiderDebug.log("home", home);
             SpiderDebug.log("homeVideo", video);
             Result result = Result.fromJson(home);
-            List<Vod> list = Result.fromJson(video).getList();
-            if (!list.isEmpty()) result.setList(list);
+            result.setList(HomeCards.merge(result.getList(), cards(video)));
             setTypes(site, result);
             return result;
         } else if (site.getType() == 4) {
@@ -488,6 +521,15 @@ public class SiteApi {
                 setTypes(site, result);
                 return result;
             }
+        }
+    }
+
+    /** The second list of a home page; one that cannot be read does not take the first with it. */
+    private static List<Vod> cards(String video) {
+        try {
+            return Result.fromJson(video).getList();
+        } catch (RuntimeException unreadable) {
+            return new ArrayList<>();
         }
     }
 
@@ -543,16 +585,19 @@ public class SiteApi {
         long start = SystemClock.elapsedRealtime();
         NetTrace.Recording net = NetTrace.begin();
         SPIDER_MS.set(-1L);
+        // As they are now: another configuration can be in place when the call fails, and its sources under the same key.
+        Site asked = VodConfig.get().getSite(key);
+        List<Site> sites = VodConfig.get().getSites();
         // Cloud-drive plugins show their login chooser while resolving the address.
         CloudLoginChooser.watch(true);
         try {
-            Result result = player(key, flag, id);
+            Result result = player(asked, key, flag, id);
             timing("source_player", key, start, played(result) + " drive=" + drive(flag) + spiderMs() + " " + net.end());
-            com.fongmi.android.tv.cloudlogin.DriveLogins.played(flag, !result.getUrl().isEmpty());
+            com.fongmi.android.tv.cloudlogin.DriveLogins.played(flag, !result.getUrl().isEmpty(), asked, sites);
             return result;
         } catch (Exception error) {
             timing("source_player", key, start, failure(error) + " drive=" + drive(flag) + spiderMs() + " " + net.end());
-            com.fongmi.android.tv.cloudlogin.DriveLogins.failed(flag, error);
+            com.fongmi.android.tv.cloudlogin.DriveLogins.failed(flag, error, asked, sites);
             throw error;
         } finally {
             net.end();
@@ -602,9 +647,13 @@ public class SiteApi {
                 + " ms=" + (SystemClock.elapsedRealtime() - start) + " outcome=" + outcome);
     }
 
-    static String apiLabel(String api) {
+    /**
+     * A source's name for the log and the crash trail: its plugin class, or only its kind; never an address. The class
+     * is what stands between one csp_ and the next (JarLoader), so whatever else a configuration writes there is no name.
+     */
+    public static String apiLabel(String api) {
         if (api == null || api.isEmpty()) return "none";
-        if (api.startsWith("csp_")) return api;
+        if (api.startsWith("csp_")) return api.indexOf("csp_", 4) < 0 && api.matches("csp_[A-Za-z0-9_$.]+") ? api : "csp_unknown";
         if (api.contains(".js")) return "js";
         if (api.contains(".py")) return "py";
         return "http";
@@ -664,9 +713,8 @@ public class SiteApi {
     }
 
     @NonNull
-    private static Result player(@NonNull String key, @NonNull String flag, @NonNull String id) throws Exception {
+    private static Result player(@NonNull Site site, @NonNull String key, @NonNull String flag, @NonNull String id) throws Exception {
         SpiderDebug.log("player", "key=%s,flag=%s,id=%s", key, flag, id);
-        Site site = VodConfig.get().getSite(key);
         Source.get().stop();
         if (PUSH.equals(key) && directMedia(id)) {
             Result result = new Result();
@@ -771,6 +819,7 @@ public class SiteApi {
         boolean hasPage = !page.equals("1");
         if (isSpider(site)) {
             Spider spider = searchSpider(site, scope);
+            scope.checkCancellation();
             // Only the verified base implementation has no optional pagination.
             if (hasPage && SpiderSearchCapability.hasDefaultPagination(spider)) return Result.empty();
             String searchContent = crawlerCall(spider, scope, "search", () -> WoggAddressCompatibility.search(spider,
@@ -923,6 +972,8 @@ public class SiteApi {
     }
 
     private static void setTypes(@NonNull Site site, @NonNull Result result) {
+        // A list of categories that ends in a comma has an empty place in it.
+        if (result.getTypes().contains(null)) result.setTypes(result.getTypes().stream().filter(Objects::nonNull).toList());
         result.getTypes().stream().filter(type -> result.getFilters().containsKey(type.getTypeId())).forEach(type -> type.setFilters(result.getFilters().get(type.getTypeId())));
         if (site.getCategories().isEmpty()) return;
         Map<String, Class> typeByName = new HashMap<>();

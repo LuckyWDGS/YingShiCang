@@ -112,9 +112,9 @@ public final class CloudLoginChooser {
 
     /**
      * A dialog opened while an address resolves: the source's drive chooser or its QR code. Activity
-     * windows, system windows and the app's untouchable notices are not it.
+     * windows, system windows and the app's untouchable notices are not it. The app's own dialogs are the caller's to rule out.
      */
-    private static boolean isSourceDialog(View root) {
+    public static boolean isSourceDialog(View root) {
         if (!root.isAttachedToWindow() || !root.isShown()) return false;
         if (!(root.getLayoutParams() instanceof WindowManager.LayoutParams params)) return false;
         return params.type != WindowManager.LayoutParams.TYPE_BASE_APPLICATION

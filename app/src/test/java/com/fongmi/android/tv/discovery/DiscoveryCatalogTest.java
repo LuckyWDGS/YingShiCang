@@ -307,18 +307,12 @@ public class DiscoveryCatalogTest {
         DiscoveryCatalog.State good = new DiscoveryCatalog.State(5);
         good.select("tv_form", "古装"); good.select("region", "韩国"); good.select("content", "情色");
         DiscoveryCatalog.State now = new DiscoveryCatalog.State(5);
-        now.select("show_form", "真人秀"); now.select("platform", "Netflix");
-        now.set(good);
+        now.restore(good.serialize());
         assertEquals("电视剧", now.value("type"));
         assertEquals("古装", now.value("tv_form"));
         assertEquals("", now.value("show_form"));
         assertEquals("韩国", now.value("region"));
-        assertEquals("", now.value("platform"));
         assertEquals("", now.value("content"));
-        // Another tab's choices are not this tab's.
-        DiscoveryCatalog.State movie = new DiscoveryCatalog.State(4);
-        movie.set(good);
-        assertEquals("", movie.value("region"));
     }
 
     @Test public void aSavedChoiceClearedAtStartLeavesOnlyTheSort() {
@@ -332,5 +326,14 @@ public class DiscoveryCatalogTest {
         next.restore(restored.serialize());
         assertFalse(next.narrowed());
         assertEquals("R", next.value("sort"));
+    }
+
+    @Test public void labelsNameWhatNarrowsTheListWithoutTheSortAndTheAdultScope() {
+        DiscoveryCatalog.State state = new DiscoveryCatalog.State(5);
+        assertEquals("", state.labels());
+        state.select("sort", "R"); state.select("content", "情色");
+        assertEquals("", state.labels());
+        state.select("tv_form", "古装"); state.select("region", "韩国");
+        assertEquals("电视剧 · 古装 · 韩国", state.labels());
     }
 }

@@ -73,4 +73,17 @@ public class PosterLabelTest {
         assertEquals("", PosterLabel.text("", "0.0"));
         assertEquals("", PosterLabel.text("", "11.2"));
     }
+
+    @Test public void theReminderStandsBeforeTheSource() {
+        assertEquals("片源", PosterLabel.follow(false, 0, false, "片源"));
+        assertEquals("有更新 · 片源", PosterLabel.follow(true, 0, false, "片源"));
+        assertEquals("新出第2季 · 片源", PosterLabel.follow(false, 2, true, "片源"));
+        assertEquals("已有第2季 · 片源", PosterLabel.follow(false, 2, false, "片源"));
+        assertEquals("both fill the badge", "有更新 · 新出第2季", PosterLabel.follow(true, 2, true, "片源"));
+        assertEquals("已有第2季", PosterLabel.follow(false, 2, false, ""));
+        assertEquals("", PosterLabel.follow(false, 0, false, ""));
+        assertEquals("a favorite without a source's name", "", PosterLabel.follow(false, 0, false, null));
+        assertEquals("有更新", PosterLabel.follow(true, 0, false, null));
+        assertEquals("新出第2季", PosterLabel.follow(false, 2, true, null));
+    }
 }

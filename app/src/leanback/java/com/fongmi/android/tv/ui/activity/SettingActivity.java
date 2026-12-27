@@ -41,6 +41,7 @@ import com.fongmi.android.tv.diagnostics.DeviceId;
 import com.fongmi.android.tv.diagnostics.PlaybackHealth;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
+import com.fongmi.android.tv.follow.FollowChecker;
 import com.fongmi.android.tv.impl.BufferListener;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.impl.ConfigListener;
@@ -69,6 +70,7 @@ import com.fongmi.android.tv.ui.dialog.RestoreDialog;
 import com.fongmi.android.tv.ui.dialog.SiteDialog;
 import com.fongmi.android.tv.ui.dialog.SourceLineDialog;
 import com.fongmi.android.tv.source.CatalogStore;
+import com.fongmi.android.tv.source.SourceManager;
 import com.fongmi.android.tv.ui.dialog.UaDialog;
 import com.fongmi.android.tv.utils.FileUtil;
 import com.fongmi.android.tv.utils.Notify;
@@ -120,8 +122,13 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     private String cache;
     private String driveStatus = "";
     private boolean driveOpening;
+    // The logins as they were when the plugin's window was opened from here; null before that.
+    private DriveLogins.Stored driveStored;
+    private final Object driveLock = new Object();
     private Drawable updateArrow;
     private boolean resumed;
+    /** The progress notice is up for a switch of the configuration. */
+    private boolean loading;
     private final Runnable updateObserver = this::setUpdateText;
     private EditText mediaUrl;
     /** What 取消当前测速／上传 answered; it holds until something runs or ends again. */
@@ -374,7 +381,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         String[] size = ResUtil.getStringArray(R.array.select_size);
         Page general = pages[GENERAL] = new Page(R.string.setting_home_general, R.string.setting_home_general_hint, GENERAL, R.drawable.ic_setting_general);
         general.rows.add(group(R.string.setting_home_group_records));
-        general.rows.add(toggle(R.string.setting_follow, R.string.setting_home_follow_hint, Setting::isFollow, Setting::putFollow));
+        general.rows.add(toggle(R.string.setting_follow, R.string.setting_home_follow_hint, Setting::isFollow, FollowChecker::enable));
         general.rows.add(toggle(R.string.setting_incognito, R.string.setting_home_incognito_hint, Setting::isIncognito, Setting::putIncognito));
         general.rows.add(choice(R.string.setting_home_size, R.string.setting_home_size_hint, () -> size[within(PlayerSetting.getSize(), size.length)], () -> {
             PlayerSetting.putSize((PlayerSetting.getSize() + 1) % size.length);
@@ -455,9 +462,13 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     }
 
     private String driveValue() {
-        int scanned = 0;
-        for (DriveLogins.Status status : DriveLogins.statuses()) if (status.scanned()) scanned++;
-        return scanned == 0 ? getString(R.string.setting_home_drive_none) : getString(R.string.setting_home_drive_count, scanned);
+        int good = 0, failing = 0;
+        for (DriveLogins.Status status : DriveLogins.statuses()) {
+            if (status.scanned() && status.failing()) failing++;
+            else if (status.scanned()) good++;
+        }
+        if (failing > 0) return good == 0 ? getString(R.string.setting_home_drive_failing_count, failing) : getString(R.string.setting_home_drive_both_count, good, failing);
+        return good == 0 ? getString(R.string.setting_home_drive_none) : getString(R.string.setting_home_drive_count, good);
     }
 
     private List<Fact> driveFacts() {
@@ -478,6 +489,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         driveOpening = true;
         driveStatus = getString(DriveLoginEntry.state() == DriveLoginEntry.State.LOADING ? R.string.setting_home_drive_waiting : R.string.setting_home_drive_opening);
         Task.executor().execute(() -> {
+            isDriveRenewed(true);
             DriveLoginEntry.Outcome outcome = DriveLoginEntry.open(() -> !isFinishing() && !isDestroyed());
             App.post(() -> {
                 driveOpening = false;
@@ -493,12 +505,30 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         });
     }
 
+    /**
+     * Compared with what was stored when the window was opened, and that goes on as the new measure. Opened again at once, it
+     * is the opening that finds the login made before: it used to take it for the measure, and the change was never seen.
+     */
+    private boolean isDriveRenewed(boolean opening) {
+        synchronized (driveLock) {
+            if (driveStored == null && !opening) return false;
+            DriveLogins.Stored before = driveStored;
+            driveStored = DriveLogins.stored();
+            return before != null && DriveLogins.renewed(before, driveStored);
+        }
+    }
+
     /** The plugin's window has closed: what it stored may have changed. */
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (!hasFocus || pages[0] == null) return;
-        Task.executor().execute(DriveLogins::note);
+        Task.executor().execute(() -> {
+            DriveLogins.note();
+            if (isDriveRenewed(false)) App.post(() -> {
+                if (!isFinishing() && !isDestroyed()) refresh();
+            });
+        });
         refresh();
     }
 
@@ -909,7 +939,10 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     private void load(Config config) {
         switch (config.getType()) {
             case 0:
-                VodConfig.load(config, getCallback());
+                // An address taken out takes its configuration with it; one typed wrong leaves the one in use as it was.
+                if (config.isEmpty()) VodConfig.load(config, getCallback());
+                else SourceManager.reload(config, getCallback());
+                loading = !config.isEmpty();
                 break;
             case 1:
                 LiveConfig.load(config, getLiveCallback(config, LiveConfig.get().getConfig()));
@@ -1062,6 +1095,11 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onConfigEvent(ConfigEvent event) {
         if (event.type() != ConfigEvent.Type.COMMON) return;
+        // Another load (a cast, a phone) in the place of the one asked for here: that one no longer answers.
+        if (loading && !SourceManager.busy()) {
+            loading = false;
+            Notify.dismiss();
+        }
         refresh();
     }
 

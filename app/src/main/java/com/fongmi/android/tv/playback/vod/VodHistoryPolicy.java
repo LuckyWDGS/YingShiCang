@@ -36,9 +36,14 @@ public class VodHistoryPolicy {
         History history = History.find(cid, key);
         history = history == null ? create(key, cid, item) : history;
         if (!TextUtils.isEmpty(mark)) history.setVodRemarks(mark);
-        if (Setting.isIncognito()) history.delete();
         history.setVodName(item.getName());
         return history;
+    }
+
+    /** The title goes on under another id of its source; watched privately it leaves the record of the time before as it is. */
+    public void replaceKey(History history, String key) {
+        if (Setting.isIncognito()) history.setKey(key);
+        else history.replace(key);
     }
 
     /** The episode a title is opened for: the one asked for, its row's, or without a row here the one last watched on another source. */
@@ -47,6 +52,23 @@ public class VodHistoryPolicy {
         History history = History.find(cid, key);
         if (history == null) history = History.findByName(cid, name).stream().findFirst().orElse(null);
         return history == null ? "" : history.getVodRemarks();
+    }
+
+    /** The title was watched to its end before (VodSeasons). */
+    public boolean isWatched(String key, int cid, Vod item) {
+        return VodSeasons.isWatched(History.find(cid, key), item.getFlags());
+    }
+
+    /** A title that was watched to its end starts again. */
+    public void startOver(History history, Vod item) {
+        for (Flag flag : item.getFlags()) {
+            if (!flag.getFlag().equals(history.getVodFlag()) || flag.getEpisodes().isEmpty()) continue;
+            history.setVodRemarks(flag.getEpisodes().get(0).getName());
+            history.setEpisodeUrl(flag.getEpisodes().get(0).getUrl());
+            history.setPosition(C.TIME_UNSET);
+            history.setDuration(C.TIME_UNSET);
+            return;
+        }
     }
 
     private History create(String key, int cid, Vod item) {

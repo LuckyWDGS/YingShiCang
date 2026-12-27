@@ -33,7 +33,7 @@ public class LogSummary {
     private final Map<String, Integer> autoReasons = new LinkedHashMap<>();
     private final Map<String, Integer> uploads = new LinkedHashMap<>();
     private String first = "", last = "", lastCrash = "";
-    private int lines, configOk, configFailed, configPaused;
+    private int lines, signals, configOk, configFailed, configPaused;
 
     /** Takes one line of the log as written: time, event and detail separated by tabs. */
     public void add(String line) {
@@ -50,7 +50,11 @@ public class LogSummary {
             case "app_start" -> bump(versions, detail.contains("/") ? detail.substring(0, detail.indexOf('/')) : detail);
             case "process_exit" -> bump(exits, "reason" + group(REASON, detail, "?"));
             case "uncaught" -> lastCrash = crashName(detail);
-            case "native_crash" -> lastCrash = "native";
+            case "native_crash" -> {
+                lastCrash = "native";
+                // The system knew the signal only (PluginDeaths.crashSignal): counted apart from crashes with a record.
+                if (detail.startsWith("kind=signal")) signals++;
+            }
             case "config_load" -> config(detail);
             // Which receiver took or failed each upload: r2_fail next to aliyun_ok is an upload that fell back.
             case "log_upload" -> bump(uploads, group(RECEIVER, detail, "main") + (detail.startsWith("outcome=ok") ? "_ok" : "_fail"));
@@ -87,13 +91,13 @@ public class LogSummary {
         out.add(now + "\tupload_summary\tspan from=" + (first.isEmpty() ? "none" : first) + " to=" + (last.isEmpty() ? "none" : last)
                 + " lines=" + lines + " starts=" + events.getOrDefault("app_start", 0) + " versions=" + top(versions, TOP_VALUES));
         out.add(now + "\tupload_summary\tevents " + top(events, TOP_EVENTS));
-        out.add(now + "\tupload_summary\tcrashes uncaught=" + events.getOrDefault("uncaught", 0) + " native=" + events.getOrDefault("native_crash", 0)
+        out.add(now + "\tupload_summary\tcrashes uncaught=" + events.getOrDefault("uncaught", 0) + " native=" + (events.getOrDefault("native_crash", 0) - signals) + " signal=" + signals
                 + " anr=" + exits.getOrDefault("reason6", 0) + " exits=" + top(exits, TOP_VALUES) + (lastCrash.isEmpty() ? "" : " last=" + lastCrash));
         out.add(now + "\tupload_summary\tconfig ok=" + configOk + " failed=" + configFailed + " paused=" + configPaused
                 + " kinds=" + top(configKinds, TOP_VALUES) + " stages=" + top(configStages, TOP_VALUES));
         out.add(now + "\tupload_summary\tplayback starts=" + events.getOrDefault("playback_start", 0)
                 + " first_frames=" + events.getOrDefault("playback_video_first_frame", 0)
-                + " errors=" + events.getOrDefault("playback_error", 0) + " retries=" + events.getOrDefault("playback_retry", 0)
+                + " errors=" + events.getOrDefault("playback_error", 0) + " gave_up=" + events.getOrDefault("playback_gave_up", 0) + " retries=" + events.getOrDefault("playback_retry", 0)
                 + " recovered=" + events.getOrDefault("playback_recovered", 0));
         out.add(now + "\tupload_summary\tsearch rounds=" + events.getOrDefault("search_round", 0)
                 + " source_failures=" + events.getOrDefault("source_search_failed", 0)

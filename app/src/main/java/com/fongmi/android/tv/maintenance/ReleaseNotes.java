@@ -18,9 +18,15 @@ public final class ReleaseNotes {
     private static final Pattern IMPORTANT = Pattern.compile("^\\s*ysc-important\\s*:\\s*([\\s\\S]*?)\\s*$");
     private static final Pattern HEADING = Pattern.compile("^#{1,6}\\s+");
     private static final Pattern BULLET = Pattern.compile("^(?:[-*+]|\\d+[.)])\\s+");
+    private static final Pattern SCOPED = Pattern.compile("^\\*\\*([^*]+)\\*\\*\\s+(\\S.*)$");
     private static final Pattern VERSION = Pattern.compile("\\d+\\.\\d+");
 
-    public record Item(String tag, String text) {
+    /** scope: the words a bullet opens with in bold, what the change is about: - **搜索** 返回后片源不再变少。 */
+    public record Item(String tag, String scope, String text) {
+
+        public Item(String tag, String text) {
+            this(tag, "", text);
+        }
     }
 
     private ReleaseNotes() {
@@ -54,8 +60,10 @@ public final class ReleaseNotes {
                 if (!VERSION.matcher(heading).find()) tag = heading;
                 continue;
             }
-            String body = inline(BULLET.matcher(line).replaceFirst("")).trim();
-            if (!body.isEmpty()) items.add(new Item(tag, body));
+            String bullet = BULLET.matcher(line).replaceFirst("");
+            Matcher scoped = SCOPED.matcher(bullet);
+            String scope = scoped.matches() ? inline(scoped.group(1)).trim() : "", body = inline(scoped.matches() ? scoped.group(2) : bullet).trim();
+            if (!body.isEmpty()) items.add(new Item(tag, scope, body));
         }
         return items;
     }

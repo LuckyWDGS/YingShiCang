@@ -31,6 +31,14 @@ public class ProcessLoadTest {
     }
 
     @Test
+    public void theCrashTrailTakesTheThreadsAndTheAddressSpaceOnly() {
+        assertEquals("812/18432", ProcessLoad.brief("VmPeak:\t 9 kB\nVmSize:\t18874368 kB\nThreads:\t812\n"));
+        // One without the other would read as a full answer.
+        assertEquals("", ProcessLoad.brief("Threads:\t812\n"));
+        assertEquals("", ProcessLoad.brief(""));
+    }
+
+    @Test
     public void threadsAreCountedByFamily() {
         assertEquals("pool-thread:3,OkHttp:2,quickjs-timer:1", ProcessLoad.families(List.of("pool-1-thread-1", "pool-12-thread-3",
                 "OkHttp Dispatcher", "quickjs-timer", "pool-7-thread-1", "OkHttp TaskRunner")));

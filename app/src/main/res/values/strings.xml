@@ -11,6 +11,7 @@
     <!-- Detail -->
     <string name="detail_title">%1$s : %2$s</string>
     <string name="detail_site">Site: <xliff:g name="name">%s</xliff:g></string>
+    <string name="detail_season">Season <xliff:g name="number">%1$d</xliff:g></string>
     <string name="detail_year">Year: <xliff:g name="name">%s</xliff:g></string>
     <string name="detail_area">Area: <xliff:g name="name">%s</xliff:g></string>
     <string name="detail_type">Type: <xliff:g name="name">%s</xliff:g></string>
@@ -23,6 +24,8 @@
     <string name="keep">Keep</string>
     <string name="keep_add">Added</string>
     <string name="keep_del">Removed</string>
+    <string name="keep_opening">Still opening this source. Add it in a moment.</string>
+    <string name="keep_unopened">This source did not open. Pick another one, then add it.</string>
 
     <!-- Play -->
     <string name="play">Play</string>
@@ -61,6 +64,7 @@
     <string name="play_switch_flag">Switching flag to <xliff:g name="name">%s</xliff:g></string>
     <string name="play_switch_site">Switching site to <xliff:g name="name">%s</xliff:g></string>
     <string name="play_switch_parse">Switching parse to <xliff:g name="name">%s</xliff:g></string>
+    <string name="play_next_season">Season <xliff:g name="from">%1$d</xliff:g> finished, season <xliff:g name="to">%2$d</xliff:g> follows</string>
 
     <!-- Playback Setting -->
     <string name="setting_tab_offset">Offset</string>

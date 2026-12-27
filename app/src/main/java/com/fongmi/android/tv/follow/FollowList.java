@@ -73,6 +73,12 @@ public final class FollowList {
         return updated;
     }
 
+    /** How many episodes the title had; 0 when it was never answered for. */
+    synchronized int count(String key) {
+        Entry entry = entries.get(key);
+        return entry == null ? 0 : entry.count;
+    }
+
     synchronized boolean updated(String key) {
         Entry entry = entries.get(key);
         return entry != null && entry.updated;

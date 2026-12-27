@@ -8,6 +8,7 @@ import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Vod;
+import com.fongmi.android.tv.search.LastSources;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -20,6 +21,7 @@ public class VodPlaybackState {
     private final Set<SourceId> failedSources;
     private final Set<String> failedLines;
     private final java.util.Map<String, com.fongmi.android.tv.cloudlogin.DriveLogins.LoginNeeded> loginNeeded = new java.util.LinkedHashMap<>();
+    private final java.util.Map<String, com.fongmi.android.tv.cloudlogin.LoginWay> loginWays = new java.util.HashMap<>();
     private final List<Vod> sources;
     private final List<Flag> flags;
     private VodPlayRequest pendingRequest;
@@ -42,7 +44,38 @@ public class VodPlaybackState {
     private boolean fallbackSearchStarted;
     private boolean searchFinished;
     private String searchConfig;
+    private String year;
     private long searchRevision;
+    // What a change of source leaves behind. Here and not with the page: made anew (another font size) it closed over a
+    // source that did not open, or waited for a retry that nobody made any more (2026-12-27, found in review).
+    private Carry carry;
+    private boolean inPlace;
+    private boolean unopened;
+    private Vod left;
+    private Vod leftPlain;
+    // The card that now says 刚才的片源, and what it was before. By the object: a source can call its own card anything.
+    private Vod offered;
+    private Vod marked;
+    private String leftConfig;
+    private VodPlayRequest pausedRetry;
+    private String switchReason = "";
+    // The title as it was last drawn: what a page made anew has to show when the last answer is one that was of no use.
+    private Vod detail;
+    private boolean pickedSource;
+    // The line the user picked by hand, by name. It is retried in place and its failure is shown; the app
+    // does not move on to another line or source from it (user 2026-11-28: picking a line and watching the
+    // app go through the others was the worst part). Kept until another line, another source or another title.
+    private String pickedLine;
+    // A failing line is retried in place (address fetched again, position kept) before the next line;
+    // a short stall used to switch lines at once (user 2026-10-31).
+    private final VodRetryBudget retries = new VodRetryBudget();
+
+    /** The episode being watched when the source was changed, and the history it came from (key; empty: for any). */
+    record Carry(String key, String flag, String remarks, long position, long duration) {
+        Carry forAny() {
+            return new Carry("", flag, remarks, position, duration);
+        }
+    }
 
     public VodPlaybackState() {
         this.failedSources = new HashSet<>();
@@ -69,13 +102,94 @@ public class VodPlaybackState {
         detailKey = "";
         detailId = "";
         searchKeyword = "";
+        year = "";
         qualityPosition = 0;
         selectFirstSource = false;
         autoFallback = false;
         useParse = false;
         fallbackSearchStarted = false;
         searchFinished = false;
+        carry = null;
+        inPlace = unopened = false;
+        left = leftPlain = offered = marked = null;
+        leftConfig = null;
+        pausedRetry = null;
+        switchReason = "";
+        detail = null;
+        pickedSource = false;
+        pickedLine = null;
+        retries.reset();
     }
+
+    Carry getCarry() { return carry; }
+    void setCarry(@Nullable Carry value) { carry = value; }
+
+    /** The page has shown the title from another source before the one in hand. */
+    boolean isInPlace() { return inPlace; }
+    void setInPlace(boolean value) { inPlace = value; }
+
+    /** The source in hand was picked for the title and has nothing to play: the page has no title of its own until the next one. */
+    boolean isUnopened() { return unopened; }
+    void setUnopened(boolean value) { unopened = value; }
+
+    static final String LEFT_REMARK = "刚才的片源";
+
+    /** The source a pick has left, as a card among the others and as one that says nothing, and the configuration it is of. */
+    void setLeft(@Nullable Vod value, @Nullable Vod plain, @Nullable String config) {
+        left = value;
+        leftPlain = plain;
+        leftConfig = config;
+    }
+
+    Vod getLeft() { return left; }
+
+    /** It stands first and says what it is, unless it is the one in hand. The card that did so before says again what it said. */
+    void offerLeft(String config, boolean inHand) {
+        unmarkLeft();
+        // Of another configuration its key can stand for another source.
+        if (left == null || inHand || !Objects.equals(leftConfig, config)) return;
+        marked = sources.stream().filter(item -> isSame(item, left)).findFirst().orElse(leftPlain);
+        sources.removeIf(item -> isSame(item, left));
+        sources.add(0, offered = left);
+    }
+
+    /** The card says again what it said. Another object: the list tells a changed card by that. Returns whether there was one. */
+    boolean unmarkLeft() {
+        Vod card = offered;
+        offered = null;
+        for (int i = 0; card != null && i < sources.size(); i++) {
+            if (sources.get(i) != card) continue;
+            sources.set(i, marked);
+            // One that comes last (Bilibili) stood first only to be found again.
+            sources.sort(LastSources.ORDER);
+            return true;
+        }
+        return false;
+    }
+
+    @Nullable
+    Vod getDetail() { return detail; }
+    void setDetail(@Nullable Vod value) { detail = value; }
+
+    boolean isPickedSource() { return pickedSource; }
+    void setPickedSource(boolean value) { pickedSource = value; }
+
+    @Nullable
+    String getPickedLine() { return pickedLine; }
+    void setPickedLine(@Nullable String value) { pickedLine = value; }
+
+    VodRetryBudget getRetries() { return retries; }
+
+    static boolean isSame(Vod one, Vod other) {
+        return one.getSiteKey().equals(other.getSiteKey()) && one.getId().equals(other.getId());
+    }
+
+    VodPlayRequest getPausedRetry() { return pausedRetry; }
+    void setPausedRetry(@Nullable VodPlayRequest value) { pausedRetry = value; }
+
+    /** Why the line in hand is left, while another is chosen for it or looked for. */
+    String getSwitchReason() { return switchReason; }
+    void setSwitchReason(String value) { switchReason = value; }
 
     void addFailedLine(Flag flag) {
         failedLines.add(flag.getFlag());
@@ -89,9 +203,13 @@ public class VodPlaybackState {
         failedLines.clear();
     }
 
-    /** True the first time this drive is refused for want of a login. */
-    boolean addLoginNeeded(com.fongmi.android.tv.cloudlogin.DriveLogins.LoginNeeded login) {
-        return loginNeeded.put(login.family(), login) == null;
+    /** True the first time this drive is refused for want of a login. The last one refused is the last here: its words are shown. */
+    boolean addLoginNeeded(com.fongmi.android.tv.cloudlogin.DriveLogins.LoginNeeded login, com.fongmi.android.tv.cloudlogin.LoginWay way) {
+        boolean first = loginNeeded.remove(login.family()) == null;
+        loginNeeded.put(login.family(), login);
+        // Of the source that refused it: a source tried after that one has another place, or none.
+        loginWays.put(login.family(), way);
+        return first;
     }
 
     /** A line of a drive the source already refused for want of a login; asking again cannot help. */
@@ -101,6 +219,10 @@ public class VodPlaybackState {
 
     java.util.Collection<com.fongmi.android.tv.cloudlogin.DriveLogins.LoginNeeded> getLoginNeeded() {
         return loginNeeded.values();
+    }
+
+    com.fongmi.android.tv.cloudlogin.LoginWay getLoginWay() {
+        return com.fongmi.android.tv.cloudlogin.DriveLogins.loginWay(loginNeeded.values(), loginWays);
     }
 
     void loggedIn(String flag) {
@@ -126,6 +248,7 @@ public class VodPlaybackState {
     void appendSources(List<Vod> items) {
         for (Vod item : items) if (sources.stream().noneMatch(existing ->
                 existing.getSiteKey().equals(item.getSiteKey()) && existing.getId().equals(item.getId()))) sources.add(item);
+        sources.sort(LastSources.ORDER);
     }
 
     boolean hasFallbackSearchStarted() { return fallbackSearchStarted; }
@@ -346,6 +469,8 @@ public class VodPlaybackState {
 
     void setSelectFirstSource(boolean selectFirstSource) {
         this.selectFirstSource = selectFirstSource;
+        // Of the change that was waited for: it is made, or called off.
+        if (!selectFirstSource) switchReason = "";
     }
 
     boolean isAutoFallback() {
@@ -362,6 +487,15 @@ public class VodPlaybackState {
 
     void setUseParse(boolean useParse) {
         this.useParse = useParse;
+    }
+
+    /** Of the title being watched, as its first source has it; empty when none said. */
+    String getYear() {
+        return year == null ? "" : year;
+    }
+
+    void setYear(String year) {
+        this.year = year;
     }
 
     String getSearchKeyword() {

@@ -65,7 +65,9 @@ public class App extends Application implements Application.ActivityLifecycleCal
 
     /** With the app's page in front: now, or as soon as there is one (the app is behind another, a page is still opening). Main thread. */
     public static void whenInFront(Consumer<Activity> action) {
-        if (activity() != null) action.accept(activity());
+        Activity front = activity();
+        // One that closes is still the page in front until it is paused.
+        if (front != null && !front.isFinishing()) action.accept(front);
         else get().waiting.add(action);
     }
 

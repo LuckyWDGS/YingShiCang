@@ -103,6 +103,38 @@ public class ViewModelSearchRunnerTest {
         @Override public void close() { closed.incrementAndGet(); release.countDown(); }
     }
 
+    /** One lane, so the order of the calls is the order they were asked in. */
+    @Test public void bilibiliIsAskedAfterAllTheOthers() throws Exception {
+        var workers = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(1));
+        var timer = Executors.newSingleThreadScheduledExecutor();
+        var runner = new ViewModelSearchRunner(workers, timer, 5000, 1);
+        var asked = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var done = new CountDownLatch(8);
+        try {
+            var sites = java.util.stream.Stream.of("哔哩┃合集", "甲", "B站", "乙").map(name -> Site.get(name, name)).toList();
+            runner.start(sites, 2, (site, query) -> () -> { asked.add(site.getName() + query); done.countDown(); return null; }, result -> {}, status -> {});
+            assertTrue(done.await(5, TimeUnit.SECONDS));
+            assertEquals(java.util.List.of("甲0", "乙0", "甲1", "乙1", "哔哩┃合集0", "B站0", "哔哩┃合集1", "B站1"), asked);
+        } finally {
+            runner.stop(); workers.shutdownNow(); timer.shutdownNow();
+        }
+    }
+    /** A source answers one query at a time: its second one waiting for the first is no gap for Bilibili. */
+    @Test public void bilibiliDoesNotTakeAPlaceAnotherSourceIsWaitingFor() throws Exception {
+        var workers = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(2));
+        var timer = Executors.newSingleThreadScheduledExecutor();
+        var runner = new ViewModelSearchRunner(workers, timer, 5000, 2);
+        var asked = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var done = new CountDownLatch(4);
+        try {
+            var sites = java.util.stream.Stream.of("甲", "B站").map(name -> Site.get(name, name)).toList();
+            runner.start(sites, 2, (site, query) -> () -> { asked.add(site.getName() + query); if (query == 0) Thread.sleep(150); asked.add(site.getName() + query + "完"); done.countDown(); return null; }, result -> {}, status -> {});
+            assertTrue(done.await(5, TimeUnit.SECONDS));
+            assertEquals(java.util.List.of("甲0", "甲0完"), asked.subList(0, 2));
+        } finally {
+            runner.stop(); workers.shutdownNow(); timer.shutdownNow();
+        }
+    }
     @Test public void timeoutClosesResourceAndReleasesLaneForNextSource() throws Exception {
         var workers = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(1));
         var timer = Executors.newSingleThreadScheduledExecutor();
@@ -463,6 +495,184 @@ public class ViewModelSearchRunnerTest {
         } finally { runner.stop(); workers.shutdownNow(); timer.shutdownNow(); }
     }
 
+    /** "Nothing for this word" shows the source works: two failures before it no longer lead to a rest. */
+    @Test public void anEmptyAnswerForgetsTheFailuresBefore() throws Exception {
+        var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
+        var timer = Executors.newSingleThreadScheduledExecutor();
+        var bench = new com.fongmi.android.tv.resource.SourceBench();
+        var runner = new ViewModelSearchRunner(workers, workers, timer, 2000, 1, 1, bench);
+        Site good = named("good"), flapping = named("flapping");
+        AtomicInteger round = new AtomicInteger();
+        try {
+            for (int i = 0; i < 6; i++) {
+                int now = i;
+                search(runner, java.util.List.of(flapping, good), 1, (site, query) -> () -> {
+                    if (site == good) return result("hit");
+                    round.incrementAndGet();
+                    if (now % 3 == 2) return new com.fongmi.android.tv.bean.Result();
+                    throw new java.io.IOException("source refused");
+                });
+            }
+            assertEquals("asked every time", 6, round.get());
+            assertFalse(bench.resting(com.fongmi.android.tv.resource.SourceIdentity.of("", flapping)));
+        } finally { runner.stop(); workers.shutdownNow(); timer.shutdownNow(); }
+    }
+
+    /** A plugin that swallows its errors answers "nothing" without a network: the others do not start to count by it. */
+    @Test public void anEmptyAnswerDoesNotShowThatTheNetworkWorks() throws Exception {
+        var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
+        var timer = Executors.newSingleThreadScheduledExecutor();
+        var bench = new com.fongmi.android.tv.resource.SourceBench();
+        var runner = new ViewModelSearchRunner(workers, workers, timer, 2000, 1, 1, bench);
+        Site silent = named("silent"), bad = named("bad");
+        try {
+            for (int i = 0; i < 4; i++) search(runner, java.util.List.of(silent, bad), 1, (site, query) -> () -> {
+                if (site == silent) return new com.fongmi.android.tv.bean.Result();
+                throw new java.io.IOException("network down");
+            });
+            assertFalse(bench.resting(com.fongmi.android.tv.resource.SourceIdentity.of("", bad)));
+        } finally { runner.stop(); workers.shutdownNow(); timer.shutdownNow(); }
+    }
+
+    /** Many cut off at once is the line, not the sources: none of them is rested for it, nor what else failed then. */
+    @Test public void aBrokenLineRestsNoSource() throws Exception {
+        var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
+        var timer = Executors.newScheduledThreadPool(1);
+        var bench = new com.fongmi.android.tv.resource.SourceBench();
+        var lines = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var runner = new ViewModelSearchRunner(workers, workers, timer, 2000, 1, 1, bench).observe(site -> false, lines::add);
+        Site good = named("good"), refuses = named("refuses");
+        var cut = java.util.List.of(named("a"), named("b"), named("c"));
+        var all = new ArrayList<Site>(cut); all.add(good); all.add(refuses);
+        try {
+            for (int i = 0; i < 3; i++) search(runner, all, 1, (site, query) -> () -> {
+                if (site == good) return result("hit");
+                if (site == refuses) throw new java.io.IOException("source refused");
+                throw new java.net.UnknownHostException("no line");
+            });
+            for (Site site : all) assertFalse(bench.resting(com.fongmi.android.tv.resource.SourceIdentity.of("", site)));
+            assertTrue(lines.get(0), lines.get(0).contains(" lost=3"));
+        } finally { runner.stop(); workers.shutdownNow(); timer.shutdownNow(); }
+    }
+
+    /** Hosts that are gone for good are a fifth of many configurations: they are no broken line, and are rested. */
+    @Test public void hostsLostInEverySearchAreRestedAgain() throws Exception {
+        var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
+        var timer = Executors.newScheduledThreadPool(1);
+        var bench = new com.fongmi.android.tv.resource.SourceBench();
+        var lines = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var runner = new ViewModelSearchRunner(workers, workers, timer, 2000, 1, 1, bench).observe(site -> false, lines::add);
+        Site good = named("good"), refuses = named("refuses");
+        var dead = java.util.List.of(named("a"), named("b"), named("c"));
+        var all = new ArrayList<Site>(dead); all.add(good); all.add(refuses);
+        var asked = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+        java.util.function.BiFunction<Site, Integer, java.util.concurrent.Callable<com.fongmi.android.tv.bean.Result>> tasks = (site, query) -> () -> {
+            asked.add(site.getKey());
+            if (site == good) return result("hit");
+            if (site == refuses) throw new java.io.IOException("source refused");
+            throw new java.net.UnknownHostException("gone");
+        };
+        try {
+            for (int i = 0; i < 4; i++) search(runner, all, 1, tasks);
+            assertTrue("taken for the line at first", lines.get(0).contains(" lost=3"));
+            for (String line : lines.subList(1, 4)) assertFalse(line, line.contains(" lost="));
+            asked.clear();
+            search(runner, all, 1, tasks);
+            assertEquals("the others rest", java.util.Set.of("good"), asked);
+        } finally { runner.stop(); workers.shutdownNow(); timer.shutdownNow(); }
+    }
+
+    /** The line breaks while some hosts are gone for good: those newly cut off still speak for it. */
+    @Test public void aLineThatBreaksIsStillToldFromHostsLongGone() throws Exception {
+        var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
+        var timer = Executors.newScheduledThreadPool(1);
+        var bench = new com.fongmi.android.tv.resource.SourceBench();
+        var lines = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var runner = new ViewModelSearchRunner(workers, workers, timer, 2000, 1, 1, bench).observe(site -> false, lines::add);
+        Site good = named("good");
+        var dead = java.util.List.of(named("a"), named("b"), named("c"));
+        var cut = java.util.List.of(named("d"), named("e"), named("f"));
+        var all = new ArrayList<Site>(dead); all.addAll(cut); all.add(good);
+        var broken = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.function.BiFunction<Site, Integer, java.util.concurrent.Callable<com.fongmi.android.tv.bean.Result>> tasks = (site, query) -> () -> {
+            if (dead.contains(site) || broken.get() && cut.contains(site)) throw new java.net.UnknownHostException("gone");
+            return result("hit");
+        };
+        try {
+            search(runner, all, 1, tasks);
+            broken.set(true);
+            search(runner, all, 1, tasks);
+            assertTrue(lines.get(1), lines.get(1).contains(" lost=6"));
+            broken.set(false);
+            search(runner, all, 1, tasks);
+            assertFalse("only the hosts long gone", lines.get(2).contains(" lost="));
+            // It breaks once more: the sources answered in between, so this is the line again.
+            broken.set(true);
+            search(runner, all, 1, tasks);
+            assertTrue(lines.get(3), lines.get(3).contains(" lost=6"));
+        } finally { runner.stop(); workers.shutdownNow(); timer.shutdownNow(); }
+    }
+
+    /** A start that was called off, a Python source's for one, says nothing about the source. */
+    @Test public void whatWasCalledOffIsNoFailureOfTheSource() throws Exception {
+        var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
+        var timer = Executors.newScheduledThreadPool(1);
+        var bench = new com.fongmi.android.tv.resource.SourceBench();
+        var runner = new ViewModelSearchRunner(workers, workers, timer, 2000, 1, 1, bench);
+        Site good = named("good"), off = named("off");
+        try {
+            for (int i = 0; i < 4; i++) search(runner, java.util.List.of(good, off), 1, (site, query) -> () -> {
+                if (site == good) return result("hit");
+                throw new IllegalStateException("not started", new java.util.concurrent.CancellationException());
+            });
+            assertFalse(bench.resting(com.fongmi.android.tv.resource.SourceIdentity.of("", off)));
+        } finally { runner.stop(); workers.shutdownNow(); timer.shutdownNow(); }
+    }
+
+    /** Lost once, reached again since, and cut off with the others now: that is the line. */
+    @Test public void aSourceReachedSinceSpeaksForTheLineAgain() throws Exception {
+        var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
+        var timer = Executors.newScheduledThreadPool(1);
+        var bench = new com.fongmi.android.tv.resource.SourceBench();
+        var runner = new ViewModelSearchRunner(workers, workers, timer, 2000, 1, 1, bench);
+        Site good = named("good");
+        var weak = java.util.List.of(named("a"), named("b"), named("c"));
+        var all = new ArrayList<Site>(weak); all.add(good);
+        try {
+            for (boolean broken : new boolean[]{true, false, false, true}) search(runner, all, 1, (site, query) -> () -> {
+                if (site == good) return result("hit");
+                if (broken) throw new java.net.UnknownHostException("no line");
+                throw new java.io.IOException("source refused");
+            });
+            for (Site site : weak) assertFalse(bench.resting(com.fongmi.android.tv.resource.SourceIdentity.of("", site)));
+        } finally { runner.stop(); workers.shutdownNow(); timer.shutdownNow(); }
+    }
+
+    /** A search left early counts its failures too, as it did when they were counted one by one. */
+    @Test public void aSearchLeftEarlyStillCountsWhatFailed() throws Exception {
+        var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
+        var timer = Executors.newSingleThreadScheduledExecutor();
+        var bench = new com.fongmi.android.tv.resource.SourceBench();
+        var runner = new ViewModelSearchRunner(workers, workers, timer, 5000, 1, 1, bench);
+        Site good = named("good"), bad = named("bad"), slow = named("slow");
+        try {
+            for (int i = 0; i < 3; i++) {
+                var reached = new CountDownLatch(1);
+                runner.start(java.util.List.of(bad, good, slow), 1, (site, query) -> () -> {
+                    if (site == good) return result("hit");
+                    if (site == bad) throw new java.io.IOException("source refused");
+                    reached.countDown();
+                    new CountDownLatch(1).await();
+                    return null;
+                }, value -> {}, status -> {});
+                assertTrue(reached.await(2, TimeUnit.SECONDS));
+                runner.stop();
+            }
+            assertTrue(bench.resting(com.fongmi.android.tv.resource.SourceIdentity.of("", bad)));
+            assertFalse(bench.resting(com.fongmi.android.tv.resource.SourceIdentity.of("", slow)));
+        } finally { runner.stop(); workers.shutdownNow(); timer.shutdownNow(); }
+    }
+
     @Test public void nothingCountsWhenNoSourceAnswers() throws Exception {
         var workers = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
         var timer = Executors.newSingleThreadScheduledExecutor();
@@ -498,8 +708,8 @@ public class ViewModelSearchRunnerTest {
             assertTrue(last.get(), last.get().startsWith("搜索完成 3/3 · 1 个有效结果 · 2 个失败"));
             for (int i = 0; i < 50 && lines.isEmpty(); i++) Thread.sleep(20);
             assertEquals(1, lines.size());
-            String line = lines.get(0).replaceAll(" ms=\\d+", "");
-            assertEquals("outcome=done asked=3/3 hits=1 failed=2 missing=2 errors=IllegalStateException:1,JSONException:1", line);
+            String line = lines.get(0).replaceAll(" ms=\\d+", "").replaceAll(" waited=\\d+", "");
+            assertEquals("outcome=done asked=3/3 hits=1 failed=2 missing=2 with=1 empty=0 errors=IllegalStateException:1,JSONException:1", line);
             // The runner's own deadline arrives as a library subclass; it is named by its platform parent.
             assertEquals("TimeoutException", ViewModelSearchRunner.kind(new java.util.concurrent.TimeoutException() { }));
             assertEquals("IOException", ViewModelSearchRunner.kind(new java.io.IOException("x")));

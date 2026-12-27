@@ -33,11 +33,11 @@ public class MaintenanceActivity extends AppCompatActivity {
         label("影视仓+ " + BuildConfig.VERSION_NAME + " · " + BuildConfig.FLAVOR, 15);
         usage = label("", 16); refreshUsage();
         label("日志上传", 22);
-        label("遇到问题时上传诊断日志和设备信息（型号、系统、解码能力），不含账号、播放地址或片名。",14);
+        label("遇到问题时上传诊断日志和设备信息（型号、系统、解码能力、片源数量、配置识别码），以及正在用的配置地址，方便作者测试和修复。不含账号、网盘登录、IP、播放地址或片名；带口令的、家里网络的配置地址不会发。",14);
         label("本机设备 ID：" + DeviceId.get(this) + "（反馈问题时一并告诉开发者）",16);
         // The receiver is built into the release; users never type or change it.
         button("上传日志", v -> startUpload());
-        uploadStatus = label("仅在服务器确认保存后清除该批日志，上传期间的新日志保留；未配置服务时不会上传。应用崩溃后，下次启动会自动上传一次。",14);
+        uploadStatus = label("仅在服务器确认保存后清除该批日志，上传期间的新日志保留；未配置服务时不会上传。应用崩溃等情况下会自动上传一次，内容相同。",14);
         label("播放诊断", 22);
         Switch quality = new Switch(this);
         quality.setText("最高画质优先（默认开启，关闭后自动适应网速）");

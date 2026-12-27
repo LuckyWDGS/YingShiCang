@@ -13,7 +13,6 @@ import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.impl.ApiCallback;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.utils.ResUtil;
-import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.net.NetTrace;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Trans;
@@ -29,8 +28,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.function.Function;
 
 import okhttp3.Call;
 import okhttp3.Request;
@@ -38,74 +36,77 @@ import okhttp3.Response;
 
 public class DanmakuApi {
 
-    private static final String TAG = DanmakuApi.class.getSimpleName();
     private static final int MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
     private static final int MAX_RESULTS = 128;
     // An API matching a title for the first time can take well over 10s, then answers at once.
     private static final long REQUEST_TIMEOUT_MS = 30_000;
     private static final long SEARCH_RETRY_MS = 2_000;
-    private static final AtomicInteger REQUEST_ID = new AtomicInteger();
-    /*
-     * Keep one bounded client for the lifetime of the process.  Creating a
-     * fresh client for every query gives each request its own dispatcher, so
-     * OkHttp.cancel(TAG) on the shared client cannot stop an in-flight query
-     * when the user changes episode or closes the dialog.  A shared client
-     * preserves the normal connection pool and makes cancellation effective.
-     */
+    // One bounded client for the lifetime of the process: it keeps its connections from query to query.
     private static volatile okhttp3.OkHttpClient bounded;
 
     public static boolean canSearch() {
-        return DanmakuSetting.isLoad() && DanmakuSetting.isAuto() && !TextUtils.isEmpty(DanmakuSetting.getEffectiveApiUrl());
+        return DanmakuSetting.isLoad() && DanmakuSetting.isAuto() && hasApi();
     }
 
     /** A search the user asked for (turning danmaku on) needs only loading enabled and an API. */
     public static boolean canSearchOnRequest() {
-        return DanmakuSetting.isLoad() && !TextUtils.isEmpty(DanmakuSetting.getEffectiveApiUrl());
+        return DanmakuSetting.isLoad() && hasApi();
     }
 
-    public static void cancel() {
-        REQUEST_ID.incrementAndGet();
-        OkHttp.cancel(TAG);
-        okhttp3.OkHttpClient client = bounded;
-        if (client != null) OkHttp.cancel(client, TAG);
+    public static boolean hasApi() {
+        return !TextUtils.isEmpty(DanmakuSetting.getEffectiveApiUrl());
     }
 
-    /** The danmaku for this episode, or missing when there is none: a failed search gets one more try. */
-    public static void find(String name, String episode, Consumer<Danmaku> found, Runnable missing) {
-        find(name, episode, found, missing, 1);
+    /**
+     * All there is for this episode; a failed search gets one more try. found answers with the one taken, null for
+     * none, for the log. Running what is returned stops the search: neither answer comes then.
+     */
+    public static Runnable find(String name, String episode, Function<List<Danmaku>, Danmaku> found, Runnable failed) {
+        Finding finding = new Finding(name, episode, found, failed);
+        finding.ask(1);
+        return () -> finding.stop.run();
     }
 
-    private static void find(String name, String episode, Consumer<Danmaku> found, Runnable missing, int retries) {
-        long start = SystemClock.elapsedRealtime();
-        search(name, episode, items -> {
-            Danmaku picked = items.isEmpty() ? null : pick(items, episode);
-            log(start, outcome(items, picked, episode));
-            if (picked == null) missing.run();
-            else found.accept(picked.origin(Danmaku.API));
-        }, error -> {
-            log(start, NetTrace.reason(error));
-            if (retries == 0) {
-                missing.run();
-                return;
-            }
-            int requestId = REQUEST_ID.get();
-            App.post(() -> { if (requestId == REQUEST_ID.get()) find(name, episode, found, missing, retries - 1); }, SEARCH_RETRY_MS);
-        });
+    private static final class Finding {
+
+        private final String name;
+        private final String episode;
+        private final Function<List<Danmaku>, Danmaku> found;
+        private final Runnable failed;
+        private Runnable stop;
+
+        private Finding(String name, String episode, Function<List<Danmaku>, Danmaku> found, Runnable failed) {
+            this.name = name;
+            this.episode = episode;
+            this.found = found;
+            this.failed = failed;
+        }
+
+        private void ask(int retries) {
+            long start = SystemClock.elapsedRealtime();
+            stop = search(name, episode, items -> log(start, outcome(items, found.apply(items), episode)), error -> {
+                log(start, NetTrace.reason(error));
+                if (retries == 0) {
+                    failed.run();
+                    return;
+                }
+                Runnable again = () -> ask(retries - 1);
+                stop = () -> App.removeCallbacks(again);
+                App.post(again, SEARCH_RETRY_MS);
+            });
+        }
     }
 
     private static void log(long start, String outcome) {
         DiagnosticLog.write(App.get(), "danmaku_search", "ms=" + (SystemClock.elapsedRealtime() - start) + " outcome=" + outcome);
     }
 
-    private static final Pattern EPISODE = Pattern.compile("第\\s*([0-9]{1,4}|[零〇一二两三四五六七八九十百]{1,6})\\s*[集话話期回]"
-            + "|(?i)(?<![a-z])ep?\\s*0*([0-9]{1,4})(?![0-9])|([0-9]{1,4})\\s*[集话話]");
-
     /** Numbers only, never a name: how many results, the episode wanted and the one taken. */
     static String outcome(List<Danmaku> items, Danmaku picked, String episode) {
         if (items.isEmpty()) return "empty";
-        String wanted = " want=" + number(wantedNumber(episode));
+        String wanted = " want=" + number(DanmakuMatch.wantedNumber(episode));
         if (picked == null) return "unmatched count=" + items.size() + wanted;
-        return "found count=" + items.size() + wanted + " got=" + number(episodeNumber(picked.getName()));
+        return "found count=" + items.size() + wanted + " got=" + number(picked.isNamed() ? DanmakuMatch.episodeNumber(picked.getName()) : -1);
     }
 
     private static String number(int value) {
@@ -113,100 +114,24 @@ public class DanmakuApi {
     }
 
     /**
-     * A search may return the whole show. The item of the playing episode is taken: by its number, else by
-     * its date (variety shows). When the results are episodes and none is this one there is no danmaku for
-     * it: the first result, usually episode 1, used to be shown on whatever was playing (user 2026-11-29:
-     * danmaku that did not belong to the episode). Results that say nothing about episodes (a film, or the
-     * one answer to the question asked) are still the API's own choice.
+     * One question. Running what is returned stops it, and it alone: one count for all searches let a page that was
+     * closing, or another list, end the search of the page that played (2026-12-26).
      */
-    static Danmaku pick(List<Danmaku> items, String episode) {
-        int wanted = wantedNumber(episode);
-        int numbered = 0;
-        for (Danmaku item : items) {
-            int number = episodeNumber(item.getName());
-            if (number < 0) continue;
-            if (number == wanted) return item;
-            numbered++;
-        }
-        String date = date(episode);
-        if (date != null) {
-            boolean dated = false;
-            for (Danmaku item : items) {
-                String other = date(item.getName());
-                if (date.equals(other)) return item;
-                dated |= other != null;
-            }
-            // Other days of the show, and not this one.
-            if (dated) return null;
-        }
-        if (numbered == 0) return items.get(0);
-        // One result for a title whose own name carries no number: a film listed as its only episode.
-        return wanted < 0 && date == null && items.size() == 1 ? items.get(0) : null;
-    }
-
-    /**
-     * The playing episode's number. A label this class reads (第3集, EP03, 03) first; else what the rest of
-     * the app takes from the name, so a drive file (01_4K_HDR.mkv) is not without a number and given
-     * episode 1's danmaku. A date or anything longer than four digits is not an episode number.
-     */
-    static int wantedNumber(String episode) {
-        int number = episodeNumber(episode);
-        if (number >= 0 || episode == null) return number;
-        if (date(episode) != null) return -1;
-        number = Util.getNumber(episode);
-        return number > 0 && number < 10000 ? number : -1;
-    }
-
-    private static final Pattern DATE = Pattern.compile("(?<![0-9])(20[0-9]{2})[-./年]?([01][0-9])[-./月]?([0-3][0-9])(?![0-9])");
-
-    /** 20261129, 2026-11-29 or 2026年11月29 as 20261129; null when the text carries no date. */
-    static String date(String text) {
-        if (text == null) return null;
-        Matcher matcher = DATE.matcher(text);
-        return matcher.find() ? matcher.group(1) + matcher.group(2) + matcher.group(3) : null;
-    }
-
-    /** Episode number in 第3集, 第三集, 3集, EP03 or a bare "03"; -1 when there is none. */
-    static int episodeNumber(String text) {
-        if (text == null || text.trim().isEmpty()) return -1;
-        String value = text.trim();
-        if (value.matches("[0-9]{1,4}")) return Integer.parseInt(value);
-        Matcher matcher = EPISODE.matcher(value);
-        if (!matcher.find()) return -1;
-        for (int group = 1; group <= 3; group++) {
-            String number = matcher.group(group);
-            if (number != null) return number.matches("[0-9]+") ? Integer.parseInt(number) : chinese(number);
-        }
-        return -1;
-    }
-
-    /** 一 … 九百九十九 (with 〇/零 and 两) to an int; -1 when unparsable. */
-    private static int chinese(String text) {
-        String digits = "零一二三四五六七八九";
-        int total = 0, current = 0;
-        for (char c : text.replace('〇', '零').replace('两', '二').toCharArray()) {
-            int digit = digits.indexOf(c);
-            if (digit >= 0) current = digit;
-            else if (c == '十') { total += (current == 0 ? 1 : current) * 10; current = 0; }
-            else if (c == '百') { total += (current == 0 ? 1 : current) * 100; current = 0; }
-            else return -1;
-        }
-        return total + current;
-    }
-
-    public static void search(String name, String episode, Consumer<List<Danmaku>> success, Consumer<Exception> error) {
-        int requestId = begin();
+    public static Runnable search(String name, String episode, Consumer<List<Danmaku>> success, Consumer<Exception> error) {
+        AtomicInteger asked = new AtomicInteger();
         try {
-            newCall(name, episode).enqueue(new ApiCallback<>(requestId, REQUEST_ID,
-                    response -> parseItems(read(response)), success, error));
+            // Every road here ends at this gate: a link or a path may carry a token, and the service is somebody else's.
+            if (DanmakuMatch.isAddress(name)) throw new IllegalArgumentException("No title");
+            Call call = newCall(name, DanmakuMatch.isAddress(episode) ? "" : episode);
+            call.enqueue(new ApiCallback<>(asked.get(), asked, response -> DanmakuMatch.read(parseItems(read(response))), success, error));
+            return () -> {
+                asked.incrementAndGet();
+                call.cancel();
+            };
         } catch (RuntimeException e) {
-            ApiCallback.post(requestId, REQUEST_ID, () -> error.accept(e));
+            ApiCallback.post(asked.get(), asked, () -> error.accept(e));
+            return asked::incrementAndGet;
         }
-    }
-
-    private static int begin() {
-        cancel();
-        return REQUEST_ID.get();
     }
 
     private static Call newCall(String name, String episode) {
@@ -218,14 +143,14 @@ public class DanmakuApi {
 
     private static Call getCall(String url, String name, String episode) {
         String target = url.replace("{name}", Uri.encode(name)).replace("{episode}", Uri.encode(episode));
-        return boundedClient().newCall(new Request.Builder().url(target).tag(TAG).get().build());
+        return boundedClient().newCall(new Request.Builder().url(target).get().build());
     }
 
     private static Call postCall(String url, String name, String episode) {
         ArrayMap<String, String> params = new ArrayMap<>();
         params.put("name", name);
         params.put("episode", episode);
-        return boundedClient().newCall(new Request.Builder().url(url).post(OkHttp.toBody(params)).tag(TAG).build());
+        return boundedClient().newCall(new Request.Builder().url(url).post(OkHttp.toBody(params)).build());
     }
 
     private static okhttp3.OkHttpClient boundedClient() {

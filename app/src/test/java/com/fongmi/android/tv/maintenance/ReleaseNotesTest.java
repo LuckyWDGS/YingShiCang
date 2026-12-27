@@ -18,6 +18,13 @@ public class ReleaseNotesTest {
         assertEquals(new ReleaseNotes.Item("下载说明", "大多数电视请选 arm64-v8a；见说明。"), items.get(2));
     }
 
+    @Test public void aBulletSaysWhatItIsAboutInBold() {
+        String notes = "### 问题修复\n- **搜索** 打开影片再返回，片源不再变少。\n- **`MPV`** 说明见[文档](https://example.com/a)。\n- **启动**时提示一次。\n- **只有这个**\n";
+        assertEquals(List.of(new ReleaseNotes.Item("问题修复", "搜索", "打开影片再返回，片源不再变少。"), new ReleaseNotes.Item("问题修复", "MPV", "说明见文档。"),
+                new ReleaseNotes.Item("问题修复", "启动时提示一次。"), new ReleaseNotes.Item("问题修复", "只有这个")), ReleaseNotes.items(notes));
+        assertEquals("as versions up to 3.8.1 show it", "问题修复\n- 搜索 打开影片再返回，片源不再变少。", ReleaseNotes.plain("### 问题修复\n- **搜索** 打开影片再返回，片源不再变少。"));
+    }
+
     @Test public void untaggedTextAndNumberedListsAreKept() {
         List<ReleaseNotes.Item> items = ReleaseNotes.items("修复若干问题\n1. 第一项\n2) 第二项");
         assertEquals(List.of(new ReleaseNotes.Item("", "修复若干问题"), new ReleaseNotes.Item("", "第一项"),

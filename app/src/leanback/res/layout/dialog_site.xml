@@ -4,20 +4,78 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:baselineAligned="false"
     android:orientation="horizontal"
     android:padding="24dp">
 
-    <com.fongmi.android.tv.ui.custom.CustomRecyclerView
-        android:id="@+id/recycler"
+    <!-- baselineAligned above: with it the list is measured without a height first, which laid out every row of it
+         (1400 sources, two ANRs in the logs). -->
+    <FrameLayout
         android:layout_width="0dp"
         android:layout_height="match_parent"
-        android:layout_weight="1"
-        android:clipChildren="false"
-        android:clipToPadding="false"
-        android:overScrollMode="never"
-        app:maxHeight="264dp"
-        tools:itemCount="5"
-        tools:listitem="@layout/adapter_site" />
+        android:layout_weight="1">
+
+        <com.fongmi.android.tv.ui.custom.CustomRecyclerView
+            android:id="@+id/recycler"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:overScrollMode="never"
+            app:maxHeight="264dp"
+            tools:itemCount="5"
+            tools:listitem="@layout/adapter_site" />
+
+        <!-- What to do with the source picked in Home's list; it takes the list's place, whatever its columns. -->
+        <androidx.appcompat.widget.LinearLayoutCompat
+            android:id="@+id/choices"
+            android:layout_width="240dp"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/source"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:singleLine="true"
+                android:textColor="@color/tv_theme_text_secondary"
+                android:textSize="18sp"
+                tools:text="泥巴" />
+
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/open"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="16dp"
+                android:background="@drawable/selector_chip_round"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:gravity="center"
+                android:singleLine="true"
+                android:text="@string/source_open"
+                android:textColor="@color/text"
+                android:textSize="18sp" />
+
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/home"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="16dp"
+                android:background="@drawable/selector_chip_round"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:gravity="center"
+                android:singleLine="true"
+                android:text="@string/source_set_home"
+                android:textColor="@color/text"
+                android:textSize="18sp" />
+
+        </androidx.appcompat.widget.LinearLayoutCompat>
+    </FrameLayout>
 
     <androidx.appcompat.widget.LinearLayoutCompat
         android:id="@+id/action"

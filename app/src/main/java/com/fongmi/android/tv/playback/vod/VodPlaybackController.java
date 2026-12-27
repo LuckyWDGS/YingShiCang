@@ -14,8 +14,10 @@ import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.cloudlogin.DriveLogins;
+import com.fongmi.android.tv.cloudlogin.LoginWay;
 import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.playback.PlaybackResult;
+import com.fongmi.android.tv.playback.vod.VodPlaybackState.Carry;
 import com.fongmi.android.tv.resource.ResourceHealth;
 import com.fongmi.android.tv.utils.Util;
 
@@ -35,15 +37,8 @@ public class VodPlaybackController {
     private final VodHistoryPolicy historyPolicy;
     private final VodFallbackPolicy fallbackPolicy;
     private final VodPreloader preloader;
+    private final VodSeasons seasons;
     private History lastHistory;
-    // The episode being watched when the source changed, so the next source opens on it (user 2026-11-14:
-    // 第20集 failed and the next source started at 第1集).
-    private Carry carry;
-    private boolean pickedSource;
-    // The line the user picked by hand, by name. It is retried in place and its failure is shown; the app
-    // does not move on to another line or source from it (user 2026-11-28: picking a line and watching the
-    // app go through the others was the worst part). Kept until another line, another source or another title.
-    private String pickedLine;
     // The request whose failure the screen shows, on whichever line: picking that line again, or pressing the
     // episode (retryShownFailure), asks it again. Forgotten once anything else is asked or something plays.
     private VodPlayRequest shownFailure;
@@ -88,9 +83,6 @@ public class VodPlaybackController {
     private String leftLine;
     private int leftTimes;
 
-    private record Carry(String key, String flag, String remarks, long position, long duration) {
-    }
-
     // The first source of this chain with no line holding the episode wanted. When no other source has
     // it either, playback comes back here on the closest episode instead of stopping with every line
     // left to pick by hand (user 2026-11-15).
@@ -100,10 +92,6 @@ public class VodPlaybackController {
 
     private record Origin(String key, String id, String name, String pic, Carry carry, String config) {
     }
-    // A failing line is retried in place (address fetched again, position kept) before the next line;
-    // a short stall used to switch lines at once (user 2026-10-31).
-    private final VodRetryBudget retries = new VodRetryBudget();
-
     private final LongSupplier clock;
 
     public VodPlaybackController(VodPlaybackHost host, VodDataSource dataSource, VodPlaybackState state) {
@@ -118,19 +106,19 @@ public class VodPlaybackController {
         this.historyPolicy = historyPolicy;
         this.fallbackPolicy = new VodFallbackPolicy(this, state, host, dataSource);
         this.preloader = new VodPreloader(host, dataSource, state);
+        this.seasons = new VodSeasons(this, host, dataSource, state, clock);
     }
 
     public void reset() {
         preloader.clear();
+        cancelRetry();
         cachedDetail = false;
         deferredFailure = null;
         deferredError = null;
-        carry = null;
         origin = null;
         settling = null;
         carried = false;
-        pickedSource = false;
-        pickedLine = null;
+        drawn = false;
         shownFailure = null;
         detailAt = -1;
         staleAsked = false;
@@ -139,6 +127,13 @@ public class VodPlaybackController {
         leftLine = null;
         leftTimes = 0;
         setHomeLine(null);
+        // Saved by the page before. With another title it is not what is watched: a source tried for that one opened on
+        // the episode of this one (carry).
+        lastHistory = null;
+        // Opened a second time, a season leads on at its credits as it did the first time.
+        endingAdvanced = null;
+        startedRequest = null;
+        seasons.reset();
         state.reset();
         state.clearDetailConfigId();
     }
@@ -150,7 +145,7 @@ public class VodPlaybackController {
 
     public void checkId() {
         String id = resolveVodId();
-        if (id.isEmpty() || id.startsWith(SEARCH_PREFIX)) detailEmpty(false);
+        if (isNoTitle(id)) detailEmpty("", false);
         else if (!state.isDetailRequested(host.getVodKey(), id)) requestDetail();
     }
 
@@ -167,6 +162,7 @@ public class VodPlaybackController {
         copyAside = null;
         deferredFailure = null;
         deferredError = null;
+        seasons.interrupted();
         // After the wait: a result is checked against the revision of the configuration it was asked under.
         dataSource.awaitConfig(() -> {
             String key = host.getVodKey();
@@ -184,7 +180,7 @@ public class VodPlaybackController {
      * Another configuration's sources are not asked: the lines on screen and the film are not of theirs.
      */
     public void refreshDetail() {
-        if (state.hasFlags() && isConfigReplaced()) return;
+        if ((state.hasFlags() || state.isInPlace()) && isConfigReplaced()) return;
         if (!isAddressAwaited()) {
             requestDetail();
             return;
@@ -209,6 +205,7 @@ public class VodPlaybackController {
      * so too).
      */
     private void forgetFailure() {
+        cancelRetry();
         shownFailure = null;
         deferredFailure = null;
         deferredError = null;
@@ -222,7 +219,7 @@ public class VodPlaybackController {
             return;
         }
         Result result = detail.result();
-        if (detail.cached() && isShort(result.getVod())) {
+        if (detail.cached() && (isShort(result.getVod()) || isWatchedSeason(result.getVod()))) {
             copyAside = result.getVod();
             dataSource.freshDetail(host.getVodKey(), host.getVodId());
             return;
@@ -245,8 +242,10 @@ public class VodPlaybackController {
             detailLoaded(copy);
             return;
         }
-        if (!usable) detailEmpty(result.hasMsg());
-        else {
+        if (!usable && seasons.isLinked()) seasonUnopened();
+        else if (!usable) {
+            if (detailEmpty(result.getMsg(), false)) return;
+        } else {
             detailAt = clock.getAsLong();
             detailLoaded(result.getVod());
         }
@@ -263,10 +262,27 @@ public class VodPlaybackController {
     private boolean isShort(Vod copy) {
         if (settling != null) return false;
         copy.checkName(host.getVodName());
-        String wanted = carry != null ? carry.remarks() : historyPolicy.wanted(host.getHistoryKey(), getConfigId(), host.getVodMark(), copy.getName());
+        String wanted = state.getCarry() != null ? state.getCarry().remarks() : historyPolicy.wanted(host.getHistoryKey(), getConfigId(), host.getVodMark(), copy.getName());
         for (Flag flag : copy.getFlags()) if (!flag.lacks(wanted)) return false;
         DiagnosticLog.write(App.get(), "vod_detail_short", "number=" + Util.getNumber(wanted) + " lines=" + copy.getFlags().size());
         return true;
+    }
+
+    /** A season opened from another one that was watched to its end starts again (applyDetail), if that is still its end. */
+    private boolean isWatchedSeason(Vod copy) {
+        return seasons.isLinked() && historyPolicy.isWatched(host.getHistoryKey(), getConfigId(), copy);
+    }
+
+    /**
+     * The next season, or the one picked, does not open. A title just pressed closes its page then, back to where it was
+     * pressed; here that is another season's page, and after the last episode in full screen it looked as if the app had
+     * given up. The page stays and says so, with the row to try it again or to go back to the season before.
+     */
+    private void seasonUnopened() {
+        String said = seasons.unopened();
+        host.renderFlags(Collections.emptyList());
+        host.renderEpisodes(Collections.emptyList());
+        host.resetPlaybackForError(said);
     }
 
     /**
@@ -282,7 +298,7 @@ public class VodPlaybackController {
      * Another one is in its place, whose sources do not know this title. Loaded anew it has the same ones; a pushed
      * address or a file of the device is of none, and plays under any.
      */
-    private boolean isConfigReplaced() {
+    boolean isConfigReplaced() {
         return isConfigChanged() && !SiteApi.PUSH.equals(host.getVodKey()) && !Objects.equals(state.getDetailConfig(), dataSource.configUrl());
     }
 
@@ -308,11 +324,11 @@ public class VodPlaybackController {
             return;
         }
         cachedDetail = false;
+        drawKept();
         // With its lines on screen the page waits for this detail only if an address does. What plays goes on.
         if (isAddressAwaited()) sayConfigReplaced();
         else if (!state.hasFlags()) {
-            detailEmpty(true);
-            host.showDetailMessage(CONFIG_REPLACED);
+            if (!detailEmpty(CONFIG_REPLACED, true)) host.showDetailMessage(CONFIG_REPLACED);
         }
     }
 
@@ -346,6 +362,7 @@ public class VodPlaybackController {
 
     private void freshAfterCached(Result result) {
         cachedDetail = false;
+        drawKept();
         PlaybackResult<VodPlayRequest> failed = deferredFailure;
         String error = deferredError;
         boolean refused = deferredRefused;
@@ -355,12 +372,14 @@ public class VodPlaybackController {
         boolean usable = !result.getList().isEmpty() && ResourceHealth.hasPlayableEntry(result.getVod());
         if (usable) {
             Vod item = result.getVod();
+            seasons.nameOf(item);
             History history = state.getHistory();
             if (history != null) {
                 replaceVodId(history, item.getId());
                 updateHistory(history, item);
             }
             detailAt = clock.getAsLong();
+            state.setDetail(item);
             refreshFlags(item.getFlags());
             host.renderVodUpdate(item);
         }
@@ -374,9 +393,14 @@ public class VodPlaybackController {
     }
 
     public void updateVod(Vod item) {
-        if (preloader.isRequestPending()) return;
         History history = state.getHistory();
+        // Without one the next title's detail is awaited: this is of the one before. Without lines the next source's is, or it
+        // did not open: the history is still the one of the source before, and its row went over to this one's id.
+        if (history == null || !state.hasFlags() || preloader.isRequestPending()) return;
+        String id = host.getVodId();
         replaceVodId(history, item.getId());
+        // The detail awaited was asked for under the old id, and its answer is no longer taken for this title's.
+        if (cachedDetail && !id.equals(host.getVodId())) dataSource.freshDetail(host.getVodKey(), host.getVodId());
         mergeFlags(item.getFlags());
         updateHistory(history, item);
         host.renderVodUpdate(item);
@@ -403,7 +427,7 @@ public class VodPlaybackController {
         String oldKey = host.getHistoryKey();
         host.setVodId(id);
         String newKey = host.getHistoryKey();
-        history.replace(newKey);
+        historyPolicy.replaceKey(history, newKey);
         Keep.replace(getConfigId(), oldKey, newKey);
     }
 
@@ -431,24 +455,31 @@ public class VodPlaybackController {
                 requestSelectedEpisode();
                 return;
             }
+            seasons.addressAnswered();
             // A call the source speaks of as cancelled has failed too: dropped, it left the spinner for good. It says nothing of the line.
             if (!ResourceHealth.isCancellation(playback.error())) recordPlaybackHealth(playback.request(), health);
             preloader.clear();
             shownFailure = playback.request();
-            boolean login = loginNeeded(playback);
+            DriveLogins.LoginNeeded login = loginNeeded(playback);
+            // No room left on the user's drive: said, and otherwise as any failure (its other lines may do with less).
+            String full = login != null ? null : DriveLogins.full(playback.request().getFlag(), playback.error());
             boolean kept = keepPickedLine("address");
             // A login refused says itself where to scan; asking again before that would only be refused again.
-            if (login) host.resetPlaybackForLogin(DriveLogins.loginNotice(state.getLoginNeeded(), com.fongmi.android.tv.cloudlogin.DriveLoginEntry.offered(), kept && !onlyLine() ? PICKED_LINE_HINT.trim() : ""));
-            else host.resetPlaybackForError(withLoginHint(health == ResourceHealth.Status.INVALID ? "此线路暂时没有可播放内容" : "此线路暂时无法连接") + retryHint(kept));
+            if (login != null) host.resetPlaybackForLogin(DriveLogins.loginNotice(state.getLoginNeeded(), state.getLoginWay(), kept && !onlyLine() ? PICKED_LINE_HINT.trim() : ""));
+            else host.resetPlaybackForError(withLoginHint(full != null ? full + "，请清理空间或扩容后再试" : health == ResourceHealth.Status.INVALID ? "此线路暂时没有可播放内容" : "此线路暂时无法连接") + retryHint(kept));
             if (kept) return;
             quickHandOver = quick;
+            state.setSwitchReason(login != null ? login.reason() : full != null ? full : "");
             fallbackPolicy.playbackError();
+            // Another source may first have to be looked for: the reason is said once one is taken.
+            if (!state.isSelectFirstSource()) state.setSwitchReason("");
             quickHandOver = false;
             return;
         }
         // The drive answered with an address: the user has logged in since it was refused. (The TV's line row
         // reports every change of line as a pick, the app's own too, so a pick alone cannot clear this.)
         state.loggedIn(playback.request().getFlag());
+        seasons.addressAnswered();
         applyPlaybackResult(playback.result(), playback.request());
     }
 
@@ -469,11 +500,20 @@ public class VodPlaybackController {
      * it was changing lines). The screen now says so in the source's words, and the other lines of that
      * drive are passed over, in this source and in the ones tried after it.
      */
-    private boolean loginNeeded(PlaybackResult<VodPlayRequest> playback) {
+    private DriveLogins.LoginNeeded loginNeeded(PlaybackResult<VodPlayRequest> playback) {
         DriveLogins.LoginNeeded login = DriveLogins.loginNeeded(playback.request().getFlag(), playback.error());
-        if (login == null) return false;
-        if (state.addLoginNeeded(login)) DiagnosticLog.write(App.get(), "drive_login_needed", "family=" + login.family() + " kind=" + (login.missing() ? "missing" : "expired") + " lines=" + DriveLogins.describe(state.getFlags()) + " center=" + hasLoginCenter() + " entry=" + com.fongmi.android.tv.cloudlogin.DriveLoginEntry.available());
-        return true;
+        if (login == null) return null;
+        LoginWay way = LoginWay.of(login, VodConfig.get().getSite(host.getVodKey()), VodConfig.get().getSites());
+        if (state.addLoginNeeded(login, way)) DiagnosticLog.write(App.get(), "drive_login_needed", "family=" + login.family() + " kind=" + (login.missing() ? "missing" : "expired") + " lines=" + DriveLogins.describe(state.getFlags()) + " center=" + hasLoginCenter() + " entry=" + com.fongmi.android.tv.cloudlogin.DriveLoginEntry.available() + " way=" + way.label());
+        return login;
+    }
+
+    /**
+     * Why the line in hand is left, while the next one is chosen for it; empty when there is nothing to tell but that it
+     * failed. Said on its own it was on the screen for a moment only: the next line's spinner took its place.
+     */
+    String switchReason() {
+        return state.getSwitchReason();
     }
 
     /** Whether the configuration has a source named 配置中心, where such plugins take their logins. */
@@ -542,6 +582,15 @@ public class VodPlaybackController {
         fallbackPolicy.onSearchResult(result);
     }
 
+    public void onSeasonResult(VodSeasonResult result) {
+        seasons.listed(result);
+    }
+
+    /** OK on a season in the row: that title opens in place of this one. */
+    public void pickSeason(int index) {
+        seasons.pick(index);
+    }
+
     /** Every source has answered the search for other sources. */
     public void onSearchFinished() {
         fallbackPolicy.searchFinished();
@@ -561,8 +610,8 @@ public class VodPlaybackController {
         boolean here = back.key().equals(host.getVodKey()) && back.id().equals(host.getVodId()) && state.hasFlags() && state.getHistory() != null;
         DiagnosticLog.write(App.get(), "vod_episode_fallback", "number=" + Util.getNumber(back.carry().remarks()) + " back=" + !here);
         if (here) {
-            carry = null;
-            pickedSource = true;
+            state.setCarry(null);
+            state.setPickedSource(true);
             settling = back.carry().remarks();
             selectFlag(entryFlag(state.getHistory()), true);
             settled();
@@ -576,7 +625,7 @@ public class VodPlaybackController {
         item.setSite(com.fongmi.android.tv.bean.Site.get(back.key(), ""));
         // Saving the other sources' histories merged this one's away (one row per title), so what was
         // wanted is put on it again; keyless, because a carry is not applied to the history it came from.
-        carry = new Carry("", back.carry().flag(), back.carry().remarks(), back.carry().position(), back.carry().duration());
+        state.setCarry(back.carry().forAny());
         switchSource(item, false);
         settling = back.carry().remarks();
     }
@@ -599,12 +648,14 @@ public class VodPlaybackController {
     public void pickFlag(Flag item) {
         if (!state.hasFlags()) return;
         Flag picked = resolveFlag(item);
-        pickedLine = picked.getFlag();
+        state.setPickedLine(picked.getFlag());
         // The user's own choice: nothing to go back to.
         leftLine = null;
         leftTimes = 0;
         setHomeLine(null);
         origin = null;
+        // Nor is the episode this source lacks looked for any more: another source picked later opened on it.
+        state.setCarry(null);
         state.setSelectFirstSource(false);
         if (picked.isSelected()) {
             // None of its episodes is in hand while 第20集 is looked for in other sources (episodeMissing): as on any other
@@ -631,6 +682,7 @@ public class VodPlaybackController {
      * other sources goes on and only lists what it finds.
      */
     public boolean retryShownFailure() {
+        if (seasons.retry()) return true;
         if (!state.hasFlags() || !isFailureInHand()) return false;
         pickFlag(state.getFlag());
         return true;
@@ -644,7 +696,7 @@ public class VodPlaybackController {
     /** The address in hand was asked for and has neither come nor been given up, or will be asked for again once the
      *  source's detail is there: the spinner belongs on screen. */
     public boolean isAddressAwaited() {
-        return deferredError != null || state.getPendingRequest() != null && state.getPendingRequest() != shownFailure;
+        return deferredError != null || state.getPausedRetry() != null || state.getPendingRequest() != null && state.getPendingRequest() != shownFailure;
     }
 
     private void selectFlag(Flag item, boolean force) {
@@ -683,7 +735,7 @@ public class VodPlaybackController {
         origin = null;
         // Picked while another one is looked for in other sources (episodeMissing): this one is watched from here on, and
         // the next source opens on it. It still opened on the other one (2026-12-24, found in review).
-        carry = null;
+        state.setCarry(null);
         state.clearFailedLines();
         if (returnHome(item)) return;
         playSelected(item);
@@ -737,6 +789,8 @@ public class VodPlaybackController {
         state.setQualityPosition(result.getUrl().getPosition());
         preloader.clear();
         startPlayback(result, host.getPlayerPosition(), state.getEpisode());
+        // The new address knows nothing of the danmaku that was found or picked for this episode.
+        host.loadDanmaku(result, state.getHistory(), state.getEpisode());
         preloader.preloadNext();
     }
 
@@ -797,6 +851,7 @@ public class VodPlaybackController {
 
     /** Whether the line in hand is the one the user picked: its failure is shown and nothing else is tried. */
     private boolean keepPickedLine(String kind) {
+        String pickedLine = state.getPickedLine();
         if (pickedLine == null || !state.hasFlags() || !pickedLine.equals(state.getFlag().getFlag())) return false;
         DiagnosticLog.write(App.get(), "vod_line_kept", "kind=" + kind + " line=" + DriveLogins.family(pickedLine) + " lines=" + state.getFlags().size());
         return true;
@@ -820,7 +875,14 @@ public class VodPlaybackController {
     }
 
     public void selectSource(Vod item) {
+        // Its key can stand for another source in the configuration in use now.
+        if (fallbackPolicy.dropForeign()) {
+            host.showDetailMessage("站源已变更，请重新选择");
+            return;
+        }
         origin = null;
+        // The card can tell the year where the detail does not.
+        if (!item.getYear().isEmpty()) state.setYear(item.getYear());
         switchSource(item, false);
     }
 
@@ -832,42 +894,56 @@ public class VodPlaybackController {
         // The way back to the first source ends here (sourcesExhausted sets it anew): another one, taken before the first had
         // answered, was said to lack the very episode it opened on (2026-12-24, found in review).
         settling = null;
-        pickedLine = null;
+        cancelRetry();
+        // First of all: it is where the time reached comes from that the next source goes on at, and the way back here.
+        saveCurrentHistory();
+        state.setPickedLine(null);
         shownFailure = null;
         detailAt = -1;
         staleAsked = false;
-        carry = carry();
-        pickedSource = !autoFallback;
+        state.setCarry(carry());
+        if (!autoFallback) leaveSource();
+        state.setInPlace(true);
+        state.setUnopened(false);
+        state.setPickedSource(!autoFallback);
         state.setSelectFirstSource(false);
         state.setAutoFallback(autoFallback);
-        saveCurrentHistory();
         // Saved on its own line; the lines of the next source are other lines.
         addressRetried = null;
         leftLine = null;
         leftTimes = 0;
         setHomeLine(null);
         preloader.clear();
+        seasons.sourceSwitched();
         state.clearPlayRequest();
         // The key is the next source's from here on, its lines come with its detail. The old ones, still on screen,
         // were asked for under the new key when 下集, a card or a line was pressed in between (2026-12-23, found in
         // review): with none in hand such a press does nothing, and the carry opens the episode being watched.
         state.setFlags(Collections.emptyList());
+        state.setDetail(null);
         state.clearDetailConfigId();
         host.prepareSource(item);
+        // The failure of the source before stayed on the screen while the one picked after it was asked, which can take many
+        // seconds. Only for a pick: that ends in the film or in words. Nor is the page emptied under it for a source tried
+        // before: the words and the other sources were then behind the empty picture.
+        if (!autoFallback) {
+            host.onDetailFallbackCancelled();
+            host.onPlaybackRequested();
+        }
         requestDetail();
     }
 
     /** A pending carry survives a source whose detail failed; otherwise it is taken from what is watched now. */
     private Carry carry() {
-        if (carry != null) return carry;
+        if (state.getCarry() != null) return state.getCarry();
         History history = state.getHistory() != null ? state.getHistory() : lastHistory;
         if (history == null || history.getVodRemarks() == null || history.getVodRemarks().isEmpty()) return null;
         return new Carry(history.getKey(), history.getVodFlag(), history.getVodRemarks(), history.getPosition(), history.getDuration());
     }
 
     private boolean applyCarry(History history) {
-        Carry value = carry;
-        carry = null;
+        Carry value = state.getCarry();
+        state.setCarry(null);
         if (value == null || value.key().equals(history.getKey())) return false;
         if (value.flag() != null && !value.flag().isEmpty()) history.setVodFlag(value.flag());
         history.setVodRemarks(value.remarks());
@@ -902,6 +978,24 @@ public class VodPlaybackController {
      * round of the same answer is not waited for.
      */
     public void playbackError(String msg, boolean sourceRefused) {
+        playbackError(msg, sourceRefused, false);
+    }
+
+    // Before the source is asked for another address the second time, when a server refused the one before at once.
+    static final long REFUSED_PAUSE_MS = 1000;
+
+    /**
+     * addressRefused: a server elsewhere refused the address and was asked only once (RefusedAddressPolicy). The player used
+     * to ask it four times over some seconds, in which some servers come round: a second is left for that.
+     */
+    public void playbackError(String msg, boolean sourceRefused, boolean addressRefused) {
+        // The address refused was started once more by a press while a new one is waited for (a second): it is refused again,
+        // and the new one is asked for all the same. It used to count as the last failure of the line.
+        if (state.getPausedRetry() != null && state.getPausedRetry() == state.getPlayingRequest()) {
+            host.onPlaybackRequested();
+            return;
+        }
+        cancelRetry();
         // The same address started once more (OK in full screen) and failed again: nothing shown until it is dealt with.
         shownFailure = null;
         if (cachedDetail) {
@@ -915,12 +1009,16 @@ public class VodPlaybackController {
             deferError(msg, sourceRefused);
             return;
         }
-        if (retries.take(playing, clock.getAsLong(), sourceRefused ? REFUSED_RETRIES : VodRetryBudget.RETRIES)) {
+        if (state.getRetries().take(playing, clock.getAsLong(), sourceRefused ? REFUSED_RETRIES : VodRetryBudget.RETRIES)) {
             // Xiaomi TV 2026-11-14: at every episode change the plugin's first address answered 500 for
             // 3s (its local component was restarting) and the retry played. The log tells such a retry apart;
             // the screen shows the spinner for every one and says nothing (user 2026-12-23).
-            host.onPlaybackRetry(retries.used() == 1 && !playing.matches(startedRequest));
-            refresh();
+            host.onPlaybackRetry(state.getRetries().used() == 1 && !playing.matches(startedRequest));
+            if (addressRefused && state.getRetries().used() > 1) {
+                state.setPausedRetry(playing);
+                host.onPlaybackRequested();
+                host.schedule(retryDue, REFUSED_PAUSE_MS);
+            } else refresh();
             return;
         }
         if (askStaleDetail()) {
@@ -938,6 +1036,33 @@ public class VodPlaybackController {
         fallbackPolicy.playbackError();
     }
 
+    private final Runnable retryDue = this::retryAfterPause;
+
+    /** The address to be asked for again after a moment. Whatever is asked, picked or opened meanwhile takes its place. */
+    private void retryAfterPause() {
+        VodPlayRequest due = state.getPausedRetry();
+        state.setPausedRetry(null);
+        if (due == null || due != state.getPlayingRequest() || !due.matches(state.getActiveRequest())) return;
+        // The player may be another page's by now: a cast that began in that second was stopped by this. Seen again, the
+        // page finds the player without its film and asks by itself (onReclaim).
+        if (host.isHostFinishing() || !host.hasPlaybackSession()) return;
+        // 换源 pressed meanwhile waits for the first source to be found.
+        boolean waiting = state.isSelectFirstSource();
+        refresh();
+        if (waiting) state.setSelectFirstSource(true);
+    }
+
+    private void cancelRetry() {
+        if (state.getPausedRetry() == null) return;
+        state.setPausedRetry(null);
+        host.unschedule(retryDue);
+    }
+
+    /** The page goes. One made in its place (another font size) asks again itself: onPlaybackServiceReady. */
+    public void release() {
+        host.unschedule(retryDue);
+    }
+
     /** The player's failure waits for the source's detail, after which the film is asked for again: the spinner stands meanwhile. */
     private void deferError(String msg, boolean sourceRefused) {
         deferredError = msg;
@@ -953,6 +1078,12 @@ public class VodPlaybackController {
     // The request that last reached READY: a failure of any other request happened before it played.
     private VodPlayRequest startedRequest;
 
+    /** The episode now to be played has not played on this page, neither under this address nor under one it had before. */
+    public boolean isUntried() {
+        Episode episode = findEpisode(state.getPlayingRequest());
+        return episode != null && episode != findEpisode(startedRequest);
+    }
+
     public void playbackReady() {
         if (state.getPlayingRequest() == null) return;
         startedRequest = state.getPlayingRequest();
@@ -967,7 +1098,7 @@ public class VodPlaybackController {
             leftLine = null;
             leftTimes = 0;
         }
-        retries.ready(clock.getAsLong());
+        state.getRetries().ready(clock.getAsLong());
         state.clearFailedLines();
         state.setSelectFirstSource(false);
     }
@@ -986,16 +1117,18 @@ public class VodPlaybackController {
     }
 
     public void playbackEnded() {
-        nextEpisode(true);
+        nextEpisode(true, true);
     }
 
     public void replay() {
-        if (state.getHistory() != null) state.getHistory().setPosition(C.TIME_UNSET);
+        seasons.stay();
+        if (ownHistory() != null) ownHistory().setPosition(C.TIME_UNSET);
         if (host.isPlayerEmpty()) refresh();
         else host.replay(startPositionMs());
     }
 
     public void refresh() {
+        if (seasons.retry()) return;
         state.setSelectFirstSource(false);
         saveCurrentHistory();
         preloader.clear();
@@ -1007,7 +1140,15 @@ public class VodPlaybackController {
     public void onPlaybackServiceReady() {
         MediaMetadata metadata = state.getPlaybackMetadata();
         if (metadata != null) host.renderPlaybackMetadata(metadata);
+        fallbackPolicy.showSources();
         VodPlayRequest request = state.getPlayingRequest();
+        boolean due = request != null && request == state.getPausedRetry();
+        state.setPausedRetry(null);
+        if (due) {
+            host.onPlaybackRequested();
+            refresh();
+            return;
+        }
         if (request == null || host.hasPlaybackSession()) return;
         restorePlaybackSelection(request);
         requestSelectedEpisode();
@@ -1018,22 +1159,47 @@ public class VodPlaybackController {
     }
 
     public void nextEpisode(boolean notify) {
-        boolean reversed = state.getHistory() != null && state.getHistory().isRevPlay();
-        moveEpisode(reversed ? -1 : 1, notify, reversed);
+        nextEpisode(notify, false);
+    }
+
+    /** ended: the episode is over, where it is otherwise 下集 that was pressed. */
+    private void nextEpisode(boolean notify, boolean ended) {
+        if (!state.hasEpisode() || moveEpisode(isRevPlay() ? -1 : 1)) return;
+        if (seasons.offered() && isTitleOver() && seasons.goOn(ended, notify)) return;
+        if (notify) sayNoNext();
+    }
+
+    void sayNoNext() {
+        sayNoEpisode(isRevPlay() ? -1 : 1);
     }
 
     public void prevEpisode(boolean notify) {
-        boolean reversed = state.getHistory() != null && state.getHistory().isRevPlay();
-        moveEpisode(reversed ? 1 : -1, notify, reversed);
+        int offset = isRevPlay() ? 1 : -1;
+        if (state.hasEpisode() && !moveEpisode(offset) && notify) sayNoEpisode(offset);
     }
 
-    private void moveEpisode(int offset, boolean notify, boolean reversed) {
-        if (!state.hasEpisode()) return;
+    private boolean isRevPlay() {
+        return state.getHistory() != null && state.getHistory().isRevPlay();
+    }
+
+    private void sayNoEpisode(int offset) {
+        if (offset > 0) host.showNoNext(isRevPlay());
+        else host.showNoPrev(isRevPlay());
+    }
+
+    /** False at the end of the line. */
+    private boolean moveEpisode(int offset) {
         Episode item = state.getRelativeEpisode(offset);
         DiagnosticLog.write(App.get(), "vod_episode_move", "offset=" + offset + " from=" + state.getFlag().getPosition() + " to=" + state.getFlag().getEpisodes().indexOf(item) + " of=" + state.getFlag().getEpisodes().size());
-        if (!item.isSelected()) selectEpisode(item);
-        else if (notify && offset > 0) host.showNoNext(reversed);
-        else if (notify) host.showNoPrev(reversed);
+        if (item.isSelected()) return false;
+        selectEpisode(item);
+        return true;
+    }
+
+    /** The end of the line is that of the title: under 倒序 it is the first episode, and another line can have more. */
+    private boolean isTitleOver() {
+        History history = state.getHistory();
+        return history != null && history.isRevSort() == history.isRevPlay() && VodSeasons.isWhole(state.getFlag(), state.getFlags());
     }
 
     public void reverseEpisode(boolean scroll) {
@@ -1071,7 +1237,7 @@ public class VodPlaybackController {
         VodPlayRequest playing = state.getPlayingRequest();
         if (playing == null || playing.matches(endingAdvanced)) return;
         endingAdvanced = playing;
-        nextEpisode(false);
+        nextEpisode(false, true);
     }
 
     private VodPlayRequest endingAdvanced;
@@ -1100,15 +1266,20 @@ public class VodPlaybackController {
         preloader.onResult(preload);
     }
 
+    /** The history of the source in hand: between two sources, and with one that does not open, it is that of the one before. */
+    private History ownHistory() {
+        return state.hasFlags() ? state.getHistory() : null;
+    }
+
     public void setOpening(long opening) {
-        History history = state.getHistory();
+        History history = ownHistory();
         if (history == null) return;
         VodSkipPolicy.Window window = VodSkipPolicy.normalize(opening, history.getLineEnding(), effectiveDuration(history));
         history.setLineSkip(window.openingMs(), window.endingMs());
     }
 
     public void setEnding(long ending) {
-        History history = state.getHistory();
+        History history = ownHistory();
         if (history == null) return;
         VodSkipPolicy.Window window = VodSkipPolicy.normalize(history.getLineOpening(), ending, effectiveDuration(history));
         history.setLineSkip(window.openingMs(), window.endingMs());
@@ -1127,22 +1298,32 @@ public class VodPlaybackController {
     }
 
     public void setScale(int scale) {
-        if (state.getHistory() != null) state.getHistory().setScale(scale);
+        if (ownHistory() != null) ownHistory().setScale(scale);
     }
 
     public void setRevSort(boolean revSort) {
-        if (state.getHistory() != null) state.getHistory().setRevSort(revSort);
+        if (ownHistory() != null) ownHistory().setRevSort(revSort);
     }
 
     public void setRevPlay(boolean revPlay) {
-        if (state.getHistory() != null) state.getHistory().setRevPlay(revPlay);
+        if (ownHistory() != null) ownHistory().setRevPlay(revPlay);
     }
 
-    private void detailEmpty(boolean shouldFinish) {
+    /** said: the source's words, or the app's own (ours), which stand as they are. Returns whether the user has been told. */
+    private boolean detailEmpty(String said, boolean ours) {
+        // Asked for anew with its lines on the screen (a plugin, RefreshEvent.DETAIL): what is open stays as it is.
+        if (state.hasFlags()) {
+            drawKept();
+            return true;
+        }
         settling = null;
-        if (shouldFinish || host.isFromCollect()) {
-            host.finishVod();
-            return;
+        // A source tried in place of a failed one that has nothing either is no reason to close the page: the next one is tried.
+        // One picked by hand that says nothing at all had others tried, or left the page empty (2026-12-27, found in review).
+        if (!state.isAutoFallback() && (state.isInPlace() || !said.isEmpty() || host.isFromCollect())) {
+            boolean gone = isNoTitle(host.getVodId()) || ResourceHealth.isFiltered(state.getResourceRevision(), host.getVodKey(), host.getVodId());
+            if (state.isInPlace()) sourceUnopened(said, ours, gone);
+            else host.finishVod(ours ? said : VodOpenFailure.leaving(host.getVodName(), said, gone, host.isFromCollect()));
+            return true;
         }
         String name = host.getVodName();
         if (name.isEmpty()) {
@@ -1152,6 +1333,98 @@ public class VodPlaybackController {
             host.onDetailFallbackScheduled();
             fallbackPolicy.emptyDetail();
         }
+        return false;
+    }
+
+    /**
+     * A source picked for the title in hand has nothing to play, or the first one on the way back to it. The page closed
+     * and took the title with it that the user had been watching (found in review, 2026-12-27). It stays, with the other
+     * sources and the one that was left among them; nothing else is tried by itself, as with a line picked by hand.
+     */
+    private void sourceUnopened(String said, boolean ours, boolean gone) {
+        // Of a source tried by itself before: it would empty the page in a moment.
+        host.onDetailFallbackCancelled();
+        state.setUnopened(true);
+        List<Vod> sources = state.getSources();
+        String site = VodConfig.get().getSite(host.getVodKey()).getName();
+        if (gone) sources.removeIf(this::isInHand);
+        if (gone && state.getLeft() != null && isInHand(state.getLeft())) state.setLeft(null, null, null);
+        offerLeft();
+        // The source left opens on the episode that was watched too: not every one is in its history (one that never began to
+        // play, and none at all with 无痕).
+        if (state.getCarry() != null) state.setCarry(state.getCarry().forAny());
+        boolean others = sources.stream().anyMatch(item -> !isInHand(item));
+        DiagnosticLog.write(App.get(), "vod_source_unopened", "gone=" + gone + " left=" + (state.getLeft() != null) + " sources=" + sources.size());
+        host.renderUnopened(state.getHistory());
+        host.renderQualityVisible(false);
+        host.renderFlags(Collections.emptyList());
+        host.renderEpisodes(Collections.emptyList());
+        host.renderSeasons(List.of(), -1);
+        host.renderSources(sources);
+        // The film of the source before is still in the player: OK in full screen would have gone on with it below the words.
+        host.stopPlaybackForRefresh();
+        host.resetPlaybackForError(ours ? said : VodOpenFailure.staying(site, said, gone, others));
+    }
+
+    /** Also once more sources have been found: they are put in order anew, and one that failed before is taken out. */
+    void offerLeft() {
+        if (!state.isUnopened()) return;
+        state.offerLeft(dataSource.configUrl(), state.getLeft() != null && isInHand(state.getLeft()));
+    }
+
+    /** A source picked for the title has nothing to play, and the page waits for another pick. */
+    public boolean isUnopened() {
+        return state.isUnopened();
+    }
+
+    /** Its lines are here: before that there is nothing to add to the favourites, and it may turn out not to open. */
+    public boolean isOpened() {
+        return state.hasFlags() && state.getHistory() != null;
+    }
+
+    /** The user pulls such a page down: the same source is asked once more. */
+    public void reopen() {
+        // Under the same key there can be another title in the configuration in use now.
+        if (isConfigReplaced()) {
+            sayConfigReplaced();
+            return;
+        }
+        host.onPlaybackRequested();
+        requestDetail();
+    }
+
+    private static boolean isNoTitle(String id) {
+        return id.isEmpty() || id.startsWith(SEARCH_PREFIX);
+    }
+
+    private boolean isInHand(Vod item) {
+        return item.getSiteKey().equals(host.getVodKey()) && item.getId().equals(host.getVodId());
+    }
+
+    /** The title as this source has it, to be found among the others when the next one does not open. */
+    private void leaveSource() {
+        if (!state.hasFlags() || SiteApi.PUSH.equals(host.getVodKey())) return;
+        state.setLeft(inHand(VodPlaybackState.LEFT_REMARK), inHand(""), state.getDetailConfig());
+    }
+
+    private Vod inHand(String remarks) {
+        Vod item = new Vod();
+        item.setId(host.getVodId());
+        item.setName(host.getVodName());
+        item.setPic(host.getVodPic());
+        item.setSite(com.fongmi.android.tv.bean.Site.get(host.getVodKey(), VodConfig.get().getSite(host.getVodKey()).getName()));
+        item.setRemarks(remarks);
+        return item;
+    }
+
+    // The lines there were when the detail in hand came.
+    private List<Flag> standing = List.of();
+    // This page has drawn the title.
+    private boolean drawn;
+
+    /** A page made anew (another font size) is given the last answer again. When that was of no use, it shows what there was before. */
+    private void drawKept() {
+        if (!drawn && state.hasFlags() && state.getDetail() != null) detailLoaded(state.getDetail());
     }
 
     private void detailLoaded(Vod item) {
@@ -1164,20 +1437,33 @@ public class VodPlaybackController {
     private History applyDetail(Vod item) {
         item.checkPic(host.getVodPic());
         item.checkName(host.getVodName());
+        seasons.nameOf(item);
+        state.setUnopened(false);
         List<Flag> flags = item.getFlags();
+        standing = List.copyOf(state.getFlags());
         DriveLogins.prefer(flags);
         state.clearFailedLines();
         // A source tried in place of a failed one meets the same drives: what they need is kept.
         if (!state.isAutoFallback()) state.clearLoginNeeded();
+        // Of the title opened, not of a source tried in its place; one picked by hand that tells none takes none away.
+        if (state.getYear().isEmpty() || !state.isAutoFallback() && !(state.isPickedSource() && item.getYear().isEmpty())) state.setYear(item.getYear());
         state.setFlags(flags);
+        // Watched to its end before, it would be over at once and lead on to the season after it, or back to where the user came from.
+        boolean again = seasons.takeLinked() && historyPolicy.isWatched(host.getHistoryKey(), getConfigId(), item);
         History history = historyPolicy.findOrCreate(host.getHistoryKey(), getConfigId(), host.getVodMark(), item);
+        if (again) historyPolicy.startOver(history, item);
         carried = applyCarry(history);
         state.setHistory(history);
         lastHistory = history;
+        state.setDetail(item);
+        drawn = true;
         host.renderDetail(item, history);
         host.renderFlags(flags);
         host.renderHistory(history);
         host.onDetailFallbackCancelled();
+        // The way back was for a source that did not open. On another one's page it named the wrong source, or the one playing.
+        if (state.unmarkLeft()) host.renderSources(state.getSources());
+        seasons.opened(item);
         return history;
     }
 
@@ -1190,7 +1476,11 @@ public class VodPlaybackController {
             // one, and this detail is not the one it is waiting for.
             if (settling != null) settled();
         }
-        if (history.isRevSort()) reverseEpisode(true);
+        if (history.isRevSort()) {
+            // The very lines of the page before (drawKept, or its last answer again) stand the other way round already.
+            for (Flag flag : state.getFlags()) if (standing.stream().noneMatch(item -> item == flag)) reverseEpisodes(flag);
+            host.renderReverseEpisodes(state.getFlag().getEpisodes(), true);
+        }
         if (state.getPlayingRequest() != null && !host.hasPlaybackSession()) requestSelectedEpisode();
     }
 
@@ -1203,7 +1493,7 @@ public class VodPlaybackController {
 
     /** Opened for an episode no line of this source has: look for it in other sources (not when the user picked this source). */
     private boolean missingHere(History history) {
-        if (pickedSource || !wants(history) || !host.isSiteChangeable()) return false;
+        if (state.isPickedSource() || !wants(history) || !host.isSiteChangeable()) return false;
         for (Flag flag : state.getFlags()) if (!flag.lacks(history.getVodRemarks())) return false;
         return true;
     }
@@ -1216,8 +1506,8 @@ public class VodPlaybackController {
         int number = Util.getNumber(history.getVodRemarks());
         DiagnosticLog.write(App.get(), "vod_episode_missing", "number=" + number + " lines=" + state.getFlags().size() + " carried=" + carried);
         host.resetPlaybackForError("本片源没有第" + number + "集，正在查找其他片源");
-        carry = new Carry(history.getKey(), history.getVodFlag(), history.getVodRemarks(), history.getPosition(), history.getDuration());
-        if (origin == null) origin = new Origin(host.getVodKey(), host.getVodId(), host.getVodName(), host.getVodPic(), carry, state.getDetailConfig());
+        state.setCarry(new Carry(history.getKey(), history.getVodFlag(), history.getVodRemarks(), history.getPosition(), history.getDuration()));
+        if (origin == null) origin = new Origin(host.getVodKey(), host.getVodId(), host.getVodName(), host.getVodPic(), state.getCarry(), state.getDetailConfig());
         fallbackPolicy.episodeMissing();
     }
 
@@ -1254,6 +1544,7 @@ public class VodPlaybackController {
         historyPolicy.updateEpisode(state.getHistory(), flag, episode);
         state.setPendingRequest(VodPlayRequest.create(host.getVodKey(), flag, episode));
         publishPlaybackMetadata(episode);
+        host.awaitDanmaku(state.getHistory(), episode);
         if (isConfigChanged()) addressOutdated();
         else askAddress();
         if (isAddressAwaited()) host.onPlaybackRequested();
@@ -1281,7 +1572,8 @@ public class VodPlaybackController {
 
     private void seamless(Flag flag) {
         History history = state.getHistory();
-        Episode episode = history == null ? null : flag.closest(history.getVodRemarks(), host.getVodMark().isEmpty());
+        // Another source can call its episodes anything (正片 there, 国语版 and 粤语版 here): then the first one, not none.
+        Episode episode = history == null ? null : flag.closest(history.getVodRemarks(), host.getVodMark().isEmpty() && !carried);
         host.renderQualityVisible(episode != null && episode.isSelected() && state.getQuality().getUrl().isMulti());
         if (episode == null || episode.isSelected()) return;
         // A different episode has nothing to do with the time saved for the one that is gone.

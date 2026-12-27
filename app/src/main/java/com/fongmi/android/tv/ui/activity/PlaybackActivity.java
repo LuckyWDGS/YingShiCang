@@ -65,6 +65,11 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     private final Runnable mDanmakuRetry = this::syncDanmakuSource;
     private final Runnable mDanmakuExpired = this::onDanmakuExpired;
     private int mDanmakuRetries;
+    // The play whose danmaku was handed to the view. Its load can end after the player has gone on to another address,
+    // about which it says nothing, even when both have the same danmaku address.
+    private PlaySpec mDanmakuSpec;
+    // How many comments the view has loaded, -1 until it has.
+    private int mDanmakuLoaded = -1;
     private ListenableFuture<MediaController> mControllerFuture;
     private MediaController mController;
     private PlaybackService mService;
@@ -88,6 +93,12 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
     protected PlayerManager player() {
         return mService.player();
+    }
+
+    /** What this page plays; null while the player holds nothing, or another page's film. */
+    @Nullable
+    protected PlaySpec playSpec() {
+        return mService != null && isOwner() ? player().getPlaySpec() : null;
     }
 
     protected boolean isRedirect() {
@@ -279,11 +290,40 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         return null;
     }
 
+    /** Whether an address refused by its server is not asked for again by the player (PlaySpec). */
+    protected boolean isRefusalFinal() {
+        return false;
+    }
+
+    /** 后台播放 is off and the page is not to be seen: a film that is only now ready to start would play without a picture. */
+    private boolean isHeldBack() {
+        return PlayerSetting.isBackgroundOff() && !getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED);
+    }
+
+    /**
+     * What was to start does not, and is forgotten: seen again, the page finds the player without its film (shouldReclaim)
+     * and asks its source for the address anew, which may have expired meanwhile. The film that was paused as the page went
+     * is not touched by this, unless it is the one the user had just left for another episode.
+     */
+    private void holdBack(String what) {
+        DiagnosticLog.write(this, "playback_held", "what=" + what);
+        if (isOwner()) player().dropPending();
+    }
+
+    /** startPositionMs: where it would have started. For a page that cannot ask for the address again. */
+    protected void onHeldBack(long startPositionMs) {
+    }
+
     private void startPlayerInternal(String key, Result result, boolean useParse, long timeout, long startPositionMs, MediaMetadata metadata) {
+        if (isHeldBack()) {
+            holdBack("start");
+            onHeldBack(startPositionMs);
+            return;
+        }
         attachPlayerView();
         updateNavigationKey(key);
-        if (result.needParse() || useParse) player().parse(key, result, useParse, metadata, startPositionMs);
-        else player().start(PlaySpec.from(result, key, metadata), timeout, startPositionMs);
+        if (result.needParse() || useParse) player().parse(key, result, useParse, metadata, startPositionMs, isRefusalFinal());
+        else player().start(PlaySpec.from(result, key, metadata).setRefusalFinal(isRefusalFinal()), timeout, startPositionMs);
     }
 
     private void bindPlaybackService() {
@@ -478,6 +518,8 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
             public void onLoadStarted(Uri uri) {
                 App.removeCallbacks(mDanmakuExpired);
                 App.post(mDanmakuExpired, DANMAKU_LOAD_MS);
+                mDanmakuLoaded = -1;
+                onDanmakuLoading();
             }
 
             @Override
@@ -490,25 +532,38 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
                 mDanmakuRetries = 0;
                 App.removeCallbacks(mDanmakuExpired);
                 DiagnosticLog.write(App.get(), "danmaku_load", "outcome=ok count=" + count + danmakuFrom());
+                PlaySpec spec = mDanmakuSpec;
+                mDanmakuLoaded = count;
+                if (count > 0 && isDanmakuOf(spec, uri)) onDanmakuLoaded(count);
                 // Posted: the next danmaku is set on the view that is still inside this callback.
-                if (count == 0) App.post(() -> replaceEmptyDanmaku(uri));
+                if (count == 0) App.post(() -> replaceEmptyDanmaku(spec, uri, false));
             }
 
             @Override
             public void onLoadError(Uri uri, IOException error) {
                 App.removeCallbacks(mDanmakuExpired);
                 DiagnosticLog.write(App.get(), "danmaku_load", "outcome=" + NetTrace.reason(error) + danmakuFrom());
+                PlaySpec spec = mDanmakuSpec;
                 if (mDanmakuRetries++ < DANMAKU_RETRIES) App.post(mDanmakuRetry, DANMAKU_RETRY_MS);
-                else App.post(() -> {
-                    if (!replaceEmptyDanmaku(uri)) onDanmakuFailed();
-                });
+                else App.post(() -> replaceEmptyDanmaku(spec, uri, true));
             }
         });
         SubtitleSetting.applyStyle(this, playerView.getSubtitleView());
     }
 
-    /** The danmaku of this episode could not be loaded, retries included. */
-    protected void onDanmakuFailed() {
+    /** Danmaku was switched on or off, or another one is shown. */
+    protected void onDanmakuChanged() {
+    }
+
+    protected void onDanmakuLoading() {
+    }
+
+    /** What is shown has this many comments, never 0. */
+    protected void onDanmakuLoaded(int count) {
+    }
+
+    /** What is shown was empty, or failed to load, retries included, and nothing else of this address takes its place. */
+    protected void onDanmakuGone(boolean failed) {
     }
 
     /** Which danmaku a load was: the source's own, the app's search or one a plugin pushed. */
@@ -516,11 +571,15 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         return mService == null || !isOwner() ? "" : " from=" + player().getSelectedDanmakuOrigin();
     }
 
+    private boolean isDanmakuOf(PlaySpec spec, Uri uri) {
+        return spec != null && spec == playSpec() && uri.equals(player().getSelectedDanmakuUri());
+    }
+
     /** This play's next danmaku, when the one shown had nothing or failed; the log says which took over. */
-    private boolean replaceEmptyDanmaku(Uri uri) {
-        if (mService == null || !isOwner() || !player().replaceEmptyDanmaku(uri)) return false;
-        DiagnosticLog.write(App.get(), "danmaku_next", "from=" + player().getSelectedDanmakuOrigin());
-        return true;
+    private void replaceEmptyDanmaku(PlaySpec spec, Uri uri, boolean failed) {
+        if (!isDanmakuOf(spec, uri)) return;
+        if (player().replaceEmptyDanmaku(uri)) DiagnosticLog.write(App.get(), "danmaku_next", "from=" + player().getSelectedDanmakuOrigin());
+        else onDanmakuGone(failed);
     }
 
     private void syncDanmakuSource() {
@@ -529,8 +588,20 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     }
 
     private void setDanmakuSource(Uri uri) {
-        if (uri == null) App.removeCallbacks(mDanmakuRetry, mDanmakuExpired);
+        if (uri == null) {
+            App.removeCallbacks(mDanmakuRetry, mDanmakuExpired);
+            mDanmakuLoaded = -1;
+        }
+        PlaySpec spec = playSpec();
+        boolean anew = spec != mDanmakuSpec;
+        // The view keeps what it has loaded, or is still loading, for the same danmaku address. That is right for the
+        // same episode at another play address, but not for the next one: a plugin may give one address of its own for all
+        // of them. Nor for one found empty: the new address would never hear that it has none.
+        if (uri != null && anew && (mDanmakuLoaded == 0 || mDanmakuSpec == null || !mDanmakuSpec.isSameEpisode(spec))) getPlayerView().setDanmakuSource(null);
+        mDanmakuSpec = spec;
         getPlayerView().setDanmakuSource(uri);
+        // Kept, it says nothing again, and may have been loaded while no address was there to tell it to.
+        if (anew && mDanmakuLoaded > 0) onDanmakuLoaded(mDanmakuLoaded);
     }
 
     /**
@@ -542,7 +613,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         DiagnosticLog.write(App.get(), "danmaku_load", "outcome=expired" + danmakuFrom());
         Uri expired = mService == null || !isOwner() ? null : player().getSelectedDanmakuUri();
         if (isOwner()) getPlayerView().setDanmakuSource(null);
-        if (!replaceEmptyDanmaku(expired)) onDanmakuFailed();
+        if (expired != null) replaceEmptyDanmaku(mDanmakuSpec, expired, true);
     }
 
     private void releasePlaybackService() {
@@ -642,6 +713,8 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
             mDanmakuRetries = 0;
             App.removeCallbacks(mDanmakuRetry);
             if (isOwner()) setDanmakuSource(uri);
+            // Also while a retry's address is awaited and nothing plays: a search may be under way.
+            PlaybackActivity.this.onDanmakuChanged();
         }
 
         @Override
@@ -651,7 +724,8 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
         @Override
         public void onDanmakuEnabledChanged(boolean enabled) {
-            if (isOwner()) getPlayerView().setDanmakuEnabled(enabled);
+            // Also while an address is awaited: nothing says it again when that is there.
+            getPlayerView().setDanmakuEnabled(enabled);
         }
 
         @Override
@@ -737,7 +811,13 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     @Override
     protected void onStop() {
         super.onStop();
-        if (isOwner() && (isFinishing() || PlayerSetting.isBackgroundOff())) pausePlayback();
+        // A page without a key has started nothing (a live page whose list is still loading): the film would be another page's,
+        // opened over it.
+        if (getPlaybackKey() != null && isOwner() && (isFinishing() || PlayerSetting.isBackgroundOff())) {
+            pausePlayback();
+            // Its address is still being looked for on a web page, and would start the film by itself.
+            if (mService != null && player().isParsing()) holdBack("parse");
+        }
         if (!isInPictureInPictureMode()) detachPlayerView();
     }
 

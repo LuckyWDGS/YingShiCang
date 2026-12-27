@@ -58,6 +58,13 @@ public final class PosterLabel {
                 : String.format(Locale.ROOT, "%02d:%02d", minutes, seconds % 60);
     }
 
+    /** The episode and the time in it: 第12集 · 20:19. A film's row has its own name for an episode. */
+    public static String progress(String name, String remarks, long position, long duration) {
+        String episode = remarks == null || remarks.equals(name) ? "" : history(remarks);
+        String watched = watched(position, duration);
+        return watched.isEmpty() ? episode : episode.isEmpty() ? watched : episode + " · " + watched;
+    }
+
     public static String rating(String remarks, String score) {
         String value = rating(score);
         if (!value.isEmpty()) return value;
@@ -67,6 +74,20 @@ public final class PosterLabel {
 
     public static String source(String name, String key) {
         return name != null && !name.trim().isEmpty() ? name.trim() : key == null ? "" : key.trim();
+    }
+
+    /**
+     * What the reminder has to say of a followed title, before its source; season: one that is out after those watched, or 0.
+     * fresh: it came out since the title was last open; one that was there before is no news, but worth knowing all the same.
+     */
+    public static String follow(boolean updated, int season, boolean fresh, String source) {
+        String mark = season > 0 ? (fresh ? "新出第" : "已有第") + season + "季" : "";
+        if (updated) mark = mark.isEmpty() ? "有更新" : "有更新 · " + mark;
+        // A favorite of an older backup may have no source's name.
+        String from = source == null ? "" : source;
+        if (mark.isEmpty()) return from;
+        // Both marks fill the badge: the source gives way.
+        return from.isEmpty() || updated && season > 0 ? mark : mark + " · " + from;
     }
 
     public static String text(String remarks, String score) {

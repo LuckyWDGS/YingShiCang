@@ -2,23 +2,32 @@ package com.fongmi.android.tv.ui.activity;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.text.style.ClickableSpan;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.inspector.WindowInspector;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.fragment.app.DialogFragment;
+import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
+import androidx.fragment.app.FragmentManager;
 import androidx.leanback.widget.OnChildViewHolderSelectedListener;
+import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
@@ -33,7 +42,6 @@ import com.bumptech.glide.request.transition.Transition;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.api.DanmakuApi;
 import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Danmaku;
@@ -46,6 +54,7 @@ import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.bean.Vod;
+import com.fongmi.android.tv.cloudlogin.CloudLoginChooser;
 import com.fongmi.android.tv.databinding.ActivityVideoBinding;
 import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.event.RefreshEvent;
@@ -57,6 +66,7 @@ import com.fongmi.android.tv.playback.PlaybackAction;
 import com.fongmi.android.tv.playback.PlaybackIntent;
 import com.fongmi.android.tv.playback.PlaybackReset;
 import com.fongmi.android.tv.playback.PlaybackResult;
+import com.fongmi.android.tv.playback.vod.DanmakuSession;
 import com.fongmi.android.tv.playback.vod.VodDetailResult;
 import com.fongmi.android.tv.playback.vod.VodPlayRequest;
 import com.fongmi.android.tv.playback.vod.VodQualityPreference;
@@ -65,6 +75,7 @@ import com.fongmi.android.tv.playback.vod.VodPlaybackHost;
 import com.fongmi.android.tv.playback.vod.VodPlaybackMedia;
 import com.fongmi.android.tv.player.media.PlaySpec;
 import com.fongmi.android.tv.service.PlaybackService;
+import com.fongmi.android.tv.search.SeasonTitles;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.SpeedSetting;
@@ -79,6 +90,7 @@ import com.fongmi.android.tv.ui.episode.DetailRows;
 import com.fongmi.android.tv.ui.episode.EpisodeRanges;
 import com.fongmi.android.tv.ui.dialog.ChapterDialog;
 import com.fongmi.android.tv.ui.dialog.ContentDialog;
+import com.fongmi.android.tv.ui.dialog.DanmakuPickDialog;
 import com.fongmi.android.tv.ui.dialog.EditionDialog;
 import com.fongmi.android.tv.ui.dialog.ParseDialog;
 import com.fongmi.android.tv.ui.dialog.PlayerEngineDialog;
@@ -114,6 +126,11 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private FlagAdapter mFlagAdapter;
     private EpisodeAdapter mEpisodeAdapter;
     private EpisodeRangeAdapter mRangeAdapter;
+    // Extra and saved state: this page went on to another season than the one it was opened for.
+    private static final String SEASON = "season";
+    // The seasons are drawn and moved through as the ranges are.
+    private EpisodeRangeAdapter mSeasonAdapter;
+    private int mSeason = RecyclerView.NO_POSITION;
     private QuickAdapter mQuickAdapter;
     private ViewGroup.LayoutParams mFrameParams;
     private CustomKeyDownVod mKeyDown;
@@ -139,12 +156,22 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     // A view the plugin put in the strip waits one message to be moved to 更多; said in the log once per screen.
     private boolean mStripTidyPending;
     private boolean mStripTidyLogged;
-    // The playing episode's request, kept so switching danmaku on can fetch it for this episode.
-    private Result mDanmakuResult;
-    private History mDanmakuHistory;
-    private Episode mDanmakuEpisode;
+    private final DanmakuSession mDanmaku = new DanmakuSession(VodPlaybackMedia.danmakuSearch(), (spec, anew) -> { if (service() != null) player().syncDanmaku(spec, anew); });
+    public static final int DANMAKU_LOADING = -1, DANMAKU_FAILED = -2;
+    // How many comments the danmaku shown has, or how its load stands.
+    private int mDanmakuCount = DANMAKU_LOADING;
     // When the playing episode's address arrived: a plugin's push is logged with its age against it.
     private long mDanmakuAt;
+    // The user has turned to the plugin since then: pressed its button in the player, or had a window of its over the page.
+    private boolean mPluginAsked;
+    // performClick tells this one after the plugin's own listener, with or without an accessibility service.
+    private final View.AccessibilityDelegate mPluginPressed = new View.AccessibilityDelegate() {
+        @Override
+        public void sendAccessibilityEvent(@NonNull View host, int eventType) {
+            if (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) mPluginAsked = true;
+            super.sendAccessibilityEvent(host, eventType);
+        }
+    };
     private static final long PAUSED_HIDE_MS = java.util.concurrent.TimeUnit.MINUTES.toMillis(5);
     private View mFocus2;
     // The action-strip control that last had focus, for Up from the time bar.
@@ -329,14 +356,30 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         super.onNewIntent(intent);
         if (TextUtils.isEmpty(intent.getStringExtra("id")) || isSameVideo(intent)) return;
         saveHistory(true);
+        openTitle(intent);
+    }
+
+    private void openTitle(Intent intent) {
+        // Where Android makes the page anew it is this one that is open, not the one the page was made for.
+        intent.putExtra(SEASON, true);
+        App.removeCallbacks(mR4);
         mVod.reset();
+        // Other sources looked for or found were for the title before.
+        mViewModel.stopSearch();
+        renderSources(new ArrayList<>());
         setIntent(intent);
+        // Not what the title before was called: a first season without a number took over 第二季 from it, in the history too.
+        mBinding.name.setText(getName());
+        // Of this title: the button still said 加入收藏 for the season before, and took out the one kept of this.
+        checkKeepImg();
         updateNavigationKey();
         checkId();
     }
 
     @Override
     protected void initView(Bundle savedInstanceState) {
+        Intent season = savedInstanceState == null ? null : savedInstanceState.getParcelable(SEASON);
+        if (season != null) setIntent(season);
         super.initView(savedInstanceState);
         mFrameParams = mBinding.video.getLayoutParams();
         mClock = Clock.create(mBinding.widget.clock);
@@ -413,6 +456,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
             updateMoreLabels();
             updateDayTime();
         });
+        mBinding.control.action.danmakuPick.setOnClickListener(view -> { hideControl(); DanmakuPickDialog.show(this); });
         mBinding.control.action.speed.setOnLongClickListener(view -> onSpeedLong());
         mBinding.control.action.ending.setOnLongClickListener(view -> onEndingReset());
         mBinding.control.action.opening.setOnLongClickListener(view -> onOpeningReset());
@@ -464,6 +508,26 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
                 mBinding.range.post(VideoActivity.this::settleRangeRow);
             }
         }));
+        mBinding.season.setHorizontalSpacing(ResUtil.dp2px(6));
+        mBinding.season.setRowHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
+        mBinding.season.setItemAnimator(null);
+        mBinding.season.setAdapter(mSeasonAdapter = new EpisodeRangeAdapter(new EpisodeRangeAdapter.Listener() {
+            @Override
+            public void onRangeClick(int season) {
+                // The open one has nothing below it when it could not be opened: it is asked for again.
+                if (season != mSeason || !leaveSeasons()) mVod.pickSeason(season);
+            }
+
+            @Override
+            public boolean onRangeDown(int season) {
+                return leaveSeasons();
+            }
+
+            @Override
+            public void onRangeLeft() {
+                mBinding.season.post(VideoActivity.this::settleSeasonRow);
+            }
+        }));
         mBinding.quick.setHorizontalSpacing(ResUtil.dp2px(8));
         mBinding.quick.setRowHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
         mBinding.quick.setAdapter(mQuickAdapter = new QuickAdapter(this));
@@ -482,6 +546,12 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     private void setPlaybackMode() {
         PlaybackAction.setPlaybackMode(player(), mBinding.control.action.player, mBinding.control.action.decode);
+        mBinding.control.action.player.setText(engineName());
+    }
+
+    /** Without its mode, which takes two lines of a button of 更多, and after a press on 硬解/软解 beside it said the old one. */
+    private String engineName() {
+        return PlaybackAction.getEngineText(player()).split("[/·]")[0].trim();
     }
 
     private void setViewModel() {
@@ -492,6 +562,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         observeWhenServiceReady(mViewModel.getSearchDone(), generation -> { if (mViewModel.isCurrentSearch(generation)) mVod.onSearchFinished(); });
         observeWhenServiceReady(mViewModel.getPreload(), this::onPreloadObserved);
         observeWhenServiceReady(mViewModel.getPlayback(), this::onPlaybackObserved);
+        observeWhenServiceReady(mViewModel.getSeasons(), mVod::onSeasonResult);
     }
 
     private void onDetailObserved(VodDetailResult result) {
@@ -507,7 +578,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private void onSearchObserved(Result result) {
-        mVod.onSearchResult(result);
+        for (Result batch : mViewModel.takeSearch()) mVod.onSearchResult(batch);
     }
 
     @Override
@@ -522,7 +593,16 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public void setVodId(String id) {
+        String from = getHistoryKey();
         getIntent().putExtra("id", id);
+        // The film in the player is of the same title: under the old key it was no page's any more, and neither its end nor
+        // a failure nor its time got here.
+        if (service() != null) player().renameTitle(from, getHistoryKey());
+    }
+
+    /** The key the title in hand had until now: what was chosen for it (硬解/软解) stays. */
+    private void followTitle(String from) {
+        if (service() != null) player().followTitle(from, getHistoryKey());
     }
 
     @Override
@@ -610,8 +690,11 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void prepareSource(Vod item) {
         cancelPendingSeek();
+        String from = getHistoryKey();
         getIntent().putExtra("key", item.getSiteKey());
         getIntent().putExtra("id", item.getId());
+        followTitle(from);
+        checkKeepImg();
         putPic(getIntent(), item.getPic());
         mBinding.scroll.scrollTo(0, 0);
         mClock.setCallback(null);
@@ -640,6 +723,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         dropHold();
         PlaybackReset.afterError(player(), () -> mClock.setCallback(null));
         showError(msg);
+        mDanmaku.changed();
     }
 
     @Override
@@ -649,6 +733,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         PlaybackReset.afterError(player(), () -> mClock.setCallback(null));
         showLogin(notice);
         renderSite();
+        mDanmaku.changed();
     }
 
     @Override
@@ -667,7 +752,17 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public boolean preloadPlayback(Result result, long startPositionMs, MediaMetadata metadata) {
-        return player().preload(PlaySpec.from(result, getHistoryKey(), metadata), startPositionMs, isShortDrama());
+        return player().preload(PlaySpec.from(result, getHistoryKey(), metadata).setRefusalFinal(hasSource()), startPositionMs, isShortDrama());
+    }
+
+    /** The title is a source's, which can be asked for another address; one pushed or cast has only that. */
+    private boolean hasSource() {
+        return !SiteApi.PUSH.equals(getKey()) && !getIntent().getBooleanExtra("cast", false);
+    }
+
+    @Override
+    protected boolean isRefusalFinal() {
+        return hasSource() && mVod.isUntried();
     }
 
     @Override
@@ -676,14 +771,17 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     @Override
+    public void awaitDanmaku(History history, Episode episode) {
+        mDanmaku.await(history.getVodName(), episode.getName());
+    }
+
+    @Override
     public void loadDanmaku(Result result, History history, Episode episode) {
-        mDanmakuResult = result;
-        mDanmakuHistory = history;
-        mDanmakuEpisode = episode;
         mDanmakuAt = android.os.SystemClock.elapsedRealtime();
+        mPluginAsked = !hasWindowFocus() && isPluginWindowOver();
         // Danmaku the user switched on stays on from episode to episode, with 自动搜索 off too.
         boolean follow = isDanmakuOn() && result.getDanmaku().isEmpty();
-        VodPlaybackMedia.searchDanmaku(result, history, episode, player().danmakuReceiver(false), player().danmakuReceiver(true), follow ? () -> {} : null);
+        VodPlaybackMedia.loadDanmaku(mDanmaku, playSpec(), result, history, episode, follow);
     }
 
     @Override
@@ -706,6 +804,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void renderVodUpdate(Vod item) {
         if (!item.getId().isEmpty()) updateNavigationKey();
+        // The kept copy opened the title: what came out since is on screen now, and no news for the reminder.
+        FollowChecker.seen(getHistoryKey(), item.getFlags());
         renderVodMetadata(item.getName(), item.getPic());
         setText(item);
     }
@@ -720,6 +820,16 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void renderEmptyDetail() {
         showEmpty();
+    }
+
+    @Override
+    public void renderUnopened(History history) {
+        App.removeCallbacks(mR4);
+        mBinding.progressLayout.showContent();
+        if (mBinding.name.getText().length() == 0) mBinding.name.setText(getVodName());
+        if (mHistory == null) mHistory = history;
+        checkKeepImg();
+        if (!isFullscreen() && getCurrentFocus() == null) mBinding.video.requestFocus();
     }
 
     @Override
@@ -764,7 +874,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
      * the grid, then reaches below the section: without that the remote on the fifth row pushed the first one up.
      */
     private void spaceCards() {
-        boolean row = isVisible(mBinding.flag) || isVisible(mBinding.range);
+        boolean row = isVisible(mBinding.season) || isVisible(mBinding.flag) || isVisible(mBinding.range);
         ViewGroup.MarginLayoutParams section = (ViewGroup.MarginLayoutParams) mBinding.episodeSection.getLayoutParams();
         int top = row ? mCardsTop : mCardsTop - ResUtil.dp2px(6);
         if (section.topMargin == top) return;
@@ -773,6 +883,90 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         ViewGroup.MarginLayoutParams grid = (ViewGroup.MarginLayoutParams) mBinding.episode.getLayoutParams();
         grid.bottomMargin = row ? 0 : -ResUtil.dp2px(EpisodeGridView.GAP);
         mBinding.episode.setLayoutParams(grid);
+    }
+
+    /**
+     * The row of the title's seasons, above the lines (user 2026-12-26). It comes when the source has answered, after the
+     * film has started: the cards below make room for it, and the remote stays where it is. Resting on a season opens
+     * nothing, since that is another title; OK does.
+     */
+    @Override
+    public void renderSeasons(List<Integer> numbers, int open) {
+        boolean shown = !numbers.isEmpty();
+        // Asked before the row goes, which takes the remote off it at once.
+        if (!shown && mBinding.season.hasFocus()) mBinding.video.requestFocus();
+        mSeason = open;
+        mSeasonAdapter.setItems(numbers.stream().map(number -> getString(R.string.detail_season, number)).toList(), open, open);
+        if (shown && !mBinding.season.hasFocus()) mBinding.season.setSelectedPosition(open);
+        if (shown == isVisible(mBinding.season)) return;
+        mBinding.season.setVisibility(shown ? View.VISIBLE : View.GONE);
+        spaceCards();
+        setR2Callback();
+        if (shown) mBinding.episode.post(this::keepCardInSight);
+    }
+
+    /** The grid is lower now that a row stands above it: the card the remote is on may have been cut off at the bottom. */
+    private void keepCardInSight() {
+        View card = mBinding.episode.getFocusedChild();
+        if (card != null) card.requestRectangleOnScreen(new Rect(0, 0, card.getWidth(), card.getHeight()), true);
+    }
+
+    /** From the seasons to the row below them. */
+    private boolean leaveSeasons() {
+        if (isVisible(mBinding.flag)) return mBinding.flag.requestFocus();
+        if (isVisible(mBinding.range)) return mBinding.range.requestFocus();
+        if (mEpisodeAdapter.getItemCount() == 0) return false;
+        mBinding.episode.focusAfterLayout(mEpisodeAdapter.getPosition());
+        return true;
+    }
+
+    /** The remote left the row without opening the season it was on: the row goes back to the open one. */
+    private void settleSeasonRow() {
+        if (!mBinding.season.hasFocus() && isVisible(mBinding.season)) mBinding.season.setSelectedPosition(mSeason);
+    }
+
+    @Override
+    public boolean linksSeasons() {
+        return isShortDrama() || FollowChecker.linksSeasons(getHistoryKey());
+    }
+
+    @Override
+    public boolean listsFilms() {
+        return !isShortDrama();
+    }
+
+    @Override
+    public void seasonsListed(SeasonTitles.Group group) {
+        FollowChecker.seasonsListed(getHistoryKey(), getVodName(), group);
+    }
+
+    /** As a title pushed to this page opens, but the film goes first: it is not to be heard while the next one is awaited. */
+    @Override
+    public void openSeason(String id, String name, String pic) {
+        // Back leads to where the first season was opened from, so what the page was opened with stays, but not the episode.
+        String from = getHistoryKey();
+        Intent intent = new Intent(getIntent());
+        intent.putExtra("id", id);
+        intent.putExtra("name", name);
+        intent.removeExtra("mark");
+        putPic(intent, pic);
+        saveHistory(true);
+        clearPreload();
+        stopPlaybackForRefresh();
+        openTitle(intent);
+        followTitle(from);
+        showProgress();
+    }
+
+    @Override
+    public void showNextSeason(int from, int to) {
+        Notify.show(getString(R.string.play_next_season, from, to));
+    }
+
+    @Override
+    public void awaitSeason(boolean waiting) {
+        if (!waiting && !isBuffering() && !mVod.isAddressAwaited()) hideProgress();
+        else if (waiting && !isVisible(mBinding.widget.error)) showProgress();
     }
 
     @Override
@@ -928,13 +1122,13 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     @Override
-    public void showSwitchLine(Flag flag) {
-        Notify.show(getString(R.string.play_switch_flag, flag.getFlag()));
+    public void showSwitchLine(Flag flag, String reason) {
+        Notify.show(VodPlaybackHost.withReason(reason, getString(R.string.play_switch_flag, flag.getFlag())));
     }
 
     @Override
-    public void showSwitchSource(Vod item) {
-        Notify.show(getString(R.string.play_switch_site, item.getSiteName()));
+    public void showSwitchSource(Vod item, String reason) {
+        Notify.show(VodPlaybackHost.withReason(reason, getString(R.string.play_switch_site, item.getSiteName())));
     }
 
     @Override
@@ -948,8 +1142,10 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     @Override
-    public void finishVod() {
+    public void finishVod(String reason) {
         finish();
+        // After it: the page in front is the one behind this from here on.
+        Notify.showBehind(reason);
     }
 
     private void checkCast() {
@@ -1113,13 +1309,13 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private int findFocusDown(int index) {
-        List<Integer> orders = Arrays.asList(R.id.flag, R.id.range, R.id.episode, R.id.quick);
+        List<Integer> orders = Arrays.asList(R.id.season, R.id.flag, R.id.range, R.id.episode, R.id.quick);
         for (int i = 0; i < orders.size(); i++) if (i > index) if (isVisible(findViewById(orders.get(i)))) return orders.get(i);
         return 0;
     }
 
     private int findFocusUp(int index) {
-        List<Integer> orders = Arrays.asList(R.id.flag, R.id.range, R.id.episode, R.id.quick);
+        List<Integer> orders = Arrays.asList(R.id.season, R.id.flag, R.id.range, R.id.episode, R.id.quick);
         for (int i = orders.size() - 1; i >= 0; i--) if (i < index) if (isVisible(findViewById(orders.get(i)))) return orders.get(i);
         return R.id.video;
     }
@@ -1129,14 +1325,17 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         for (View view : new View[]{mBinding.video, mBinding.change, mBinding.reverse, mBinding.keep, mBinding.content}) {
             view.setNextFocusDownId(first == 0 ? view.getId() : first);
         }
-        mEpisodeAdapter.setNextFocusUp(findFocusUp(2));
-        mRangeAdapter.setNextFocusUp(findFocusUp(1));
-        mFlagAdapter.setNextFocusDown(findFocusDown(0));
-        mEpisodeAdapter.setNextFocusDown(findFocusDown(2));
+        mSeasonAdapter.setNextFocusUp(findFocusUp(0));
+        mEpisodeAdapter.setNextFocusUp(findFocusUp(3));
+        mRangeAdapter.setNextFocusUp(findFocusUp(2));
+        mFlagAdapter.setNextFocusUp(findFocusUp(1));
+        mFlagAdapter.setNextFocusDown(findFocusDown(1));
+        mEpisodeAdapter.setNextFocusDown(findFocusDown(3));
         notifyItemChanged(mBinding.flag, mFlagAdapter);
     }
 
     private void onRevSort() {
+        if (mHistory == null) return;
         mVod.setRevSort(!mHistory.isRevSort());
         mVod.reverseEpisode(false);
     }
@@ -1199,6 +1398,11 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     private void onKeep() {
         Keep keep = findKeep();
+        // The page still shows the title, but the source in hand has just been said not to open, or may yet turn out so.
+        if (keep == null && !mVod.isOpened()) {
+            Notify.show(mVod.isUnopened() || isVisible(mBinding.widget.error) ? R.string.keep_unopened : R.string.keep_opening);
+            return;
+        }
         Notify.show(keep != null ? R.string.keep_del : R.string.keep_add);
         if (keep != null) keep.delete();
         else createKeep();
@@ -1299,10 +1503,12 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private void onOpeningAdd() {
+        if (mHistory == null) return;
         setOpening(Math.max(0, Math.max(0, mHistory.getLineOpening()) + 1000));
     }
 
     private void onOpeningSub() {
+        if (mHistory == null) return;
         setOpening(Math.max(0, Math.max(0, mHistory.getLineOpening()) - 1000));
     }
 
@@ -1324,10 +1530,12 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     // 片尾 shows where the ending starts, so Up moves that time later (a shorter ending) and Down earlier.
     private void onEndingAdd() {
+        if (mHistory == null) return;
         setEnding(Math.max(0, Math.max(0, mHistory.getLineEnding()) - 1000));
     }
 
     private void onEndingSub() {
+        if (mHistory == null) return;
         setEnding(Math.max(0, Math.max(0, mHistory.getLineEnding()) + 1000));
     }
 
@@ -1469,7 +1677,9 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.control.action.screenInfo.setText(isScreenInfoEnabled() ? R.string.vod_info_on : R.string.vod_info_off);
         mBinding.control.action.netSpeed.setText(isNetSpeedEnabled() ? R.string.vod_speed_on : R.string.vod_speed_off);
         mBinding.control.action.dayTime.setText(isDayTimeEnabled() ? R.string.vod_time_on : R.string.vod_time_off);
-        if (service() != null) mBinding.control.action.player.setText(PlaybackAction.getEngineText(player()).split("[/·]")[0].trim());
+        if (service() != null) mBinding.control.action.player.setText(engineName());
+        // Of the title of this page: before its film has an address the button said 硬解 with 视频软解 on, and a press took hardware.
+        if (service() != null) mBinding.control.action.decode.setText(player().getDecodeText(getPlaybackKey()));
         compactMoreGrid();
     }
 
@@ -1491,6 +1701,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
             toolbar.removeView(child);
             if (child.getId() == View.NO_ID) child.setId(View.generateViewId());
             child.setBackgroundResource(R.drawable.player_vod_action);
+            child.setAccessibilityDelegate(mPluginPressed);
             // Keep the template in the grid: common actions now use LinearLayout parameters.
             TextView template = mBinding.control.action.player;
             child.setPadding(template.getPaddingLeft(), template.getPaddingTop(), template.getPaddingRight(), template.getPaddingBottom());
@@ -1514,7 +1725,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         if (!(fresh instanceof TextView text)) return;
         android.widget.GridLayout grid = mBinding.control.action.moreGrid;
         List<View> own = Arrays.asList(mBinding.control.action.player, mBinding.control.action.decode, mBinding.control.action.render,
-                mBinding.control.action.repeat, mBinding.control.action.screenInfo, mBinding.control.action.netSpeed, mBinding.control.action.dayTime,
+                mBinding.control.action.repeat, mBinding.control.action.screenInfo, mBinding.control.action.netSpeed, mBinding.control.action.dayTime, mBinding.control.action.danmakuPick,
                 mBinding.control.action.parse, mBinding.control.action.video, mBinding.control.action.edition, mBinding.control.action.chapter);
         for (int i = grid.getChildCount() - 1; i >= 0; i--) {
             View old = grid.getChildAt(i);
@@ -1638,8 +1849,10 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private void onDecode() {
-        mClock.setCallback(null);
-        player().toggleDecode();
+        // The clock keeps going: with the same decoder after all (none other fits an encrypted film) nothing would start it
+        // again, and neither the progress nor the way on at the credits came any more.
+        player().toggleDecode(getPlaybackKey());
+        setPlaybackMode();
     }
 
     private void onTrack(View view) {
@@ -1657,7 +1870,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         hideControl();
     }
 
-    // A tap turns danmaku on or off (no picker). Turning it on fetches the playing episode's danmaku at once.
+    // A tap turns danmaku on or off (no picker: that is 换弹幕 in 更多). Turning it on fetches the playing episode's danmaku at once.
     private void onDanmaku() {
         boolean on = !isDanmakuOn();
         player().enableDanmaku(on);
@@ -1665,12 +1878,22 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         DiagnosticLog.write(App.get(), "danmaku_toggle", "on=" + on + " selected=" + selected + " api=" + !DanmakuSetting.getEffectiveApiUrl().isEmpty());
         // A source's danmaku comes through its plugin, which can take half a minute the first time.
         if (on && selected) Notify.show(R.string.danmaku_loading);
-        if (on && !selected && mDanmakuResult != null && mDanmakuEpisode != null) {
+        if (on && !selected && mDanmaku.getSpec() != null) {
             Notify.show(R.string.danmaku_searching);
-            VodPlaybackMedia.searchDanmaku(mDanmakuResult, mDanmakuHistory, mDanmakuEpisode, player().danmakuReceiver(false), player().danmakuReceiver(true), this::onDanmakuMissing);
+            mDanmaku.searchNow(this::onDanmakuMissing);
         }
         updateDanmakuLabel();
         setR1Callback();
+    }
+
+    @Override
+    protected void onDanmakuChanged() {
+        mDanmaku.checkSwitch();
+    }
+
+    /** Another episode's address is on its way: nothing of the one before is left to choose from. */
+    public boolean isDanmakuAwaited() {
+        return mDanmaku.getSpec() == null && mVod.isAddressAwaited();
     }
 
     private void onDanmakuMissing() {
@@ -1678,11 +1901,62 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     @Override
-    protected void onDanmakuFailed() {
-        if (isDanmakuOn()) Notify.show(R.string.danmaku_load_failed);
+    protected void onDanmakuLoading() {
+        setDanmakuCount(DANMAKU_LOADING);
     }
 
-    private boolean isDanmakuOn() {
+    @Override
+    protected void onDanmakuLoaded(int count) {
+        setDanmakuCount(count);
+    }
+
+    @Override
+    protected void onDanmakuGone(boolean failed) {
+        setDanmakuCount(failed ? DANMAKU_FAILED : 0);
+        if (!isDanmakuOn()) return;
+        if (mDanmaku.isByHand()) {
+            // The window says it itself while it is open.
+            if (!mDanmaku.isOpen()) Notify.show(R.string.danmaku_pick_gone);
+            return;
+        }
+        Runnable missing = () -> { if (failed && isDanmakuOn()) Notify.show(R.string.danmaku_load_failed); };
+        if (!mDanmaku.searchInstead(missing)) missing.run();
+    }
+
+    private void setDanmakuCount(int count) {
+        mDanmakuCount = count;
+        mDanmaku.changed();
+    }
+
+    public int getDanmakuCount() {
+        return mDanmakuCount;
+    }
+
+    public DanmakuSession getDanmaku() {
+        return mDanmaku;
+    }
+
+    /** 换弹幕: this one, whatever arrives later. */
+    public void pickDanmaku(Danmaku item) {
+        mDanmaku.pick(item);
+        onDanmakuChosen(item.getOrigin());
+    }
+
+    /** 换弹幕: automatic again. */
+    public void restoreDanmaku() {
+        mDanmaku.restore();
+        onDanmakuChosen("auto");
+    }
+
+    private void onDanmakuChosen(String kind) {
+        // Choosing one says that danmaku is wanted.
+        if (!isDanmakuOn() && service() != null) player().enableDanmaku(true);
+        updateDanmakuLabel();
+        mDanmaku.changed();
+        DiagnosticLog.write(App.get(), "danmaku_choice", "kind=" + kind + " results=" + mDanmaku.getResults().size());
+    }
+
+    public boolean isDanmakuOn() {
         return DanmakuSetting.isLoad() && DanmakuSetting.isShow();
     }
 
@@ -1734,8 +2008,10 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.widget.error.setVisibility(View.VISIBLE);
         mBinding.widget.text.setText(notice.headline());
         part(mBinding.widget.loginSaid, notice.said());
-        part(mBinding.widget.loginPath, notice.settings() ? com.fongmi.android.tv.cloudlogin.DriveLogins.Notice.PATH + "  扫码" : "");
-        part(mBinding.widget.loginNote, notice.note());
+        part(mBinding.widget.loginPath, notice.way().path().isEmpty() ? "" : notice.way().path() + "  " + notice.way().verb());
+        part(mBinding.widget.loginNote, notice.notes());
+        // The preview has no room for the picture as well: the last line, that the app stays on the line picked, was pushed out.
+        if (!notice.note().isEmpty()) mBinding.widget.errorIcon.setVisibility(View.GONE);
         hideProgress();
     }
 
@@ -1746,6 +2022,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     /** The error box as it always was, or with the login design's icon and headline. */
     private void errorLook(boolean login, int length) {
+        mBinding.widget.errorIcon.setVisibility(View.VISIBLE);
         mBinding.widget.errorIcon.setImageResource(login ? R.drawable.ic_drive_login : R.drawable.ic_widget_error);
         // One drive's name fits large; two or more are set smaller so the line stays whole in the preview.
         mBinding.widget.text.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, !login ? 16 : length > 11 ? 19 : 24);
@@ -1875,7 +2152,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         keep.setKey(getHistoryKey());
         keep.setCid(getConfigId());
         keep.setVodPic(mHistory.getVodPic());
-        keep.setVodName(mHistory.getVodName());
+        keep.setVodName(getVodName());
         keep.setSiteName(getSite().getName());
         keep.setCreateTime(System.currentTimeMillis());
         keep.save();
@@ -1946,7 +2223,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         cancelPendingSeek();
         // Here already: a failure that waits for the source's detail is dealt with only when that has come.
         dropHold();
-        mVod.playbackError(msg, player().takeSourceRefused());
+        mVod.playbackError(msg, player().takeSourceRefused(), player().takeAddressRefused());
     }
 
     @Override
@@ -2023,11 +2300,17 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     /**
      * A plugin hands over a danmaku (its own search window, 弹幕云搜). It says nothing of the episode it is
      * for and goes on whatever plays now, so the log keeps how long this episode had been open: one that
-     * lands right after a change of episode was asked for the episode before.
+     * lands right after a change of episode was asked for the episode before. Some plugins push one at every episode
+     * by themselves, soon or, on a slow line, late: only the user turning to the plugin meanwhile makes it their choice.
+     * One the user picked in 换弹幕 stays.
      */
     private void onDanmakuPushed(String path) {
-        DiagnosticLog.write(App.get(), "danmaku_push", "age=" + (mDanmakuAt == 0 ? -1 : android.os.SystemClock.elapsedRealtime() - mDanmakuAt) + "ms");
-        player().setDanmaku(Danmaku.from(path).origin(Danmaku.PUSH));
+        long age = mDanmakuAt == 0 ? -1 : android.os.SystemClock.elapsedRealtime() - mDanmakuAt;
+        boolean playing = playSpec() != null;
+        boolean shown = playing && mDanmaku.push(Danmaku.from(path).origin(Danmaku.PUSH), mPluginAsked);
+        DiagnosticLog.write(App.get(), "danmaku_push", "age=" + age + "ms by=" + (mPluginAsked ? "user" : "plugin") + " shown=" + shown);
+        // Asked for in the plugin's own window, it would otherwise seem to have done nothing.
+        if (mPluginAsked && playing && !shown && mDanmaku.isByHand()) Notify.show(R.string.danmaku_pick_pushed);
     }
 
     @Override
@@ -2398,6 +2681,30 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus && isPluginWindowOver()) mPluginAsked = true;
+    }
+
+    /** A window of the source's plugin lies over this page: a dialog that none of the app's own fragments shows. */
+    private boolean isPluginWindowOver() {
+        List<View> own = new ArrayList<>();
+        addDialogs(getSupportFragmentManager(), own);
+        // Before Android 10 there is no list of windows: the page is in front, and something not the app's has the keys.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return own.isEmpty() && getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
+        for (View root : WindowInspector.getGlobalWindowViews()) if (!own.contains(root) && CloudLoginChooser.isSourceDialog(root)) return true;
+        return false;
+    }
+
+    private static void addDialogs(FragmentManager manager, List<View> views) {
+        for (Fragment item : manager.getFragments()) {
+            Dialog dialog = item instanceof DialogFragment sheet ? sheet.getDialog() : null;
+            if (dialog != null && dialog.getWindow() != null) views.add(dialog.getWindow().getDecorView());
+            if (item.isAdded()) addDialogs(item.getChildFragmentManager(), views);
+        }
+    }
+
+    @Override
     protected void onStart() {
         super.onStart();
         mClock.stop().start();
@@ -2428,6 +2735,13 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         if (PlayerSetting.isBackgroundOff()) mClock.stop();
     }
 
+    /** Android keeps the intent the page was opened with: made anew after its process was ended, it was back on the first season. */
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (getIntent().getBooleanExtra(SEASON, false)) outState.putParcelable(SEASON, getIntent());
+    }
+
     @Override
     protected void onBackInvoked() {
         cancelPendingSeek();
@@ -2451,11 +2765,12 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     protected void onDestroy() {
+        mVod.release();
         cancelPendingSeek();
         mClock.release();
         mDayTime.release();
         saveHistory(true);
-        DanmakuApi.cancel();
+        mDanmaku.release();
         RefreshEvent.keep();
         App.removeCallbacks(mR1, mR2, mR3, mR4);
         super.onDestroy();

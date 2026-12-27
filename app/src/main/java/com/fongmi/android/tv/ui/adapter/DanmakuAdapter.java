@@ -7,8 +7,11 @@ import android.view.ViewGroup;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.api.DanmakuName;
 import com.fongmi.android.tv.bean.Danmaku;
 import com.fongmi.android.tv.databinding.AdapterDanmakuBinding;
+import com.fongmi.android.tv.utils.ResUtil;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -21,6 +24,13 @@ public class DanmakuAdapter extends RecyclerView.Adapter<DanmakuAdapter.ViewHold
     public DanmakuAdapter(OnClickListener listener) {
         this.listener = listener;
         this.mItems = new ArrayList<>();
+    }
+
+    /** One without a name is called by where it came from and its place in the list, never by its address. */
+    public static String getName(Danmaku item, int position) {
+        if (item.isNamed()) return DanmakuName.of(item).text();
+        int name = Danmaku.PUSH.equals(item.getOrigin()) ? R.string.media_danmaku_push : Danmaku.API.equals(item.getOrigin()) ? R.string.media_danmaku_api : R.string.media_danmaku_source;
+        return ResUtil.getString(name, position + 1);
     }
 
     public interface OnClickListener {
@@ -60,7 +70,7 @@ public class DanmakuAdapter extends RecyclerView.Adapter<DanmakuAdapter.ViewHold
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         Danmaku item = mItems.get(position);
-        holder.binding.text.setText(item.getName());
+        holder.binding.text.setText(item.isNamed() ? item.getName() : getName(item, position));
         holder.binding.text.setSelected(item.isSelected());
     }
 

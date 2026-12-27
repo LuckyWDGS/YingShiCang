@@ -114,6 +114,7 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
     @Override
     public MediaSource createMediaSource(@NonNull MediaItem mediaItem) {
         getHttpDataSourceFactory().setDefaultRequestProperties(ExoUtil.extractHeaders(mediaItem));
+        defaultMediaSourceFactory.setLoadErrorHandlingPolicy(RefusedAddressPolicy.of(mediaItem));
         try {
             return defaultMediaSourceFactory.createMediaSource(mediaItem);
         } catch (IllegalStateException e) {

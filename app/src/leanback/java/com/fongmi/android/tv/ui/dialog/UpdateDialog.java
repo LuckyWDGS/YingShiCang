@@ -2,10 +2,15 @@ package com.fongmi.android.tv.ui.dialog;
 
 import android.app.Dialog;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -190,9 +195,18 @@ public class UpdateDialog extends BaseAlertDialog {
                 binding.notes.addView(heading.getRoot());
             }
             ItemUpdateNoteBinding row = ItemUpdateNoteBinding.inflate(inflater, binding.notes, false);
-            row.text.setText(item.text());
+            row.text.setText(line(item));
             binding.notes.addView(row.getRoot());
         }
+    }
+
+    /** What the change is about stands out before the sentence, as on the release page. */
+    private static CharSequence line(ReleaseNotes.Item item) {
+        if (item.scope().isEmpty()) return item.text();
+        SpannableString line = new SpannableString(item.scope() + "　" + item.text());
+        line.setSpan(new StyleSpan(Typeface.BOLD), 0, item.scope().length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        line.setSpan(new ForegroundColorSpan(Color.WHITE), 0, item.scope().length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return line;
     }
 
     private void addDivider() {

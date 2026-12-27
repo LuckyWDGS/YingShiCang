@@ -86,17 +86,21 @@ public final class DiscoveryCatalog {
             return false;
         }
 
+        /** The names of the choices that narrow the list, the adult scope left out: 电视剧 · 喜剧 · 韩国. */
+        public String labels() {
+            List<String> names = new ArrayList<>();
+            for (Group group : groups(tab)) {
+                if (group.key.equals("sort") || group.key.equals("content") || value(group.key).equals(group.options.get(0).value)) continue;
+                for (Option option : group.options) if (option.value.equals(value(group.key))) names.add(option.label);
+            }
+            return String.join(" · ", names);
+        }
+
         /** Every row but the sort back to its first choice; false when they already were. */
         public boolean clear() {
             boolean changed = narrowed();
             for (Group group : groups(tab)) if (!group.key.equals("sort")) values.put(group.key, group.options.get(0).value);
             return changed;
-        }
-
-        /** Takes over another state's choices for the same tab, all but the adult scope, which is never put back. */
-        public void set(State other) {
-            if (other.tab != tab) return;
-            other.values.forEach((key, value) -> { if (!key.equals("content")) values.put(key, value); });
         }
 
         public String serialize() {

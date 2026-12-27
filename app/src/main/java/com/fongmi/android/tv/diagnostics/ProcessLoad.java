@@ -50,6 +50,16 @@ final class ProcessLoad {
         return text.toString();
     }
 
+    /** Threads and address space alone, "212/3480" (MB), or "" where they cannot be read: one small file, for the crash trail. */
+    static String brief() {
+        return brief(status());
+    }
+
+    static String brief(String status) {
+        String threads = field(status, "Threads"), size = field(status, "VmSize");
+        return threads.equals("?") || size.equals("?") ? "" : threads + "/" + kbToMb(size);
+    }
+
     private static String status() {
         byte[] buffer = new byte[4096];
         int length = 0;

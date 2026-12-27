@@ -217,7 +217,7 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
 
     private void onDecode() {
         if (player().isEmpty()) return;
-        player().toggleDecode();
+        player().toggleDecode(getPlaybackKey());
     }
 
     private void onTrack(View view) {
@@ -553,6 +553,12 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
     private long place() {
         if (mAction == null || !hasPlaybackSource() || isIdle() || isEnded()) return C.TIME_UNSET;
         return player().isLive() ? 0 : player().getPosition();
+    }
+
+    /** The phone cannot be asked for the address again: it starts from here once the page is seen (onReclaim). */
+    @Override
+    protected void onHeldBack(long startPositionMs) {
+        mLeftAt = startPositionMs == C.TIME_UNSET ? 0 : startPositionMs;
     }
 
     /** A film pushed or shared over this page has had the player: the cast one goes on where it was. With none under way there is nothing left to show. */

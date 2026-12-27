@@ -4,6 +4,7 @@ import android.content.Context;
 import android.util.Log;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.compat.PluginNoticeCompatibility;
 import com.fongmi.android.tv.api.compat.PythonPluginCompatibility;
 import com.fongmi.android.tv.utils.Download;
@@ -62,9 +63,8 @@ public class JarLoader {
      * aggregate searches do not repeatedly initialize the same broken source.
      */
     private final ConcurrentHashMap<String, String> deterministicFailures;
-    private final ConcurrentHashMap<String, Object> locks;
     private final JarFailures jarFailures = new JarFailures();
-    // The package behind each loader, its hash (worked out only when a missing class is in question),
+    // The package behind each loader, its hash (of the file as it was loaded),
     // the packages that have given at least one source class, and classes found missing before that.
     private final ConcurrentHashMap<String, File> files = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> hashes = new ConcurrentHashMap<>();
@@ -72,9 +72,19 @@ public class JarLoader {
     // Sources (package + key + api + ext) whose own class was not in the package, in this process.
     private final Set<String> missingHere = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String, Set<String>> unproven = new ConcurrentHashMap<>();
-    // Not emptied by clear(): a packed package stays loaded in the process whatever the configuration.
-    private final PackedLoaders<DexClassLoader> packed = new PackedLoaders<>();
+    // Not emptied by clear(), and one for all loaders (BaseLoader.renew): a packed package stays loaded in the process,
+    // and a package under way in the loader before must be neither fetched nor started a second time beside it.
+    private static final PackedLoaders<DexClassLoader> packed = new PackedLoaders<>();
+    private static final ConcurrentHashMap<String, Object> locks = new ConcurrentHashMap<>();
     private volatile String recent;
+    private volatile String main;
+
+    // Packages this process has written a plugin_package line for. An aggregate configuration may name one for each source.
+    private static final int DESCRIBED_MAX = 24;
+    private static final Set<String> DESCRIBED = ConcurrentHashMap.newKeySet();
+    // Packed packages whose stub had no loader of its classes after its start-up, and what became of a class made then.
+    private static final Set<String> NO_INNER = ConcurrentHashMap.newKeySet();
+    private static final Set<String> NO_INNER_LOGGED = ConcurrentHashMap.newKeySet();
 
     private static final String MISSING_SAVED = "plugin_missing_classes";
     private static final String MISSING_MESSAGE = "源插件初始化失败";
@@ -105,7 +115,7 @@ public class JarLoader {
     private static final Set<String> SKIPPED_LOGGED = ConcurrentHashMap.newKeySet();
 
     private static synchronized MissingClasses lethal() {
-        if (lethal == null) lethal = new MissingClasses(com.github.catvod.utils.Prefers.getString(LETHAL_SAVED), LETHAL_KEEP_MS);
+        if (lethal == null) lethal = MissingClasses.forEachPackage(com.github.catvod.utils.Prefers.getString(LETHAL_SAVED), LETHAL_KEEP_MS);
         return lethal;
     }
 
@@ -140,20 +150,14 @@ public class JarLoader {
         }
     }
 
-    /** The package as the crash trail names it: short, and known without reading the file. */
-    static String pack(String jaKey) {
-        return jaKey == null ? "" : jaKey.length() > 8 ? jaKey.substring(0, 8) : jaKey;
+    /** What builds up to 3.8.1 named a package by, from its address: a suspect one of them left is still found. */
+    private static String addressKey(String jaKey) {
+        return jaKey.length() > 8 ? jaKey.substring(0, 8) : jaKey;
     }
 
-    private boolean lethal(String jaKey, String api) {
-        MissingClasses kept = lethal();
-        long now = System.currentTimeMillis();
-        LethalSuspects open = suspects();
-        if (open.take(api, pack(jaKey), now)) {
-            com.github.catvod.utils.Prefers.put(SUSPECTS_SAVED, open.save());
-            if (kept.remember(api, artifact(jaKey), now)) com.github.catvod.utils.Prefers.put(LETHAL_SAVED, kept.save());
-        }
-        return kept.tracks(api) && kept.known(api, artifact(jaKey), now);
+    private boolean lethal(String jaKey, String api, String pack) {
+        return suspects().refuses(api, pack, addressKey(jaKey), artifact(jaKey), lethal(), System.currentTimeMillis(),
+                skipped -> com.github.catvod.utils.Prefers.put(LETHAL_SAVED, skipped), left -> com.github.catvod.utils.Prefers.put(SUSPECTS_SAVED, left));
     }
 
     /** Its creation ended the process last time, with this same package. */
@@ -211,7 +215,6 @@ public class JarLoader {
         methods = new ConcurrentHashMap<>();
         spiders = new ConcurrentHashMap<>();
         deterministicFailures = new ConcurrentHashMap<>();
-        locks = new ConcurrentHashMap<>();
     }
 
     public void clear() {
@@ -221,7 +224,6 @@ public class JarLoader {
         spiders.clear();
         deterministicFailures.clear();
         missingHere.clear();
-        locks.clear();
         jarFailures.clear();
         files.clear();
         hashes.clear();
@@ -234,19 +236,26 @@ public class JarLoader {
         this.recent = recent;
     }
 
+    /** The configuration's own package, said before it is loaded (for the log). */
+    public void setMain(String key) {
+        this.main = key;
+    }
+
     private void load(String key, File file) {
         load(key, file, null);
     }
 
-    /** sha: the file's SHA-256 when the caller already has it (the verified copy's marker). */
+    /** sha: the file's SHA-256 when the caller already has it (JarArtifact, which verified the file). */
     private void load(String key, File file, String sha) {
         checkCancellation();
         if (!Path.exists(file) || !file.setReadOnly()) throw new IllegalStateException("源插件文件不可用");
         String path = file.getAbsolutePath();
         LOADED_FILES.add(path);
+        // Before any of its code runs: the crash trail names the file by its content, and the file may be another one
+        // by the next launch (refresh).
+        if (sha == null) sha = hashOf(file);
         // A packed package this process has already loaded is not loaded a second time (PackedLoaders).
         if (!packed.isEmpty()) {
-            if (sha == null) sha = hashOf(file);
             PackedLoaders.Reuse<DexClassLoader> reuse = packed.find(path, sha);
             if (reuse != null) {
                 useAgain(key, file, reuse);
@@ -254,23 +263,45 @@ public class JarLoader {
             }
         }
         String cachePath = Path.jar().getAbsolutePath();
+        String pack = PluginPackage.fingerprint(sha);
+        long started = android.os.SystemClock.elapsedRealtime();
         DexClassLoader loader = new DexClassLoader(path, cachePath, cachePath, App.get().getClassLoader());
         boolean isPacked = isPacked(loader);
-        invokeInit(loader);
+        long opened = android.os.SystemClock.elapsedRealtime();
+        invokeInit(loader, pack);
+        long ready = android.os.SystemClock.elapsedRealtime();
+        PluginPackage.Inner inner = PluginPackage.inner(loader, DexClassLoader.class);
+        describe(key, file, pack, isPacked, inner, opened - started, ready - opened);
+        Log.d("PluginNotice", PluginNoticeCompatibility.install(inner.loader()).name());
+        // Its native side has started, whatever becomes of this load: called off here it would be started twice.
+        if (isPacked) packed.add(path, sha, loader);
         checkCancellation();
-        Log.d("PluginNotice", PluginNoticeCompatibility.install(loader).name());
         invokeProxy(key, loader);
         checkCancellation();
         files.put(key, file);
-        hashes.remove(key);
+        // Before the loader: whoever finds that names its package by this, and a search leaves out its known-missing classes.
+        if (sha == null) hashes.remove(key);
+        else hashes.put(key, sha);
         loaders.put(key, loader);
-        if (isPacked) {
-            if (sha == null) sha = hashOf(file);
-            packed.add(path, sha, loader);
-        }
-        // Known or hashed here, off the main thread, so a search can leave out this package's known-missing classes.
-        if (sha != null) hashes.put(key, sha);
-        else if (!missing().isEmpty()) artifact(key);
+    }
+
+    /** One line for each package file this process loads, whatever its address. */
+    private void describe(String key, File file, String pack, boolean isPacked, PluginPackage.Inner inner, long open, long init) {
+        if (isPacked && "null".equals(inner.state())) NO_INNER.add(pack);
+        if (DESCRIBED.size() >= DESCRIBED_MAX || !DESCRIBED.add(pack)) return;
+        String shell = isPacked ? PluginPackage.shell(file) : "none";
+        com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_package",
+                PluginPackage.line(pack, file.length(), shell, inner, key.equals(main), open, init));
+    }
+
+    /**
+     * A class made from a stub that has no loader of its classes. What the logs have to answer before such a class may
+     * be refused: whether making it always ends the process. When it does, this line is missing and crash_context has
+     * csp_X.new with the package.
+     */
+    private static void madeWithoutInner(String api, String pack, boolean made) {
+        if (!NO_INNER.contains(pack) || !NO_INNER_LOGGED.add(pack + made)) return;
+        com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_null_loader", "sha=" + pack + " api=" + SiteApi.apiLabel(api) + " outcome=" + (made ? "made" : "failed"));
     }
 
     /** The loader this process made for the package before: no second Init, notice hook or native start-up. */
@@ -281,7 +312,7 @@ public class JarLoader {
         // The content this process really uses: missing and lethal classes are told against it.
         hashes.put(key, reuse.hash);
         loaders.put(key, reuse.loader);
-        com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_reuse", "outcome=" + (reuse.same ? "same" : "kept"));
+        com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_reuse", "outcome=" + (reuse.same ? "same" : "kept") + " sha=" + PluginPackage.fingerprint(reuse.hash));
     }
 
     /** The stub of a packed plugin: its source classes are made by a native library (BaseSpiderGuard → DexNative). */
@@ -302,7 +333,7 @@ public class JarLoader {
         }
     }
 
-    private void invokeInit(DexClassLoader loader) {
+    private void invokeInit(DexClassLoader loader, String pack) {
         final Method method;
         try {
             Class<?> clz = loader.loadClass("com.github.catvod.spider.Init");
@@ -312,7 +343,7 @@ public class JarLoader {
         }
         // In the crash trail: a packed plugin's own native start-up killed the process here with nothing
         // on record (calls=0, two Android 15 phones).
-        long trail = com.fongmi.android.tv.diagnostics.CrashTrail.begin("jar.init");
+        long trail = com.fongmi.android.tv.diagnostics.CrashTrail.begin(com.fongmi.android.tv.diagnostics.CrashTrail.ENTRY, pack);
         try {
             method.invoke(null, App.get());
         } catch (Throwable e) {
@@ -384,7 +415,7 @@ public class JarLoader {
                 return;
             }
         }
-        fetch(key, jar, checksum(declared), file -> load(key, file));
+        fetch(key, jar, checksum(declared), (file, sha) -> load(key, file, sha));
     }
 
     /** The package could not be fetched (not cancelled, not a bad file): its sources take this answer for a while. */
@@ -456,17 +487,26 @@ public class JarLoader {
         if (file == null || before == null || !loaders.containsKey(key)) return;
         long started = android.os.SystemClock.elapsedRealtime();
         String outcome;
+        String[] now = {null};
         try {
             synchronized (locks.computeIfAbsent(key, k -> new Object())) {
-                fetch(key, address, checksum(declared), fetched -> { });
+                fetch(key, address, checksum(declared), (fetched, sha) -> now[0] = sha);
             }
-            outcome = before.equals(JarArtifact.hash(file, "SHA-256")) ? "same" : "changed";
+            outcome = before.equals(now[0]) ? "same" : "changed";
         } catch (Throwable e) {
             Throwable cause = e.getCause() == null ? e : e.getCause();
             outcome = "kept:" + cause.getClass().getSimpleName();
         }
         com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_refresh",
                 "ms=" + (android.os.SystemClock.elapsedRealtime() - started) + " outcome=" + outcome);
+    }
+
+    /**
+     * The SHA-256 of the package this process uses for the address, null when it has none: a packed one stays loaded
+     * when the file at the address becomes another (PackedLoaders).
+     */
+    public String loadedHash(String jar) {
+        return hashes.get(Crypto.md5(jar));
     }
 
     public DexClassLoader dex(String jar) {
@@ -509,8 +549,7 @@ public class JarLoader {
         String jaKey = Crypto.md5(jar);
         if (LETHAL_MESSAGE.equals(deterministicFailures.get(jaKey + key + Crypto.md5(api + "\0" + ext)))) return true;
         String artifact = hashes.get(jaKey);
-        MissingClasses kept = lethal();
-        return artifact != null && !artifact.isEmpty() && kept.tracks(api) && kept.known(api, artifact, System.currentTimeMillis());
+        return artifact != null && !artifact.isEmpty() && lethal().known(api, artifact, System.currentTimeMillis());
     }
 
     public Spider getSpider(String key, String api, String ext, String jar) {
@@ -523,6 +562,8 @@ public class JarLoader {
             Spider spider = null;
             try {
                 parseJar(jaKey, jar);
+                // The name first: clear() empties the loaders before the names.
+                String pack = PluginPackage.fingerprint(hashes.get(jaKey));
                 DexClassLoader loader = loaders.get(jaKey);
                 if (loader == null) throw new IllegalStateException("源插件文件未加载");
                 if (knownAbsent(jaKey, api)) throw new KnownAbsent();
@@ -533,13 +574,14 @@ public class JarLoader {
                     throw new AbsentSpider(absent);
                 }
                 present(jaKey, api);
-                if (lethal(jaKey, api)) throw new Lethal();
+                if (lethal(jaKey, api, pack)) throw new Lethal();
                 // In the crash trail: a packed plugin makes the class in its native library, which can end the process.
-                long making = com.fongmi.android.tv.diagnostics.CrashTrail.beginCreating(api, pack(jaKey));
+                long making = com.fongmi.android.tv.diagnostics.CrashTrail.begin(SiteApi.apiLabel(api) + com.fongmi.android.tv.diagnostics.CrashTrail.CREATING, pack);
                 try {
                     spider = (Spider) type.newInstance();
                 } finally {
                     com.fongmi.android.tv.diagnostics.CrashTrail.end(making);
+                    madeWithoutInner(api, pack, spider != null);
                 }
                 spider.siteKey = key;
                 Context context = App.get();
@@ -548,7 +590,7 @@ public class JarLoader {
                     context = PythonPluginCompatibility.hostContext(context);
                 }
                 checkCancellation();
-                long trail = com.fongmi.android.tv.diagnostics.CrashTrail.begin(api + ".init");
+                long trail = com.fongmi.android.tv.diagnostics.CrashTrail.begin(SiteApi.apiLabel(api) + ".init", pack);
                 try {
                     spider.init(context, ext);
                 } finally {
@@ -567,7 +609,7 @@ public class JarLoader {
                     deterministicFailures.putIfAbsent(spKey, LETHAL_MESSAGE);
                     // A search leaves it out from here on, as it does a class that is not there.
                     missingHere.add(spKey);
-                    if (SKIPPED_LOGGED.add(api)) com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_skipped", "api=" + api + " why=ended_process");
+                    if (SKIPPED_LOGGED.add(api)) com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_skipped", "api=" + SiteApi.apiLabel(api) + " why=ended_process");
                     throw new IllegalStateException(LETHAL_MESSAGE);
                 }
                 if (e instanceof AbsentSpider) { absent(jaKey, api); missingHere.add(spKey); }
@@ -586,7 +628,7 @@ public class JarLoader {
                 // remain retryable on a later search.
                 if (hasMissingClass(e)) deterministicFailures.putIfAbsent(spKey, message);
                 // A package that failed under a minute ago: plugin_jar_retry counts these when it is asked again.
-                if (!(e instanceof RecentJarFailure)) com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_load_failed", message + " " + cause.getClass().getSimpleName() + " api=" + api);
+                if (!(e instanceof RecentJarFailure)) com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_load_failed", message + " " + cause.getClass().getSimpleName() + " api=" + SiteApi.apiLabel(api));
                 throw failure;
             }
         });

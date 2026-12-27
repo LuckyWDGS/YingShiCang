@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.diagnostics;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -13,6 +14,30 @@ public class PluginDeathsTest {
         assertTrue(PluginDeaths.ended(true, 100_000, 100_000 + PluginDeaths.SAME_DEATH_MS));
         // The two clocks are read a moment apart.
         assertTrue(PluginDeaths.ended(true, 100_000, 99_600));
+    }
+
+    @Test
+    public void aSignalOfACrashIsANativeCrashWithoutARecord() {
+        // The 32-bit TV of 2026-12 (3.8.1), 14 times in a day: reason=2 status=11.
+        assertEquals("SIGSEGV", PluginDeaths.crashSignal(2, 11));
+        assertTrue(PluginDeaths.crashed(2, 11));
+        String[] names = {"SIGILL", "SIGTRAP", "SIGABRT", "SIGBUS", "SIGFPE"};
+        for (int status = 4; status <= 8; status++) {
+            assertEquals(names[status - 4], PluginDeaths.crashSignal(2, status));
+            assertTrue(PluginDeaths.crashed(2, status));
+        }
+        // With a record of the crash (reason=5) the status says nothing, and it is not told as a signal.
+        assertTrue(PluginDeaths.crashed(5, 0));
+        assertEquals("", PluginDeaths.crashSignal(5, 11));
+    }
+
+    @Test
+    public void beingKilledOrLeavingWithTheSameNumberIsNoCrash() {
+        // SIGKILL and SIGTERM: the system, a cleaner app or the plugin itself, nothing says which.
+        assertFalse(PluginDeaths.crashed(2, 9));
+        assertFalse(PluginDeaths.crashed(2, 15));
+        // exit(11), low memory, a Java crash, not responding, asked for by the user.
+        for (int reason : new int[]{0, 1, 3, 4, 6, 10, 11, 13}) assertFalse(PluginDeaths.crashed(reason, 11));
     }
 
     @Test

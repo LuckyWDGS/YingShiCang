@@ -33,4 +33,8 @@ public interface VodDataSource {
     void preloadContent(VodPlayRequest request);
 
     void searchContent(List<Site> sites, String keyword, boolean quick);
+
+    /** What this one source lists for the keyword, its first page: the seasons of a title. Called off with the next detail. */
+    default void seasonContent(String key, String keyword) {
+    }
 }

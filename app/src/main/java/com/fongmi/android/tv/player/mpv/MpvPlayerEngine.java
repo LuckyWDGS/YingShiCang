@@ -186,7 +186,9 @@ public class MpvPlayerEngine implements PlayerEngine, Player.Listener, MPVLib.Lo
         if (spec == null || !hlsRecovery.allow(spec.getFormat(), spec.getUrl())) return ErrorAction.FATAL;
         DiagnosticLog.write(App.get(), "mpv_hls_retry", "why=" + (hlsRecovery.refused() ? "probe_refused" : "declared"));
         spec.setFormat(MimeTypes.APPLICATION_M3U8);
+        boolean wanted = player.getPlayWhenReady();
         startInternal(player.getCurrentPosition());
+        if (!wanted) player.pause();
         return ErrorAction.RECOVERED;
     }
 }

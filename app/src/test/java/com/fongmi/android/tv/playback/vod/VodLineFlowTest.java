@@ -2,6 +2,9 @@ package com.fongmi.android.tv.playback.vod;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import androidx.media3.common.C;
@@ -37,6 +40,8 @@ public class VodLineFlowTest {
     private final List<String> searches = new ArrayList<>();
     private final List<String> errors = new ArrayList<>();
     private final List<String> notices = new ArrayList<>();
+    private final List<String> danmaku = new ArrayList<>();
+    private final List<String> danmakuAwaited = new ArrayList<>();
     private int freshDetails;
     // As the database does once another source's history of the same title is saved.
     private boolean mergedAway;
@@ -54,12 +59,23 @@ public class VodLineFlowTest {
     // A film started on this page and not stopped since, failed or not (player().hasPlaySpec()).
     private boolean session;
     private int finished;
+    private final List<String> reasons = new ArrayList<>();
+    private Runnable scheduled;
+    private long scheduledMs;
+    private final List<String> switchReasons = new ArrayList<>();
+    private int stops;
+    private int cancelled;
+    private List<Integer> seasonRow;
+    private boolean fromCollect;
+    private String pickedYear = "";
     // The configuration's address, whether it is there, and what waits for it: one at a time, as SiteViewModel.awaitConfig has it.
     private String config = "配置一";
     private boolean configReady = true;
     private Runnable configWait;
     private boolean preloading;
     private final List<VodPlayRequest> preloads = new ArrayList<>();
+    private final List<Integer> drawnSources = new ArrayList<>();
+    private VodDataSource source;
     private VodPlaybackController controller;
     private final SavedHistory policy = new SavedHistory();
     private final Screen screen = new Screen();
@@ -69,7 +85,7 @@ public class VodLineFlowTest {
         DriveLogins.setScanned(Set.of("baidu")::contains);
         saved.setKey(KEY + "@@@" + ID + "@@@0");
         saved.setPosition(C.TIME_UNSET);
-        VodDataSource source = new VodDataSource() {
+        source = new VodDataSource() {
             @Override public String configUrl() { return config; }
             @Override public int configId() { return numberOf(config); }
             @Override public void awaitConfig(Runnable ready) {
@@ -83,10 +99,15 @@ public class VodLineFlowTest {
             @Override public void preloadContent(VodPlayRequest request) { preloads.add(request); }
             @Override public void searchContent(List<Site> sites, String keyword, boolean quick) { searches.add(keyword); }
         };
+        makePage();
+        state.setDetailRequest(KEY, ID, config, numberOf(config));
+    }
+
+    /** What a page made anew has: a controller of its own over the state that was kept. */
+    private void makePage() {
         controller = new VodPlaybackController(screen, source, state, policy, () -> now) {
             @Override MediaMetadata metadata(Episode episode) { return MediaMetadata.EMPTY; }
         };
-        state.setDetailRequest(KEY, ID, config, numberOf(config));
     }
 
     @After
@@ -97,6 +118,12 @@ public class VodLineFlowTest {
     private static Flag line(String name, int episodes) {
         Flag flag = new Flag(name);
         for (int i = 1; i <= episodes; i++) flag.getEpisodes().add(Episode.create("第" + i + "集", name + "/" + i));
+        return flag;
+    }
+
+    private static Flag line(String name, String... episodes) {
+        Flag flag = new Flag(name);
+        for (String episode : episodes) flag.getEpisodes().add(Episode.create(episode, name + "/" + episode));
         return flag;
     }
 
@@ -369,16 +396,49 @@ public class VodLineFlowTest {
         saved("夸克1", "第5集");
         open(line("夸克1", 24), line("夸克2", 24), line("百度1", 24), line("百度2", 24), line("线路一", 24));
         sourceSays("[quark](auth) 还没有配置夸克 Cookie，请先去配置中心登录夸克");
-        assertEquals("夸克网盘还没有登录\n源提示：还没有配置夸克 Cookie，请先去配置中心登录夸克", shown());
+        assertEquals("夸克网盘还没有登录\n源提示：还没有配置夸克 Cookie，请先去配置中心登录夸克\n请在这个片源自己的配置中心登录", shown());
         assertEquals("百度1", last().getFlag());
+        assertEquals("the line it goes on to says why, for the notice above is gone at once", List.of("夸克网盘还没有登录"), switchReasons);
         sourceSays("[baidu](auth) 还没有配置百度网盘 Cookie，请先去配置中心登录百度网盘");
-        assertEquals("夸克网盘、百度网盘还没有登录\n源提示：还没有配置百度网盘 Cookie，请先去配置中心登录百度网盘", shown());
+        assertEquals("夸克网盘、百度网盘还没有登录\n源提示：还没有配置百度网盘 Cookie，请先去配置中心登录百度网盘\n请在这个片源自己的配置中心登录", shown());
         assertEquals("线路一", last().getFlag());
         assertEquals(3, requests.size());
         addressFails();
         assertEquals("此线路暂时无法连接\n其余线路需要先登录夸克网盘、百度网盘", shown());
         assertEquals(3, requests.size());
         assertEquals(List.of("QA"), searches);
+    }
+
+    /** The other lines are of the same drive, and no source has been looked for yet: the reason is said once one is found. */
+    @Test
+    public void theReasonWaitsForTheSourceThatIsLookedFor() {
+        DriveLogins.setScanned(family -> false);
+        saved("夸克1", "第5集");
+        open(line("夸克1", 24), line("夸克2", 24));
+        sourceSays("[quark](auth) 还没有配置夸克 Cookie，请先去配置中心登录夸克");
+        assertEquals(List.of("QA"), searches);
+        assertTrue(switchReasons.isEmpty());
+        otherSource("qb");
+        assertEquals(List.of("夸克网盘还没有登录"), switchReasons);
+        open(line("线路一", 24));
+        addressFails();
+        otherSource("qc");
+        assertEquals("of that change only", List.of("夸克网盘还没有登录", ""), switchReasons);
+    }
+
+    /** The user's drive is full: only said. The lines go round as before, the drive's others too. */
+    @Test
+    public void aFullDriveIsSaidAndItsOtherLinesAreStillTried() {
+        DriveLogins.setScanned(Set.of("quark")::contains);
+        saved("夸克1", "第5集");
+        open(line("夸克1", 24), line("夸克2", 24), line("线路一", 24));
+        sourceSays("夸克盘容量不足,请购买会员扩容或清理空间");
+        assertEquals("夸克网盘容量不足，请清理空间或扩容后再试", shown());
+        assertEquals("夸克2", last().getFlag());
+        assertEquals(List.of("夸克网盘容量不足"), switchReasons);
+        addressFails();
+        assertEquals("此线路暂时无法连接", shown());
+        assertEquals("a failure without words has no reason to tell", "", switchReasons.get(1));
     }
 
     @Test
@@ -936,8 +996,8 @@ public class VodLineFlowTest {
         openCached(line("线路A", 18));
         pickSource("qc");
         openFailing();
-        assertEquals("qb's copy is no word of qc", 1, finished);
-        assertTrue(requests.isEmpty());
+        assertEquals("the page the title was watched on stays", 0, finished);
+        assertTrue("qb's copy is no word of qc", requests.isEmpty());
     }
 
     /** The first source has said itself that it lacks the episode: back there the copy, of just now, plays at once. */
@@ -1306,6 +1366,56 @@ public class VodLineFlowTest {
         assertEquals(List.of("QA"), searches);
     }
 
+    /** The font size was changed: the page before has taken the answers from the queue, the new one draws what is kept. */
+    @Test
+    public void aPageMadeAnewDrawsTheSourcesAlreadyFoundOnce() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        controller.search("QA");
+        otherSource("qb");
+        otherSource("qc");
+        assertEquals(List.of(1, 2), drawnSources);
+        drawnSources.clear();
+        makePage();
+        assertTrue("not before its views and the player are there", drawnSources.isEmpty());
+        controller.onPlaybackServiceReady();
+        assertEquals(List.of(2), drawnSources);
+        otherSource("qd");
+        assertEquals("what comes from now on is added to them", List.of(2, 3), drawnSources);
+    }
+
+    /** A phone put another configuration in place while the found sources were on screen: a key of theirs can be another source now. */
+    @Test
+    public void sourcesOfAnotherConfigurationAreNeitherDrawnNorOpened() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        controller.search("QA");
+        otherSource("qb");
+        assertEquals(List.of(1), drawnSources);
+        configReplaced();
+        otherSource("qc");
+        assertEquals("a batch from before is not added", List.of(1), drawnSources);
+        int asked = requests.size();
+        Vod vod = new Vod() {
+            @Override public String getName() { return "QA"; }
+            @Override public String getId() { return ID; }
+        };
+        vod.setSite(Site.get("qb", "QB"));
+        controller.selectSource(vod);
+        assertEquals(KEY, key);
+        assertEquals(asked, requests.size());
+        assertEquals("they leave the page", List.of(1, 0), drawnSources);
+        assertEquals(List.of("站源已变更，请重新选择"), notices);
+    }
+
+    @Test
+    public void aPageWithoutOtherSourcesDrawsNone() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        controller.onPlaybackServiceReady();
+        assertTrue(drawnSources.isEmpty());
+    }
+
     @Test
     public void onceAnotherSourceIsTakenThePressDoesNothing() {
         saved("线路一", "第5集");
@@ -1523,7 +1633,7 @@ public class VodLineFlowTest {
     @Test
     public void theLoginNoticeOfAnOnlyLineHasNeitherSentenceAndCanBePressed() {
         DriveLogins.setScanned(family -> false);
-        String notice = "夸克网盘还没有登录\n源提示：还没有配置夸克 Cookie，请先去配置中心登录夸克";
+        String notice = "夸克网盘还没有登录\n源提示：还没有配置夸克 Cookie，请先去配置中心登录夸克\n请在这个片源自己的配置中心登录";
         saved("夸克1", "第5集");
         open(line("夸克1", 24));
         sourceSays("还没有配置夸克 Cookie，请先去配置中心登录夸克");
@@ -1554,7 +1664,7 @@ public class VodLineFlowTest {
         open(line("线路一", 24), line("夸克1", 24));
         controller.pickFlag(state.getFlags().get(1));
         sourceSays("还没有配置夸克 Cookie，请先去配置中心登录夸克");
-        assertEquals("夸克网盘还没有登录\n源提示：还没有配置夸克 Cookie，请先去配置中心登录夸克" + VodPlaybackController.PICKED_LINE_HINT, shown());
+        assertEquals("夸克网盘还没有登录\n源提示：还没有配置夸克 Cookie，请先去配置中心登录夸克\n请在这个片源自己的配置中心登录" + VodPlaybackController.PICKED_LINE_HINT, shown());
     }
 
     @Test
@@ -1588,14 +1698,616 @@ public class VodLineFlowTest {
         assertTrue("nothing has been given up yet", controller.isAddressAwaited());
     }
 
-    /** The user picks another source of the same title from the list. */
-    private void pickSource(String site) {
+    /** Bilibili comes last (user 2026-12-26): it answered first, and the source that has the film came after it. */
+    @Test
+    public void bilibiliIsOnlyTriedWhenNoOtherSourceHasTheTitle() {
+        saved("线路", "第2集");
+        open(line("线路", 5));
+        addressFails();
+        assertEquals(List.of("QA"), searches);
+        otherSource("哔哩");
+        assertEquals("nothing is tried yet", KEY, key);
+        otherSource("other");
+        assertEquals("other", key);
+    }
+
+    @Test
+    public void bilibiliIsTriedOnceAllTheOthersHaveAnsweredWithoutIt() {
+        saved("线路", "第2集");
+        open(line("线路", 5));
+        addressFails();
+        assertEquals(List.of("QA"), searches);
+        otherSource("哔哩");
+        controller.onSearchFinished();
+        assertEquals("哔哩", key);
+    }
+
+    /** Opened from the search, whose page closes over a title without a detail: not over a source tried in place of a failed one (2026-12-26, found in review). */
+    @Test
+    public void aSourceTriedInPlaceOfAFailedOneThatHasNothingDoesNotCloseThePage() {
+        fromCollect = true;
+        saved("线路", "第2集");
+        open(line("线路", 5));
+        addressFails();
+        otherSource("qb");
+        assertEquals("qb", key);
+        openNothing();
+        assertEquals(0, finished);
+        otherSource("other");
+        assertEquals("other", key);
+    }
+
+    private void refused() {
+        controller.playbackError("HTTP 403", false, true);
+    }
+
+    @Test
+    public void aRefusedAddressIsAskedForAnewTwiceTheSecondTimeAfterAPause() {
+        session = true;
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        addressArrives();
+        assertTrue("nothing has played", controller.isUntried());
+        refused();
+        assertEquals("at once", 2, requests.size());
+        addressArrives();
+        refused();
+        assertEquals(2, requests.size());
+        assertEquals(VodPlaybackController.REFUSED_PAUSE_MS, scheduledMs);
+        assertTrue("the spinner stands", controller.isAddressAwaited());
+        scheduled.run();
+        assertEquals(3, requests.size());
+        assertEquals("线路一", last().getFlag());
+        addressArrives();
+        refused();
+        assertEquals("then the next line", "线路二", last().getFlag());
+        assertEquals(List.of("线路二"), switched);
+    }
+
+    @Test
+    public void whateverIsPressedDuringThePauseTakesItsPlace() {
+        searched();
+        session = true;
+        for (int press = 0; press < 5; press++) {
+            controller.reset();
+            requests.clear();
+            saved("线路一", "第5集");
+            open(line("线路一", 24), line("线路二", 24));
+            addressArrives();
+            refused();
+            addressArrives();
+            refused();
+            Runnable due = scheduled;
+            assertNotNull(due);
+            if (press == 3) state.appendSources(List.of(cardOf("qb")));
+            switch (press) {
+                case 0 -> controller.selectEpisode(state.getFlag().getEpisodes().get(7));
+                case 1 -> controller.pickFlag(state.getFlags().get(1));
+                case 2 -> pickSource("qb");
+                case 3 -> controller.manualSwitchSource();
+                default -> controller.reset();
+            }
+            assertNull("press " + press, scheduled);
+            int asked = requests.size();
+            // One that was on its way all the same.
+            due.run();
+            assertEquals("press " + press, asked, requests.size());
+            key = KEY;
+        }
+    }
+
+    /** Refused twice: the second new address is waited for. */
+    private Runnable pausing() {
+        session = true;
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        addressArrives();
+        refused();
+        addressArrives();
+        refused();
+        assertEquals(2, requests.size());
+        return scheduled;
+    }
+
+    /** A cast that begins in that second has the player: refresh() would stop it. */
+    @Test
+    public void thePauseEndsWithoutAWordWhenAnotherPageHasThePlayer() {
+        Runnable due = pausing();
+        session = false;
+        due.run();
+        assertEquals(2, requests.size());
+        assertFalse(controller.isAddressAwaited());
+        controller.refresh();
+        assertEquals("seen again the page asks", 3, requests.size());
+    }
+
+    @Test
+    public void theSameAddressStartedOnceMoreInThePauseCostsNoRetry() {
+        Runnable due = pausing();
+        refused();
+        assertTrue(errors.isEmpty());
+        assertSame(due, scheduled);
+        due.run();
+        assertEquals("the new address is asked for all the same", 3, requests.size());
+        assertEquals("线路一", last().getFlag());
+    }
+
+    @Test
+    public void anotherSourceAskedForInThePauseIsStillWaitedFor() {
+        Runnable due = pausing();
+        controller.manualSwitchSource();
+        assertEquals(1, searches.size());
+        due.run();
+        otherSource("qb");
+        assertEquals("qb", key);
+    }
+
+    /** The page is made anew within that second (another font size): the state is kept, the clock of the old page is not. */
+    @Test
+    public void aPageMadeAnewInThePauseAsksItself() {
+        pausing();
+        controller.release();
+        assertNull(scheduled);
+        makePage();
+        assertTrue(controller.isAddressAwaited());
+        controller.onPlaybackServiceReady();
+        assertEquals(3, requests.size());
+        controller.onPlaybackServiceReady();
+        assertEquals("once", 3, requests.size());
+    }
+
+    @Test
+    public void anEpisodeThatHasPlayedIsNoneToTakeARefusalFor() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressArrives();
+        controller.playbackReady();
+        assertFalse(controller.isUntried());
+        // The source gives it another address: the same episode still.
+        controller.updateVod(vodOf(fresh("线路一", 24)));
+        controller.refresh();
+        addressArrives();
+        assertFalse(controller.isUntried());
+        controller.selectEpisode(state.getFlag().getEpisodes().get(7));
+        addressArrives();
+        assertTrue(controller.isUntried());
+    }
+
+    private static Vod vodOf(Flag... lines) {
         Vod vod = new Vod() {
             @Override public String getName() { return "QA"; }
             @Override public String getId() { return ID; }
         };
+        vod.getFlags().addAll(List.of(lines));
+        return vod;
+    }
+
+    /** Its year forgotten, a remake of the same name would be taken for it by itself. */
+    @Test
+    public void aSourcePickedByHandThatTellsNoYearKeepsTheOneKnown() {
+        saved("线路", "第2集");
+        open(line("线路", 5));
+        state.setYear("2019");
+        pickSource("qb");
+        open(line("线路", 5));
+        assertEquals("2019", state.getYear());
+        pickedYear = "2021";
+        pickSource("qc");
+        assertEquals("what the card picked says goes before", "2021", state.getYear());
+        open(line("线路", 5));
+        assertEquals("2021", state.getYear());
+    }
+
+    /** The title being watched went with the page when the source picked for it had nothing. */
+    @Test
+    public void aSourcePickedByHandThatDoesNotOpenLeavesThePageAndTheWayBack() {
+        for (boolean collect : new boolean[]{false, true}) {
+            fromCollect = collect;
+            saved("线路一", "第5集");
+            open(line("线路一", 12));
+            String first = key;
+            pickSource("qb");
+            openFailing();
+            assertEquals(0, finished);
+            assertTrue(errors.toString(), errors.get(errors.size() - 1).contains("打不开"));
+            assertEquals("the one that was left can be picked", first, state.getSources().get(0).getSiteKey());
+            assertFalse(state.isAutoFallback());
+            int asked = requests.size();
+            controller.selectSource(state.getSources().get(0));
+            open(line("线路一", 12));
+            assertEquals("on the episode that was watched", "线路一/5", last().getId());
+            assertEquals(asked + 1, requests.size());
+            controller.reset();
+            key = first;
+        }
+    }
+
+    /** From Home and the history a source that answers with nothing at all had the others tried, or the page emptied. */
+    @Test
+    public void aSourcePickedByHandThatSaysNothingLeavesThePageToo() {
+        searched();
+        saved("线路一", "第5集");
+        open(line("线路一", 12));
+        otherSource("qc");
+        pickSource("qb");
+        stops = cancelled = 0;
+        openNothing();
+        assertEquals("nothing is tried by itself", "qb", key);
+        assertTrue(searches.isEmpty());
+        assertTrue(shown(), shown().contains("打不开"));
+        assertTrue(controller.isUnopened());
+        assertEquals("the film of the source before is out of the player", 1, stops);
+        assertEquals("a page that was to be emptied is not", 1, cancelled);
+        assertEquals("no row of the seasons of the source before", List.of(), seasonRow);
+        pickSource("qc");
+        assertFalse(controller.isUnopened());
+        open(line("线路一", 12));
+        assertEquals("线路一/5", last().getId());
+    }
+
+    /** An episode that never began to play is in no history, and with 无痕 none is. */
+    @Test
+    public void theSourceThatWasLeftOpensOnTheEpisodeThatWasPicked() {
+        searched();
+        saved("线路一", "第5集");
+        open(line("线路一", 12));
+        controller.selectEpisode(state.getFlag().getEpisodes().get(7));
+        saved.setPosition(600_000);
+        saved.setDuration(1_200_000);
+        pickSource("qb");
+        openFailing();
+        pickSource("qc");
+        openFailing();
+        // What the database still has of it.
+        saved("线路一", "第5集");
+        saved.setPosition(C.TIME_UNSET);
+        controller.selectSource(state.getSources().get(0));
+        assertEquals(KEY, key);
+        open(line("线路一", 12));
+        assertEquals("线路一/8", last().getId());
+        assertEquals(600_000, saved.getPosition());
+    }
+
+    @Test
+    public void theSourceLeftLastStandsFirstAndAloneSaysSo() {
+        searched();
+        saved("线路一", "第5集");
+        open(line("线路一", 12));
+        for (String site : List.of("qb", "qc", "qd")) state.appendSources(List.of(cardOf(site)));
+        pickSource("qb");
+        openFailing();
+        assertEquals(List.of(KEY + " 刚才的片源", "qb 全12集", "qc 全12集", "qd 全12集"), cards());
+        pickSource("qc");
+        open(line("线路一", 12));
+        pickSource("qd");
+        openFailing();
+        assertEquals("the one watched last, and the one before says nothing any more", List.of("qc 刚才的片源", KEY + " ", "qb 全12集", "qd 全12集"), cards());
+        // More are found, as VodFallbackPolicy takes them: one that had failed before is taken out, and the order made anew.
+        state.getSources().remove(0);
+        state.appendSources(List.of(cardOf("qe")));
+        controller.offerLeft();
+        assertEquals(List.of("qc 刚才的片源", KEY + " ", "qb 全12集", "qd 全12集", "qe 全12集"), cards());
+        // Gone back to, it does not open any more: it is no way back.
+        controller.selectSource(state.getSources().get(0));
+        openFailing();
+        assertEquals("nor marked", List.of("qc ", KEY + " ", "qb 全12集", "qd 全12集", "qe 全12集"), cards());
+    }
+
+    private List<String> cards() {
+        return state.getSources().stream().map(item -> item.getSiteKey() + " " + item.getRemarks()).toList();
+    }
+
+    /** Another font size makes the page anew over the same state: it closed, taking the title with it. */
+    @Test
+    public void aPageMadeAnewOverASourceThatDidNotOpenStays() {
+        searched();
+        saved("线路一", "第5集");
+        open(line("线路一", 12));
+        pickSource("qb");
+        openFailing();
+        controller.release();
+        makePage();
+        openFailing();
+        assertEquals(0, finished);
+        assertEquals(KEY, state.getSources().get(0).getSiteKey());
+        controller.selectSource(state.getSources().get(0));
+        open(line("线路一", 12));
+        assertEquals("线路一/5", last().getId());
+    }
+
+    /** What a plugin tells of the title belongs to the source in hand, and the history on the page to the one before. */
+    @Test
+    public void anUpdateWithoutLinesInHandTouchesNoHistory() {
+        saved("线路一", "第5集");
+        open(line("线路一", 12));
+        pickSource("qb");
+        openFailing();
+        Vod item = vodOf(line("线路一", 12));
+        item.setPic("https://example.com/other.jpg");
+        controller.updateVod(item);
+        assertFalse(state.hasFlags());
+        assertFalse("https://example.com/other.jpg".equals(saved.getVodPic()));
+    }
+
+    /** The phone's page pulled down: the source answers this time. */
+    @Test
+    public void aSourceThatDidNotOpenCanBeAskedOnceMore() {
+        saved("线路一", "第5集");
+        open(line("线路一", 12));
+        pickSource("qb");
+        openFailing();
+        int asked = details;
+        controller.reopen();
+        assertEquals(asked + 1, details);
+        open(line("线路一", 12));
+        assertEquals("线路一/5", last().getId());
+        assertEquals("qb", last().getKey());
+        assertFalse(controller.isUnopened());
+    }
+
+    @Test
+    public void aSourcePickedByHandShowsTheSpinnerAtOnce() {
+        searched();
+        saved("线路一", "第5集");
+        open(line("线路一", 12));
+        pickSource("qb");
+        openFailing();
+        spinners = 0;
+        pickSource("qc");
+        assertEquals("not the failure of the one before", 1, spinners);
+    }
+
+    /** 正片 on the source before, 国语版 and 粤语版 on this one: the spinner of the pick turned for good. */
+    @Test
+    public void aPickWhoseEpisodesAreCalledOtherwiseOpensOnTheFirst() {
+        searched();
+        saved("线路一", "正片");
+        open(line("线路一", "正片"));
+        saved.setPosition(600_000);
+        saved.setDuration(1_200_000);
+        pickSource("qb");
+        int asked = requests.size();
+        open(line("线路一", "HD国语", "HD粤语"));
+        assertEquals(asked + 1, requests.size());
+        assertEquals("HD国语", state.getEpisode().getName());
+        assertEquals("another file: from its start", C.TIME_UNSET, state.getHistory().getPosition());
+    }
+
+    /** The page may be new, or emptied for a source tried before: what it has is shown before the words are. */
+    @Test
+    public void aSourceThatDoesNotOpenShowsThePageItself() {
+        searched();
+        saved("线路一", "第5集");
+        open(line("线路一", 12));
+        cancelled = 0;
+        qualities = true;
+        pickSource("qb");
+        assertEquals("nor is it emptied while the pick is awaited", 1, cancelled);
+        drawn.clear();
+        openFailing();
+        assertEquals(List.of("unopened"), drawn);
+        assertFalse("the qualities were those of the film before", qualities);
+    }
+
+    @Test
+    public void whatIsSetWithoutLinesInHandIsNotPutOnTheSourceBefore() {
+        saved("线路一", "第5集");
+        open(line("线路一", 12));
+        assertTrue(controller.isOpened());
+        boolean reversed = saved.isRevSort();
+        pickSource("qb");
+        assertFalse("not yet", controller.isOpened());
+        controller.setRevSort(!reversed);
+        openFailing();
+        assertFalse(controller.isOpened());
+        controller.setRevSort(!reversed);
+        controller.setOpening(90_000);
+        saved.setPosition(600_000);
+        controller.replay();
+        assertEquals(600_000, saved.getPosition());
+        assertEquals(reversed, saved.isRevSort());
+        assertTrue(saved.getLineOpening() <= 0);
+    }
+
+    /** Moved on by hand a moment before: the time had last been noted before that. */
+    @Test
+    public void theWayBackGoesOnWhereTheFilmWasLast() {
+        searched();
+        saved("线路一", "第5集");
+        saved.setPosition(60_000);
+        saved.setDuration(1_200_000);
+        open(line("线路一", 12));
+        addressArrives();
+        playerPosition = 900_000;
+        pickSource("qb");
+        playerPosition = 0;
+        openFailing();
+        saved("线路一", "第5集");
+        saved.setPosition(60_000);
+        controller.selectSource(state.getSources().get(0));
+        open(line("线路一", 12));
+        assertEquals(900_000, saved.getPosition());
+    }
+
+    @Test
+    public void theMarkGoesOnceASourceHasOpened() {
+        searched();
+        saved("线路一", "第5集");
+        open(line("线路一", 12));
+        for (String site : List.of("qb", "qc")) state.appendSources(List.of(cardOf(site)));
+        pickSource("qb");
+        openFailing();
+        drawnSources.clear();
+        controller.selectSource(state.getSources().get(0));
+        open(line("线路一", 12));
+        assertEquals("the one that plays is not the one just left", List.of(KEY + " ", "qb 全12集", "qc 全12集"), cards());
+        assertEquals("and is drawn so", 1, drawnSources.size());
+    }
+
+    /** A source can write anything on its cards. */
+    @Test
+    public void aCardThatHappensToSayTheSameIsNoneOfOurs() {
+        searched();
+        saved("线路一", "第5集");
+        open(line("线路一", 12));
+        Vod odd = cardOf("qc");
+        odd.setRemarks(VodPlaybackState.LEFT_REMARK);
+        state.appendSources(List.of(odd));
+        pickSource("qb");
+        openFailing();
+        assertEquals(List.of(KEY + " 刚才的片源", "qc 刚才的片源"), cards());
+        controller.selectSource(state.getSources().get(0));
+        open(line("线路一", 12));
+        assertEquals(List.of(KEY + " ", "qc 刚才的片源"), cards());
+    }
+
+    /** A plugin has the detail asked for again (RefreshEvent.DETAIL) and the source has nothing to say this time. */
+    @Test
+    public void aDetailAskedForAnewThatIsEmptyLeavesWhatIsOpen() {
+        for (boolean picked : new boolean[]{false, true}) {
+            controller.reset();
+            searched();
+            saved("线路一", "第5集");
+            open(line("线路一", 12));
+            if (picked) {
+                pickSource("qb");
+                open(line("线路一", 12));
+            }
+            addressArrives();
+            controller.playbackReady();
+            String playing = key;
+            stops = 0;
+            controller.refreshDetail();
+            if (picked) openFailing();
+            else openNothing();
+            assertEquals(playing, key);
+            assertEquals(0, finished);
+            assertEquals(0, stops);
+            assertFalse(controller.isUnopened());
+            assertTrue(state.hasFlags());
+            assertTrue(searches.isEmpty());
+            // Another font size: the page made anew is given that empty answer, and has nothing drawn yet.
+            controller.release();
+            makePage();
+            drawn.clear();
+            if (picked) openFailing();
+            else openNothing();
+            assertEquals(List.of("detail"), drawn);
+            assertEquals("第5集", state.getEpisode().getName());
+            assertEquals(0, finished);
+        }
+    }
+
+    /** The lines are the very ones that were turned round for the page before. */
+    @Test
+    public void aPageMadeAnewKeepsTheOrderOfTheEpisodes() {
+        for (boolean empty : new boolean[]{false, true}) {
+            controller.reset();
+            saved("线路一", "第5集");
+            saved.setRevSort(true);
+            Vod item = vodOf(line("线路一", 12));
+            controller.onDetailResult(new VodDetailResult(key, ID, Result.vod(item)));
+            assertEquals("第12集", state.getFlag().getEpisodes().get(0).getName());
+            controller.release();
+            makePage();
+            if (empty) openNothing();
+            else controller.onDetailResult(new VodDetailResult(key, ID, Result.vod(item)));
+            assertEquals("第12集", state.getFlag().getEpisodes().get(0).getName());
+            assertEquals("第5集", state.getEpisode().getName());
+        }
+        saved.setRevSort(false);
+    }
+
+    /** 第20集 was looked for elsewhere when a line of this source was picked: what is watched since goes along to the next one. */
+    @Test
+    public void anEpisodeNoLongerLookedForIsNotTakenAlong() {
+        openedForAnEpisodeItLacks();
+        controller.pickFlag(state.getFlags().get(0));
+        String here = state.getEpisode().getName();
+        pickSource("qe");
+        open(line("线路A", 24));
+        assertEquals(here, state.getEpisode().getName());
+    }
+
+    /** Bilibili stood first only as the way back. */
+    @Test
+    public void theSourceThatComesLastIsLastAgainOnceAnotherHasOpened() {
+        searched();
+        saved("线路一", "第5集");
+        open(line("线路一", 12));
+        state.appendSources(List.of(cardOf("qb"), cardOf("qc")));
+        pickSource("qb");
+        Vod last = new Vod() {
+            @Override public String getName() { return "QA"; }
+            @Override public String getId() { return "BV1"; }
+        };
+        last.setSite(Site.get("bili", "哔哩哔哩"));
+        last.setRemarks(VodPlaybackState.LEFT_REMARK);
+        state.setLeft(last, last, config);
+        openFailing();
+        assertEquals("bili", state.getSources().get(0).getSiteKey());
+        pickSource("qc");
+        open(line("线路一", 12));
+        assertEquals("bili", state.getSources().get(state.getSources().size() - 1).getSiteKey());
+    }
+
+    /** Remade in the pause (another font size) the page forgot that the line had been picked, and how often it had been asked. */
+    @Test
+    public void aPageMadeAnewKeepsThePickAndTheCountOfRetries() {
+        session = true;
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        controller.pickFlag(state.getFlags().get(1));
+        addressArrives();
+        refused();
+        addressArrives();
+        refused();
+        int asked = requests.size();
+        controller.release();
+        makePage();
+        controller.onPlaybackServiceReady();
+        assertEquals(asked + 1, requests.size());
+        addressArrives();
+        refused();
+        assertEquals("not asked a third time over", asked + 1, requests.size());
+        assertTrue("and no other line is tried", switched.isEmpty());
+        assertTrue(shown(), shown().contains("已停在你选的线路"));
+    }
+
+    @Test
+    public void aTitleThatDoesNotOpenClosesItsPageWithTheReason() {
+        openFailing();
+        assertEquals(1, finished);
+        assertTrue(reasons.toString(), reasons.get(0).startsWith("《QA》打不开："));
+        assertTrue("said once, behind the page", notices.isEmpty());
+    }
+
+    @Test
+    public void aTitleOpenedFromTheSearchThatHasNothingStillClosesThePage() {
+        fromCollect = true;
+        openNothing();
+        assertEquals(1, finished);
+    }
+
+    /** The user picks another source of the same title from the list. */
+    private void pickSource(String site) {
+        controller.selectSource(cardOf(site));
+    }
+
+    /** The others were looked for in the configuration in use, as they are before one can be picked. */
+    private void searched() {
+        state.setSearchConfig(config);
+    }
+
+    private Vod cardOf(String site) {
+        Vod vod = new Vod() {
+            @Override public String getName() { return "QA"; }
+            @Override public String getId() { return ID; }
+            @Override public String getYear() { return pickedYear; }
+        };
         vod.setSite(Site.get(site, site.toUpperCase()));
-        controller.selectSource(vod);
+        vod.setRemarks("全12集");
+        return vod;
     }
 
     /**
@@ -1927,7 +2639,7 @@ public class VodLineFlowTest {
         configReplaced();
         open(line("线路一", 24));
         assertEquals(1, finished);
-        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), notices);
+        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), reasons);
         assertEquals("nothing of it is taken up", 0, details);
         assertTrue(requests.isEmpty());
         assertFalse(state.hasFlags());
@@ -2048,8 +2760,8 @@ public class VodLineFlowTest {
         pickSource("another");
         configLoads("配置三");
         open(line("线路B", 24));
-        assertEquals(1, finished);
-        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED), notices);
+        assertEquals("the page the title was watched on stays with the words", 0, finished);
+        assertEquals(List.of(VodPlaybackController.CONFIG_REPLACED, VodPlaybackController.CONFIG_REPLACED), errors);
     }
 
     /** A plugin or a phone has the detail refreshed (/action?do=refresh&type=detail) while the page waits for an address. */
@@ -2263,20 +2975,34 @@ public class VodLineFlowTest {
     }
 
     /** The search was over, but it never asked the sources of the configuration in use now. */
+    /** One picked by hand is not left by itself, and the one before, of another configuration, cannot be gone back to. */
+    /** The key of the source and the number of the title can stand for another film there. */
     @Test
-    public void aSourceGoneWithItsConfigurationIsLookedForInTheOneInUse() {
-        openedForAnEpisodeItLacks();
-        otherSource("qb");
-        controller.onSearchFinished();
-        open(line("线路A", 24));
+    public void aSourceOfTheConfigurationBeforeIsNotAskedOnceMore() {
+        saved("线路一", "第5集");
+        open(line("线路一", 12));
+        pickSource("qb");
+        openFailing();
+        configReplaced();
+        int asked = details;
+        controller.reopen();
+        controller.refreshDetail();
+        assertEquals(asked, details);
+        assertEquals(VodPlaybackController.CONFIG_REPLACED, shown());
+    }
+
+    @Test
+    public void aPickThatDoesNotOpenAfterTheConfigurationWasReplacedOffersNoneOfTheOneBefore() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
         addressArrives();
         configReplaced();
         pickSource("qc");
         openNothing();
-        assertEquals(List.of("QA", "QA"), searches);
-        otherSource("qd");
-        open(line("线路D", 24));
-        assertEquals("线路D/20", last().getId());
+        assertTrue(searches.isEmpty());
+        assertTrue(shown(), shown().contains("打不开"));
+        assertTrue(state.getSources().isEmpty());
+        assertEquals(0, finished);
     }
 
     /** Sources found before are of the configuration they were found in. */
@@ -2468,6 +3194,32 @@ public class VodLineFlowTest {
         assertEquals("asked under the one before", numberOf("配置二"), controller.getConfigId());
     }
 
+    /** Each quality is an address of its own, which knows nothing of the danmaku found for the one before. */
+    @Test
+    public void anotherQualityAsksForTheEpisodesDanmakuAgain() {
+        saved("线路一", "第2集");
+        open(line("线路一", 3));
+        addressArrives();
+        assertEquals(List.of("第2集"), danmaku);
+        Result other = new Result();
+        other.setUrl("http://127.0.0.1/other");
+        controller.selectQuality(other);
+        assertEquals(List.of("第2集", "第2集"), danmaku);
+    }
+
+    /** The list of 换弹幕 may be open: it hears of the next episode when that is asked for, not when it plays. */
+    @Test
+    public void theDanmakuOfTheEpisodeBeforeIsLeftWhenTheNextAddressIsAskedFor() {
+        saved("线路一", "第2集");
+        open(line("线路一", 3));
+        addressArrives();
+        controller.nextEpisode(true);
+        assertEquals(List.of("第2集", "第3集"), danmakuAwaited);
+        assertEquals(List.of("第2集"), danmaku);
+        addressArrives();
+        assertEquals(List.of("第2集", "第3集"), danmaku);
+    }
+
     private final class SavedHistory extends VodHistoryPolicy {
         // The first source's history is the saved one; another source has its own (stale, or none yet).
         @Override public History findOrCreate(String key, int cid, String mark, Vod item) {
@@ -2495,13 +3247,19 @@ public class VodLineFlowTest {
         @Override public void save(History history) {}
         @Override public void save(History history, boolean exit) {}
         @Override public void saveCurrent(History history) {}
-        @Override public void saveProgress(History history, boolean exit, long time, long position, long duration) {}
+        @Override public void saveProgress(History history, boolean exit, long time, long position, long duration) { if (position > 0) history.setPosition(position); }
     }
+
+    // What the page was told to draw of a title, in order.
+    private final List<String> drawn = new ArrayList<>();
+    private boolean qualities;
+    private long playerPosition;
 
     private final class Screen implements VodPlaybackHost {
         @Override public String getVodKey() { return key; }
         @Override public String getVodId() { return ID; }
         @Override public void setVodId(String id) {}
+        @Override public void renderUnopened(History history) { drawn.add("unopened"); }
         @Override public String getVodName() { return "QA"; }
         @Override public String getVodPic() { return ""; }
         @Override public String getVodMark() { return ""; }
@@ -2510,28 +3268,30 @@ public class VodLineFlowTest {
         boolean isOwner() { return getHistoryKey().equals(filmKey); }
         @Override public String getHistoryKey() { return key + "@@@" + ID + "@@@" + controller.getConfigId(); }
         @Override public boolean isSiteChangeable() { return changeable; }
-        @Override public boolean isFromCollect() { return false; }
+        @Override public boolean isFromCollect() { return fromCollect; }
         @Override public boolean isHostFinishing() { return false; }
         @Override public boolean isPlayerEmpty() { return false; }
         @Override public boolean hasPlaybackSession() { return session; }
         @Override public boolean isFullscreenForPlayback() { return false; }
         @Override public boolean isLivePlayback() { return false; }
-        @Override public boolean canTrackPlaybackProgress() { return false; }
+        @Override public boolean canTrackPlaybackProgress() { return playerPosition > 0; }
         @Override public boolean canPreloadNext() { return preloading; }
         @Override public void onPlaybackRetry(boolean quiet) { retried++; if (quiet) quietRetries++; }
-        @Override public long getPlayerPosition() { return 0; }
+        @Override public long getPlayerPosition() { return playerPosition; }
         @Override public long getPlayerDuration() { return 0; }
         @Override public void usePushId(String id) {}
         @Override public void onPlaybackRequested() { spinners++; }
         @Override public void prepareSource(Vod item) { key = item.getSiteKey(); }
-        @Override public void stopPlaybackForRefresh() {}
+        @Override public void stopPlaybackForRefresh() { stops++; }
+        @Override public void renderSeasons(List<Integer> numbers, int open) { seasonRow = numbers; }
         @Override public void resetPlaybackForError(String msg) { errors.add(msg); }
         @Override public void replay(long position) {}
         @Override public void startPlayback(Result result, boolean useParse, long startPositionMs, MediaMetadata metadata) { filmKey = getHistoryKey(); }
         @Override public boolean preloadPlayback(Result result, long startPositionMs, MediaMetadata metadata) { return preloading; }
         @Override public void clearPreload() {}
-        @Override public void loadDanmaku(Result result, History history, Episode episode) {}
-        @Override public void renderDetail(Vod item, History history) {}
+        @Override public void awaitDanmaku(History history, Episode episode) { danmakuAwaited.add(episode.getName() + (controller.isAddressAwaited() ? "" : " not awaited")); }
+        @Override public void loadDanmaku(Result result, History history, Episode episode) { danmaku.add(episode.getName()); }
+        @Override public void renderDetail(Vod item, History history) { drawn.add("detail"); }
         @Override public void renderVodUpdate(Vod item) {}
         @Override public void renderEmptyDetail() {}
         @Override public void renderFallbackName(String name) {}
@@ -2542,22 +3302,24 @@ public class VodLineFlowTest {
         @Override public void renderEpisodeSelection(Episode item) {}
         @Override public void renderReverseEpisodes(List<Episode> items, boolean scroll) {}
         @Override public void renderQuality(Result result, boolean visible) {}
-        @Override public void renderQualityVisible(boolean visible) {}
-        @Override public void renderSources(List<Vod> items) {}
+        @Override public void renderQualityVisible(boolean visible) { qualities = visible; }
+        @Override public void renderSources(List<Vod> items) { drawnSources.add(items.size()); }
         @Override public void renderHistory(History history) {}
         @Override public void renderUseParse(boolean useParse) {}
         @Override public void renderArtwork(String url) {}
         @Override public void renderDescription(String desc) {}
         @Override public void renderPlaybackMetadata(MediaMetadata metadata) {}
         @Override public void onDetailFallbackScheduled() {}
-        @Override public void onDetailFallbackCancelled() {}
+        @Override public void onDetailFallbackCancelled() { cancelled++; }
         @Override public void onSearchStarted(String keyword) {}
         @Override public void onSearchResult() {}
         @Override public void showDetailMessage(String msg) { if (msg != null && !msg.isEmpty()) notices.add(msg); }
-        @Override public void showSwitchLine(Flag flag) { switched.add(flag.getFlag()); }
-        @Override public void showSwitchSource(Vod item) {}
+        @Override public void showSwitchLine(Flag flag, String reason) { switched.add(flag.getFlag()); switchReasons.add(reason); }
+        @Override public void showSwitchSource(Vod item, String reason) { switchReasons.add(reason); }
         @Override public void showNoNext(boolean reversed) {}
         @Override public void showNoPrev(boolean reversed) {}
-        @Override public void finishVod() { finished++; }
+        @Override public void schedule(Runnable action, long ms) { scheduled = action; scheduledMs = ms; }
+        @Override public void unschedule(Runnable action) { if (scheduled == action) scheduled = null; }
+        @Override public void finishVod(String reason) { finished++; reasons.add(reason); }
     }
 }

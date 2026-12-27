@@ -18,6 +18,7 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Danmaku;
 import com.fongmi.android.tv.databinding.DialogDanmakuBinding;
 import com.fongmi.android.tv.player.PlayerManager;
+import com.fongmi.android.tv.player.media.PlaySpec;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.ui.adapter.DanmakuAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
@@ -29,6 +30,7 @@ public final class DanmakuDialog extends BaseBottomSheetDialog implements Danmak
     private final DanmakuAdapter adapter;
     private DialogDanmakuBinding binding;
     private PlayerManager player;
+    private PlaySpec listed;
 
     public DanmakuDialog() {
         this.adapter = new DanmakuAdapter(this);
@@ -57,6 +59,7 @@ public final class DanmakuDialog extends BaseBottomSheetDialog implements Danmak
     protected void initView() {
         binding.recycler.setItemAnimator(null);
         binding.recycler.setHasFixedSize(true);
+        listed = player.getPlaySpec();
         binding.recycler.setAdapter(adapter.addAll(player.getDanmakus()));
         binding.recycler.addItemDecoration(new SpaceItemDecoration(1, 16));
         binding.recycler.post(() -> binding.recycler.scrollToPosition(adapter.getSelected()));
@@ -93,8 +96,11 @@ public final class DanmakuDialog extends BaseBottomSheetDialog implements Danmak
 
     @Override
     public void onItemClick(Danmaku item) {
-        player.enableDanmaku(true);
-        player.toggleDanmaku(item);
+        // The next episode may have begun under the window: this one is not its.
+        if (listed != null && listed.isSameEpisode(player.getPlaySpec())) {
+            player.enableDanmaku(true);
+            player.toggleDanmaku(item);
+        }
         dismiss();
     }
 
@@ -103,7 +109,7 @@ public final class DanmakuDialog extends BaseBottomSheetDialog implements Danmak
     private void setDanmaku(Uri uri) {
         if (!isAdded()) return;
         player.enableDanmaku(true);
-        player.setDanmaku(Danmaku.from(FileUtil.getDisplayName(uri), uri.toString()));
+        player.pickDanmaku(Danmaku.from(FileUtil.getDisplayName(uri), uri.toString()));
         dismiss();
     }
 }

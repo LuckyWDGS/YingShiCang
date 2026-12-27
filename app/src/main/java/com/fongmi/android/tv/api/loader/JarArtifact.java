@@ -16,7 +16,8 @@ import java.util.zip.ZipFile;
  */
 public final class JarArtifact {
     public interface Fetcher { void fetch(File destination) throws IOException; }
-    public interface Loader { void load(File file); }
+    /** sha256: of the file as it is loaded, null when it could not be read. */
+    public interface Loader { void load(File file, String sha256); }
     private static final long TTL_MS = 24 * 60 * 60 * 1000L;
 
     private JarArtifact() {}
@@ -25,8 +26,9 @@ public final class JarArtifact {
         checkCanceled();
         File marker = new File(target + ".verified");
         if (!expectedMd5.isEmpty() && target.isFile() && expectedMd5.equalsIgnoreCase(hash(target, "MD5"))) {
-            loader.load(target);
-            mark(marker, target, identity, now);
+            String sha = sha256(target);
+            loader.load(target, sha);
+            mark(marker, sha, identity, now);
             return;
         }
         IOException failure = null;
@@ -48,9 +50,9 @@ public final class JarArtifact {
                 }
             }
             if (!downloaded) {
-                if (verified(marker, target, identity, now)
-                        && (expectedMd5.isEmpty() || expectedMd5.equalsIgnoreCase(hash(target, "MD5")))) {
-                    loader.load(target);
+                String sha = cachedHash(target, identity, now);
+                if (sha != null && (expectedMd5.isEmpty() || expectedMd5.equalsIgnoreCase(hash(target, "MD5")))) {
+                    loader.load(target, sha);
                     return; // A fallback never renews its own age.
                 }
                 throw failure;
@@ -61,8 +63,9 @@ public final class JarArtifact {
             try {
                 checkCanceled();
                 Files.move(staged.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                loader.load(target);
-                mark(marker, target, identity, now);
+                String sha = sha256(target);
+                loader.load(target, sha);
+                mark(marker, sha, identity, now);
             } catch (RuntimeException | Error | IOException e) {
                 if (previous) Files.move(backup.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
                 else Files.deleteIfExists(target.toPath());
@@ -81,13 +84,13 @@ public final class JarArtifact {
      * this copy first and refreshes it afterwards.
      */
     public static String cachedHash(File target, String identity, long now) {
-        File marker = new File(target + ".verified");
-        if (!target.isFile() || !verified(marker, target, identity, now)) return null;
+        if (!target.isFile()) return null;
         try {
-            return Files.readString(marker.toPath()).split("\n", 3)[1];
-        } catch (IOException | RuntimeException e) {
-            return null;
-        }
+            String[] record = Files.readString(new File(target + ".verified").toPath()).split("\n", 3);
+            long age = now - Long.parseLong(record[0]);
+            return age >= 0 && age < TTL_MS && identity.equals(record[2]) && record[1].equals(hash(target, "SHA-256")) ? record[1] : null;
+        } catch (CancellationException e) { throw e; }
+        catch (IOException | RuntimeException e) { return null; }
     }
 
     private static void validate(File file, String md5) throws IOException {
@@ -119,18 +122,17 @@ public final class JarArtifact {
         } catch (java.security.NoSuchAlgorithmException e) { throw new IOException(e); }
     }
 
-    private static void mark(File marker, File target, String identity, long now) {
-        try { Files.writeString(marker.toPath(), now + "\n" + hash(target, "SHA-256") + "\n" + identity); }
-        catch (IOException ignored) { marker.delete(); } // Cache bookkeeping cannot invalidate a loaded plugin.
+    /** Read once for a load: the loader and the marker are both told. */
+    private static String sha256(File file) {
+        try { return hash(file, "SHA-256"); }
+        catch (IOException e) { return null; }
     }
 
-    private static boolean verified(File marker, File target, String identity, long now) {
+    private static void mark(File marker, String sha, String identity, long now) {
         try {
-            String[] record = Files.readString(marker.toPath()).split("\n", 3);
-            long age = now - Long.parseLong(record[0]);
-            return age >= 0 && age < TTL_MS && identity.equals(record[2]) && record[1].equals(hash(target, "SHA-256"));
-        } catch (CancellationException e) { throw e; }
-        catch (IOException | RuntimeException e) { return false; }
+            if (sha == null) throw new IOException("unreadable");
+            Files.writeString(marker.toPath(), now + "\n" + sha + "\n" + identity);
+        } catch (IOException ignored) { marker.delete(); } // Cache bookkeeping cannot invalidate a loaded plugin.
     }
 
     private static void checkCanceled() {

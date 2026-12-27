@@ -33,6 +33,13 @@ final class VodRetryBudget {
         return true;
     }
 
+    /** Another title: its lines and episodes are called as those of the one before (一/3). */
+    void reset() {
+        request = null;
+        used = 0;
+        readyAt = -1;
+    }
+
     /** Retries taken for the request in hand. */
     int used() {
         return used;

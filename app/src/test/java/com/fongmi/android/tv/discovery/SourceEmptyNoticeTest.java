@@ -23,6 +23,13 @@ public class SourceEmptyNoticeTest {
     }
 
     @Test
+    public void aKindOfSourceIsMissedOnlyWhereThereAreSources() {
+        assertEquals("当前配置没有短剧漫剧片源", SourceEmptyNotice.text(true, true, "当前配置没有短剧漫剧片源"));
+        assertEquals(SourceEmptyNotice.NOT_LOADED, SourceEmptyNotice.text(true, false, "当前配置没有短剧漫剧片源"));
+        assertEquals(SourceEmptyNotice.UNCONFIGURED, SourceEmptyNotice.text(false, false, "没有启用的搜索源，请先选择搜索源"));
+    }
+
+    @Test
     public void aConfigurationStillLoadingSaysSo() {
         assertEquals(SourceEmptyNotice.NOT_LOADED, SourceEmptyNotice.text(true, false));
         assertEquals("not_loaded", SourceEmptyNotice.outcome(true, false));

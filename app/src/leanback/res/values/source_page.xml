@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home's source list: what to do with the source picked. -->
+    <string name="source_open">打开站源</string>
+    <string name="source_set_home">设为主页源</string>
+    <string name="source_changed">站源已变更，请重新选择</string>
+
+    <!-- A source's own page (VodActivity). -->
+    <string name="source_page_home">首页</string>
+    <string name="source_page_opening">正在打开「%s」…</string>
+    <string name="source_page_waiting">正在等配置加载…</string>
+    <string name="source_page_no_config">配置还没有加载好，可以重试，或回到主页查看</string>
+    <string name="source_page_no_site">当前配置里没有这个站源</string>
+    <string name="source_page_no_answer">「%s」没有回应</string>
+    <string name="source_page_missing">「%s」的插件文件缺失，打不开它的页面</string>
+    <string name="source_page_empty">「%s」没有自己的页面内容</string>
+    <string name="source_page_retry">重试</string>
+
+    <!-- One list of that page: a category, a folder or the source's first cards. -->
+    <string name="source_list_loading">正在加载…</string>
+    <string name="source_list_empty">这里没有内容，在上面的分类上按上键可重新加载</string>
+    <string name="source_list_no_match">没有符合条件的内容，可改选条件，或在上面的分类上按上键重新加载</string>
+    <string name="source_list_no_answer">片源没有回应，在上面的分类上按上键可重新加载</string>
+</resources>

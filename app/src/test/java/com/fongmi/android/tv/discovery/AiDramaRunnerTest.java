@@ -145,19 +145,19 @@ public class AiDramaRunnerTest {
         cache.get(1, "signature"); cache.put(1, "signature", original);
         String saved = new AiDramaCatalog.State(original, "signature").serialize();
         clock.set(TimeUnit.MINUTES.toNanos(30));
-        assertNull(cache.restore(1, "signature", saved));
+        assertNull(cache.restore(1, "signature", "signature", saved));
         var fresh = new AiDramaCatalog(List.of(
                 new AiDramaCatalog.Category("comic", "AI漫剧", List.of()),
                 new AiDramaCatalog.Category("ai", "AI短剧", List.of())));
         cache.put(1, "signature", fresh);
-        var restored = cache.restore(1, "signature", saved);
+        var restored = cache.restore(1, "signature", "signature", saved);
         assertSame(fresh, restored.catalog());
         assertEquals("comic", restored.state().categoryId());
         assertEquals(2, restored.state().groups().get(0).options.size());
         clock.set(TimeUnit.MINUTES.toNanos(60) - 1);
         assertSame(fresh, cache.get(1, "signature"));
         clock.incrementAndGet();
-        assertNull(cache.restore(1, "signature", saved));
+        assertNull(cache.restore(1, "signature", "signature", saved));
     }
 
     @Test public void activeSessionKeepsItsChoicesWhileNewSessionRequiresFreshMetadata() {
@@ -213,13 +213,13 @@ public class AiDramaRunnerTest {
                 new AiDramaCatalog.Category("ai", "AI短剧", List.of())));
         var saved = new AiDramaCatalog.State(metadata, "signature"); saved.select(AiDramaCatalog.CATEGORY, "ai");
         var cache = new AiDramaRunner.MetadataCache(); cache.get(1, "signature"); cache.put(1, "signature", metadata);
-        var first = cache.restore(1, "signature", saved.serialize());
+        var first = cache.restore(1, "signature", "signature", saved.serialize());
         assertSame(metadata, first.catalog()); assertEquals("ai", first.state().categoryId());
         assertEquals(2, first.state().groups().get(0).options.size());
         first.state().select(AiDramaCatalog.CATEGORY, "comic");
-        assertEquals("ai", cache.restore(1, "signature", saved.serialize()).state().categoryId());
-        assertNull(cache.restore(1, "replacement", saved.serialize()));
-        assertNull(cache.restore(2, "signature", saved.serialize()));
+        assertEquals("ai", cache.restore(1, "signature", "signature", saved.serialize()).state().categoryId());
+        assertNull(cache.restore(1, "replacement", "signature", saved.serialize()));
+        assertNull(cache.restore(2, "signature", "signature", saved.serialize()));
     }
 
     @Test public void metadataCacheIsBoundedAndRecentlyUsedSuccessfulEntriesStayAvailable() {
@@ -274,6 +274,27 @@ public class AiDramaRunnerTest {
         assertEquals(501, bounded.next()); assertFalse(bounded.more());
         bounded.accept(List.of("501"), 9999, Map.of("source\0extra", "ignored"));
         assertEquals(501, bounded.next()); assertTrue(bounded.items().isEmpty());
+    }
+
+    @Test public void onlyTheSourcesOwnEndSaysThatThisWasAll() {
+        // has_more all along, and every row dropped for another topic: the app stops, and the fourth page may have some.
+        var given = new AiDramaRunner.Pages<String>();
+        for (int page = 1; page <= 3; page++) {
+            assertTrue(given.more());
+            given.accept(List.of(), 9999, Map.of());
+        }
+        assertFalse(given.more()); assertFalse(given.ended());
+        var last = new AiDramaRunner.Pages<String>();
+        last.accept(List.of(), 9999, Map.of()); assertFalse(last.ended());
+        last.accept(List.of(), 2, Map.of()); assertTrue(last.ended()); assertFalse(last.more());
+        // 未获取到筛选结果.
+        var none = new AiDramaRunner.Pages<String>();
+        none.accept(List.of(), 0, Map.of()); assertFalse(none.ended());
+        none.end(); assertTrue(none.ended()); assertFalse(none.more());
+        none.reset(); assertFalse(none.ended()); assertTrue(none.more());
+        var bounded = new AiDramaRunner.Pages<String>();
+        for (int page = 1; page <= 500; page++) bounded.accept(List.of(Integer.toString(page)), 9999, Map.of());
+        assertFalse(bounded.more()); assertFalse(bounded.ended());
     }
 
     @Test public void speculativeFirstPageIsAllowedOnlyForEmptyOrDefaultSavedState() {

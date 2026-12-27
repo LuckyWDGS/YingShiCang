@@ -1,6 +1,7 @@
 package com.fongmi.android.tv.ui.adapter;
 
 import android.view.LayoutInflater;
+import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
@@ -21,6 +22,7 @@ public class FlagAdapter extends RecyclerView.Adapter<FlagAdapter.ViewHolder> {
     private final List<Flag> mItems;
     private Set<String> scanned = Set.of();
     private int nextFocusDown;
+    private int nextFocusUp;
 
     public FlagAdapter(OnClickListener listener) {
         mListener = listener;
@@ -58,6 +60,11 @@ public class FlagAdapter extends RecyclerView.Adapter<FlagAdapter.ViewHolder> {
         return DriveLogins.onlyDrive(mItems);
     }
 
+    /** Drawn with the next setNextFocusDown. */
+    public void setNextFocusUp(int nextFocusUp) {
+        this.nextFocusUp = nextFocusUp;
+    }
+
     public void setNextFocusDown(int nextFocusDown) {
         this.nextFocusDown = nextFocusDown;
         notifyDataSetChanged();
@@ -80,6 +87,8 @@ public class FlagAdapter extends RecyclerView.Adapter<FlagAdapter.ViewHolder> {
         holder.binding.text.setText(DriveLogins.marked(scanned, item.getFlag()) ? item.getShow() + " ✓" : item.getShow());
         holder.binding.text.setSelected(item.isSelected());
         holder.binding.text.setNextFocusDownId(nextFocusDown);
+        // The row of seasons, when there is one: the preview is so much larger that the search by place went past it.
+        holder.binding.text.setNextFocusUpId(nextFocusUp == R.id.season ? nextFocusUp : View.NO_ID);
         holder.binding.getRoot().setOnClickListener(v -> mListener.onItemClick(item));
     }
 

@@ -26,6 +26,22 @@ public class DriveLoginsTest {
         return flags;
     }
 
+    /** As if the source were of the package whose logins the app sees. */
+    private static void refused(String line, Throwable error) {
+        DriveLogins.failed(line, error, plugin(), List.of());
+    }
+
+    private static com.fongmi.android.tv.bean.Site plugin() {
+        com.fongmi.android.tv.bean.Site site = new com.fongmi.android.tv.bean.Site();
+        site.setApi("csp_WoGGGuard");
+        return site;
+    }
+
+    private static boolean expired(Throwable error) {
+        DriveLogins.LoginNeeded login = DriveLogins.loginNeeded("夸克1", error);
+        return login != null && !login.missing();
+    }
+
     private static List<String> names(List<Flag> flags) {
         return flags.stream().map(Flag::getFlag).toList();
     }
@@ -53,6 +69,7 @@ public class DriveLoginsTest {
         return new DriveLogins.Store() {
             @Override public String pref(String key) { return prefs.getOrDefault(key, ""); }
             @Override public long file(String name) { return files.getOrDefault(name, 0L); }
+            @Override public String content(String name) { return prefs.getOrDefault(name, ""); }
         };
     }
 
@@ -81,7 +98,7 @@ public class DriveLoginsTest {
             DriveLogins.LoginNeeded login = DriveLogins.loginNeeded("嘟嘟无限2", new java.io.IOException("Source response unavailable", new Exception(said)));
             assertEquals(said, "baidu", login.family());
             assertEquals(said, true, login.missing());
-            org.junit.Assert.assertFalse(said, DriveLogins.authenticationFailure(new Exception(said)));
+            org.junit.Assert.assertFalse(said, expired(new Exception(said)));
         }
         assertEquals("夸克网盘还没有登录\n源提示：未扫码登录无法观看", DriveLogins.loginText(List.of(DriveLogins.loginNeeded("夸父原1", new Exception("未扫码登录无法观看")))));
         assertEquals("uc", DriveLogins.loginNeeded("优汐智1", new Exception("未扫码登录无法观看")).family());
@@ -128,11 +145,11 @@ public class DriveLoginsTest {
     }
 
     @Test public void ordinaryFailuresAreNotExpiredLogins() {
-        org.junit.Assert.assertFalse(DriveLogins.authenticationFailure(new java.net.SocketTimeoutException("timeout")));
-        org.junit.Assert.assertFalse(DriveLogins.authenticationFailure(new java.io.IOException("HTTP 403")));
-        org.junit.Assert.assertFalse(DriveLogins.authenticationFailure(new Exception("分享已失效")));
-        org.junit.Assert.assertFalse(DriveLogins.authenticationFailure(new java.util.concurrent.CancellationException("请重新扫码")));
-        org.junit.Assert.assertTrue(DriveLogins.authenticationFailure(new Exception("provider", new Exception("登录已过期，请重新扫码"))));
+        org.junit.Assert.assertFalse(expired(new java.net.SocketTimeoutException("timeout")));
+        org.junit.Assert.assertFalse(expired(new java.io.IOException("HTTP 403")));
+        org.junit.Assert.assertFalse(expired(new Exception("分享已失效")));
+        org.junit.Assert.assertFalse(expired(new java.util.concurrent.CancellationException("请重新扫码")));
+        org.junit.Assert.assertTrue(expired(new Exception("provider", new Exception("登录已过期，请重新扫码"))));
     }
 
     @Test public void aRefusalForWantOfALoginNamesTheDriveInTheSourcesWords() {
@@ -151,19 +168,19 @@ public class DriveLoginsTest {
         org.junit.Assert.assertNull(DriveLogins.loginNeeded("夸克1", new Exception("分享已失效")));
         org.junit.Assert.assertNull(DriveLogins.loginNeeded("夸克1", new java.util.concurrent.CancellationException("请先登录")));
         // Never logged in is not an expired login of a scanned drive.
-        org.junit.Assert.assertFalse(DriveLogins.authenticationFailure(new Exception("还没有配置夸克 Cookie，请先去配置中心登录夸克")));
+        org.junit.Assert.assertFalse(expired(new Exception("还没有配置夸克 Cookie，请先去配置中心登录夸克")));
     }
 
     @Test public void aRefusedDriveLosesItsMarkUntilALineOfItPlays() {
         java.util.Set<String> scanned = java.util.Set.of("quark", "baidu");
         DriveLogins.setScanned(family -> false);
         org.junit.Assert.assertTrue(DriveLogins.marked(scanned, "夸克1"));
-        DriveLogins.failed("夸克1", new Exception("还没有配置夸克 Cookie，请先去配置中心登录夸克"));
+        refused("夸克1", new Exception("还没有配置夸克 Cookie，请先去配置中心登录夸克"));
         org.junit.Assert.assertFalse(DriveLogins.marked(scanned, "夸克2"));
         org.junit.Assert.assertTrue(DriveLogins.marked(scanned, "百度1"));
-        DriveLogins.failed("夸克1", new java.io.IOException("timeout"));
+        refused("夸克1", new java.io.IOException("timeout"));
         org.junit.Assert.assertFalse(DriveLogins.marked(scanned, "夸克2"));
-        DriveLogins.played("夸克2", true);
+        DriveLogins.played("夸克2", true, plugin(), List.of());
         org.junit.Assert.assertTrue(DriveLogins.marked(scanned, "夸克1"));
         org.junit.Assert.assertFalse(DriveLogins.marked(scanned, "线路一"));
         DriveLogins.setScanned(null);
@@ -186,11 +203,11 @@ public class DriveLoginsTest {
     @Test public void theOnlyLinesMarkGoesAndComesAsItsChipsWould() {
         // Refused and playing again are told while nothing counts as scanned: the tally of failures is not kept then.
         DriveLogins.setScanned(NONE);
-        DriveLogins.failed("夸父原1", new Exception("还没有配置夸克 Cookie，请先去配置中心登录夸克"));
+        refused("夸父原1", new Exception("还没有配置夸克 Cookie，请先去配置中心登录夸克"));
         DriveLogins.setScanned(Set.of("quark")::contains);
         assertEquals("夸克", DriveLogins.onlyDrive(lines("夸父原1")));
         DriveLogins.setScanned(NONE);
-        DriveLogins.played("夸父原1", true);
+        DriveLogins.played("夸父原1", true, plugin(), List.of());
         DriveLogins.setScanned(Set.of("quark")::contains);
         assertEquals("夸克✓", DriveLogins.onlyDrive(lines("夸父原1")));
         DriveLogins.setScanned(null);
@@ -198,6 +215,11 @@ public class DriveLoginsTest {
 
     @Test public void theSourcesWordsLoseTagsAndAddresses() {
         assertEquals("请先登录 …", DriveLogins.readable("[quark] (auth)\n请先登录   https://example.com/login?x=1"));
+        Throwable script = new Exception("登录已过期，请先登录\n    at play (http://127.0.0.1/a.js:12)\n");
+        Throwable wrapped = new java.util.concurrent.ExecutionException(script);
+        assertEquals("a script's own words, without the class they were thrown in", "登录已过期，请先登录", DriveLogins.loginNeeded("夸克1", wrapped).said());
+        for (String said : List.of("Error: 登录已过期，请先登录", "UnhandledPromiseRejectionException: 登录已过期，请先登录\n    at play (a.js:1)", "Uncaught TypeError: 登录已过期，请先登录", "java.lang.Exception: Error: 登录已过期，请先登录"))
+            assertEquals(said, "登录已过期，请先登录", DriveLogins.loginNeeded("夸克1", new java.util.concurrent.ExecutionException(new Exception(said))).said());
         assertEquals(61, DriveLogins.readable("请先登录" + "啊".repeat(80)).length());
     }
 
@@ -222,13 +244,68 @@ public class DriveLoginsTest {
     @Test
     public void theRefusalComesInPartsForAScreenThatLaysThemOut() {
         DriveLogins.LoginNeeded quark = DriveLogins.loginNeeded("夸父原1", new Exception("未扫码登录无法观看"));
-        DriveLogins.Notice notice = DriveLogins.loginNotice(List.of(quark), true, "已停在你选的线路，可重试或改选其他线路");
+        DriveLogins.Notice notice = DriveLogins.loginNotice(List.of(quark), LoginWay.SETTINGS, "已停在你选的线路，可重试或改选其他线路");
         assertEquals("夸克网盘还没有登录", notice.headline());
         assertEquals("源提示：未扫码登录无法观看", notice.said());
-        assertEquals(true, notice.settings());
+        assertEquals("设置 › 片源 › 网盘登录", notice.way().path());
+        assertEquals("已停在你选的线路，可重试或改选其他线路", notice.notes());
         // A screen with one text shows the same lines as before the parts were split.
         assertEquals("夸克网盘还没有登录\n源提示：未扫码登录无法观看\n可到 设置 › 片源 › 网盘登录 扫码\n已停在你选的线路，可重试或改选其他线路", notice.text());
-        assertEquals("夸克网盘还没有登录\n源提示：未扫码登录无法观看", DriveLogins.loginNotice(List.of(quark), false, "").text());
-        assertEquals("", DriveLogins.loginNotice(List.of(), true, "").headline());
+        assertEquals("夸克网盘还没有登录\n源提示：未扫码登录无法观看", DriveLogins.loginNotice(List.of(quark), LoginWay.NONE, "").text());
+        assertEquals("", DriveLogins.loginNotice(List.of(), LoginWay.SETTINGS, "").headline());
+        // No place to name: a sentence, above the note.
+        notice = DriveLogins.loginNotice(List.of(quark), LoginWay.NOWHERE, "已停在你选的线路");
+        assertEquals("当前配置里没找到登录的地方，请换线路或片源\n已停在你选的线路", notice.notes());
+        assertEquals("夸克网盘还没有登录\n源提示：未扫码登录无法观看\n当前配置里没找到登录的地方，请换线路或片源\n已停在你选的线路", notice.text());
+    }
+
+    /** The words of csp_WoGGGuard and the others of its package, 44 times on 7 devices: the screen said 暂时无法连接. */
+    @Test
+    public void aDriveWithoutRoomIsSaidSoAndIsNoWantOfALogin() {
+        Exception quark = new java.io.IOException("Source response unavailable", new Exception("夸克盘容量不足,请购买会员扩容或清理空间"));
+        assertEquals("夸克网盘容量不足", DriveLogins.full("线路一", quark));
+        org.junit.Assert.assertNull(DriveLogins.loginNeeded("夸父原1", quark));
+        assertEquals("UC 网盘容量不足", DriveLogins.full("优汐1", new Exception("UC盘容量不足,请购买会员扩容或清理空间")));
+        org.junit.Assert.assertNull(DriveLogins.full("夸父原1", new Exception("分享已失效")));
+        org.junit.Assert.assertNull(DriveLogins.full("夸父原1", null));
+    }
+
+    @Test
+    public void onlyADriveWhoseStoredLoginIsAnotherOneCountsAsLoggedInAnew() {
+        DriveLogins.setScanned(Set.of("quark", "baidu", "ali")::contains);
+        DriveLogins.Stored before = DriveLogins.stored(store(java.util.Map.of("quark_ck", "old", "uc_ck", "x", "mybd_cookie", "b"), java.util.Map.of()));
+        assertEquals(List.of(), DriveLogins.changed(before, DriveLogins.stored(store(java.util.Map.of("quark_ck", "old", "uc_ck", "x", "mybd_cookie", "b"), java.util.Map.of()))));
+        // UC was logged out of meanwhile: changed, and no login.
+        assertEquals(List.of("quark"), DriveLogins.changed(before, DriveLogins.stored(store(java.util.Map.of("quark_ck", "new", "mybd_cookie", "b"), java.util.Map.of()))));
+        assertEquals(List.of("ali"), DriveLogins.changed(before, DriveLogins.stored(store(java.util.Map.of("quark_ck", "old", "uc_ck", "x", "mybd_cookie", "b", "ali_user", "a"), java.util.Map.of()))));
+        DriveLogins.setScanned(null);
+    }
+
+    /** The outer words say where to go, the ones inside only that nobody is logged in. */
+    @Test
+    public void theWordsThatSayWhereToLogInGoBefore() {
+        DriveLogins.LoginNeeded login = DriveLogins.loginNeeded("夸克1", new Exception("还没有配置夸克 Cookie，请先去配置中心登录夸克", new Exception("账号未登录")));
+        assertEquals("还没有配置夸克 Cookie，请先去配置中心登录夸克", login.said());
+        assertEquals(DriveLogins.Asks.CENTER, login.asks());
+    }
+
+    /** 夸克 refused by a source Settings has the login of, then 百度 by one that has none anywhere. */
+    @Test
+    public void thePlaceToldIsOneOfTheDrivesNamed() {
+        DriveLogins.LoginNeeded quark = DriveLogins.loginNeeded("夸父1", new Exception("未扫码登录无法观看"));
+        DriveLogins.LoginNeeded baidu = DriveLogins.loginNeeded("百度1", new Exception("请先登录"));
+        DriveLogins.LoginNeeded other = DriveLogins.loginNeeded("115原画", new Exception("未扫码登录无法观看"));
+        java.util.Map<String, LoginWay> ways = new java.util.HashMap<>(java.util.Map.of("quark", LoginWay.SETTINGS, "baidu", LoginWay.NOWHERE, "115", LoginWay.NONE));
+        assertEquals("可到 设置 › 片源 › 网盘登录 扫码", DriveLogins.loginWay(List.of(quark), ways).text());
+        assertEquals("可到 设置 › 片源 › 网盘登录 扫码登录夸克网盘", DriveLogins.loginWay(List.of(quark, baidu), ways).text());
+        assertEquals("可到 设置 › 片源 › 网盘登录 扫码登录夸克网盘", DriveLogins.loginWay(List.of(quark, other), ways).text());
+        assertEquals("the last one's own place goes before, and says whose it is", "可到 设置 › 片源 › 网盘登录 扫码登录夸克网盘", DriveLogins.loginWay(List.of(baidu, quark), ways).text());
+        ways.put("baidu", LoginWay.SETTINGS);
+        assertEquals("the place of both", "可到 设置 › 片源 › 网盘登录 扫码", DriveLogins.loginWay(List.of(baidu, quark), ways).text());
+        ways.put("baidu", LoginWay.NOWHERE);
+        assertEquals("当前配置里没找到登录的地方，请换线路或片源", DriveLogins.loginWay(List.of(baidu), ways).text());
+        ways.put("baidu", LoginWay.OWN_CENTER);
+        assertEquals("请在这个片源自己的配置中心登录", DriveLogins.loginWay(List.of(quark, baidu), ways).text());
+        assertEquals("", DriveLogins.loginWay(List.of(), ways).text());
     }
 }

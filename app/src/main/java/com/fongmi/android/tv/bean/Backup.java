@@ -51,14 +51,19 @@ public class Backup {
         }
     }
 
+    /** All or nothing: cut off half-way, the tables had been cleared and what was there before was gone. */
     public void restore() {
+        AppDatabase.get().runInTransaction(this::restoreTables);
+        for (Map.Entry<String, ?> entry : getPrefers().entrySet()) Prefers.put(entry.getKey(), entry.getValue());
+    }
+
+    private void restoreTables() {
         AppDatabase.get().clearAllTables();
         AppDatabase.get().getSiteDao().insertOrUpdate(getSite());
         AppDatabase.get().getLiveDao().insertOrUpdate(getLive());
         AppDatabase.get().getKeepDao().insertOrUpdate(getKeep());
         AppDatabase.get().getConfigDao().insertOrUpdate(getConfig());
         AppDatabase.get().getHistoryDao().insertOrUpdate(getHistory());
-        for (Map.Entry<String, ?> entry : getPrefers().entrySet()) Prefers.put(entry.getKey(), entry.getValue());
     }
 
     public List<Site> getSite() {

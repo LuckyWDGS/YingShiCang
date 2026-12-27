@@ -59,6 +59,10 @@ public class ExoUtil {
         return null;
     }
 
+    public static boolean isAddressRefused(PlaybackException error) {
+        return RefusedAddressPolicy.isRefusal(error);
+    }
+
     static LoadControl buildLoadControl(int maxPreloadBufferBytes) {
         int buffer = PlayerSetting.getBuffer();
         return new DefaultLoadControl.Builder().setBufferDurationsMs(DefaultLoadControl.DEFAULT_MIN_BUFFER_MS * buffer, DefaultLoadControl.DEFAULT_MAX_BUFFER_MS * buffer, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS).setPlayerTargetBufferBytes(PlayerId.PRELOAD.name, maxPreloadBufferBytes).build();
@@ -87,18 +91,9 @@ public class ExoUtil {
     }
 
     static void setDecodePreferences(DecodeTrackSelector trackSelector, int decode) {
-        int audioDecode = isAudioSoftwareDecode(decode) ? PlayerEngine.SOFT : PlayerEngine.HARD;
-        int videoDecode = isVideoSoftwareDecode(decode) ? PlayerEngine.SOFT : PlayerEngine.HARD;
-        trackSelector.setRendererDecodePreferences(audioDecode, videoDecode);
-        if (trackSelector instanceof HardwareFirstTrackSelector selector) selector.setHardwareVideo(videoDecode == PlayerEngine.HARD);
-    }
-
-    private static boolean isAudioSoftwareDecode(int decode) {
-        return decode == PlayerEngine.SOFT && DecodeSetting.isAudioPrefer();
-    }
-
-    private static boolean isVideoSoftwareDecode(int decode) {
-        return decode == PlayerEngine.SOFT && DecodeSetting.isVideoPrefer();
+        // The button and 视频软解 are of the picture alone (DecodeChoice); the sound goes by its own setting.
+        if (trackSelector instanceof HardwareFirstTrackSelector selector) selector.setHardwareVideo(decode == PlayerEngine.HARD);
+        trackSelector.setRendererDecodePreferences(DecodeSetting.isAudioPrefer() ? PlayerEngine.SOFT : PlayerEngine.HARD, decode);
     }
 
     static RenderersFactory buildRenderersFactory() {

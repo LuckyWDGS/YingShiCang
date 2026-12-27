@@ -10,14 +10,15 @@ import androidx.fragment.app.FragmentTransaction;
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.bean.Cache;
 import com.fongmi.android.tv.bean.Class;
 import com.fongmi.android.tv.bean.Filter;
 import com.fongmi.android.tv.databinding.FragmentFolderBinding;
 import com.fongmi.android.tv.ui.activity.VodActivity;
 import com.fongmi.android.tv.ui.base.BaseFragment;
+import com.fongmi.android.tv.ui.source.SourcePage;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Optional;
 
 public class FolderFragment extends BaseFragment {
@@ -25,9 +26,11 @@ public class FolderFragment extends BaseFragment {
     private FragmentFolderBinding mBinding;
     private Class mType;
 
-    public static FolderFragment newInstance(String key, Class type) {
+    /** With {@code home} the list is the source's first cards, which come with its tabs, instead of a category. */
+    public static FolderFragment newInstance(String key, Class type, boolean home) {
         Bundle args = new Bundle();
         args.putString("key", key);
+        args.putBoolean("home", home);
         args.putParcelable("type", type);
         FolderFragment fragment = new FolderFragment();
         fragment.setArguments(args);
@@ -40,6 +43,10 @@ public class FolderFragment extends BaseFragment {
 
     public Class getType() {
         return getArguments().getParcelable("type");
+    }
+
+    private boolean isHome() {
+        return getArguments().getBoolean("home");
     }
 
     private TypeFragment getChild() {
@@ -58,23 +65,28 @@ public class FolderFragment extends BaseFragment {
     @Override
     protected void initView() {
         mType = getType();
-        getChildFragmentManager().beginTransaction().replace(R.id.container, TypeFragment.newInstance(getKey(), mType.getTypeId(), mType.getStyle(), getExtend(), mType.isFolder())).commit();
+        getChildFragmentManager().beginTransaction().replace(R.id.container, TypeFragment.newInstance(getKey(), mType.getTypeId(), mType.getStyle(), getExtend(), mType.isFolder(), isHome() ? TypeFragment.HOME : TypeFragment.CATEGORY)).commitAllowingStateLoss();
     }
 
     private HashMap<String, String> getExtend() {
         HashMap<String, String> extend = new HashMap<>();
-        for (Filter filter : Cache.get(mType)) if (filter.getInit() != null) extend.put(filter.getKey(), filter.getInit());
+        for (Filter filter : SourcePage.filters(mType)) if (filter.getInit() != null) extend.put(filter.getKey(), filter.getInit());
         return extend;
     }
 
     public void openFolder(String typeId, HashMap<String, String> extend) {
-        TypeFragment next = TypeFragment.newInstance(getKey(), typeId, mType.getStyle(), extend, mType.isFolder());
+        TypeFragment next = TypeFragment.newInstance(getKey(), typeId, mType.getStyle(), extend, mType.isFolder(), TypeFragment.FOLDER);
         FragmentTransaction ft = getChildFragmentManager().beginTransaction();
         Optional.ofNullable(getParent()).ifPresent(VodActivity::closeFilter);
         Optional.ofNullable(getChild()).ifPresent(ft::hide);
         ft.add(R.id.container, next);
         ft.addToBackStack(null);
         ft.commit();
+    }
+
+    /** Whether the list in front has filters to show; not while it is still being made. */
+    public boolean hasFilter() {
+        return Optional.ofNullable(getChild()).map(TypeFragment::hasFilter).orElse(false);
     }
 
     public void toggleFilter(boolean visible) {
@@ -85,8 +97,36 @@ public class FolderFragment extends BaseFragment {
         Optional.ofNullable(getChild()).ifPresent(TypeFragment::onRefresh);
     }
 
+    /** The list in front and those below the folders opened from it. */
+    private List<TypeFragment> getLists() {
+        return getChildFragmentManager().getFragments().stream().filter(TypeFragment.class::isInstance).map(TypeFragment.class::cast).toList();
+    }
+
+    /** The source's first cards as VodActivity has them now. */
+    public void showHomeCards() {
+        getLists().forEach(TypeFragment::showHomeCards);
+    }
+
+    /** The category's filters as VodActivity has them now. */
+    public void updateFilters() {
+        getLists().forEach(TypeFragment::updateFilters);
+        if (mType != null && mType.getFilter() && !hasFilter()) mType.setFilter(false);
+    }
+
+    public void suspend() {
+        getLists().forEach(TypeFragment::suspend);
+    }
+
+    public void resume() {
+        getLists().forEach(TypeFragment::resume);
+    }
+
+    public boolean moveToTop() {
+        return isAdded() && Optional.ofNullable(getChild()).map(TypeFragment::moveToTop).orElse(false);
+    }
+
     public boolean canBack() {
-        return getChildFragmentManager().getBackStackEntryCount() > 0;
+        return isAdded() && getChildFragmentManager().getBackStackEntryCount() > 0;
     }
 
     public void goBack() {

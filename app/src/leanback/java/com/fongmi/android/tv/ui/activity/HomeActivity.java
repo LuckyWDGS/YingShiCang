@@ -28,11 +28,9 @@ import com.fongmi.android.tv.maintenance.UpdateNotice;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.api.config.WallConfig;
-import com.fongmi.android.tv.bean.Cache;
 import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Func;
 import com.fongmi.android.tv.bean.History;
-import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.databinding.ActivityHomeBinding;
@@ -99,7 +97,6 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
     private ArrayObjectAdapter mAdapter;
     private HistoryPresenter mPresenter;
     private SiteViewModel mViewModel;
-    private Result mResult;
     private Clock mClock;
     private HomeWeather mWeather;
     private com.fongmi.android.tv.ui.custom.HomeDiscovery discovery;
@@ -140,7 +137,6 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
 
     @Override
     protected void initView(Bundle savedInstanceState) {
-        mResult = Result.empty();
         mClock = Clock.create(mBinding.clock).format("yyyy年M月d日 HH:mm");
         mWeather = new HomeWeather(this, mBinding.weather, mBinding.weatherInfo, mBinding.weatherIcon);
         mBinding.progressLayout.showProgress();
@@ -221,10 +217,6 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
 
     private void setViewModel() {
         mViewModel = new ViewModelProvider(this).get(SiteViewModel.class);
-        mViewModel.getResult().observe(this, result -> {
-            mResult = result;
-            Cache.clear().put(result);
-        });
     }
 
     private static boolean isCard(Object item) {
@@ -330,8 +322,8 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         mInitialFocus = false;
     }
 
+    /** Starts the home source and its plugin; Home shows none of the answer, the source's own page asks for itself (VodActivity). */
     private void getVideo() {
-        mResult = Result.empty();
         mViewModel.homeContent();
     }
 
@@ -411,6 +403,11 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
     private void announceUpdate() {
         String version = UpdateNotice.available();
         if (!mResumed || version.isEmpty() || isFinishing() || isDestroyed()) return;
+        // Said once and never again, so not in the place of another line, such as why a title did not open.
+        if (Notify.isShowing()) {
+            mBinding.actions.postDelayed(mAnnounceUpdate, 3000);
+            return;
+        }
         if (UpdateNotice.announce(version)) Notify.show(getString(R.string.update_found_notice, version));
     }
 
@@ -436,6 +433,7 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         boolean showingHistory = mAdapter.size() > 0 && Integer.valueOf(R.string.home_history).equals(mAdapter.get(0));
         if (!showingHistory) mAdapter.clear();
         List<History> items = History.get();
+        mPresenter.setWatched(FollowChecker.watched(items));
         List<Object> rows = new ArrayList<>(items.size() + 1);
         rows.add(R.string.home_history);
         rows.addAll(items);
@@ -446,21 +444,21 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         if (mResumed && focusedKey != null) restoreHistoryFocus(focusedKey);
     }
 
-    // Titles last drawn with 有更新. The mark is not part of a history row, so a card whose row did not
+    // The marks the titles were last drawn with (有更新, 新出第2季). They are not part of a history row, so a card whose row did not
     // change kept its old label until the page was opened again (a follow round ending, or the title
     // being opened, while history is on screen).
-    private final java.util.Set<String> mUpdatedShown = new java.util.HashSet<>();
+    private final java.util.Map<String, String> mUpdatedShown = new java.util.HashMap<>();
 
     private void redrawUpdated() {
-        java.util.Set<String> now = new java.util.HashSet<>();
+        java.util.Map<String, String> now = new java.util.HashMap<>();
         for (int i = 0; i < mAdapter.size(); i++) {
             if (!(mAdapter.get(i) instanceof History item)) continue;
-            boolean updated = FollowChecker.updated(item.getKey());
-            if (updated) now.add(item.getKey());
-            if (updated != mUpdatedShown.contains(item.getKey())) mAdapter.notifyArrayItemRangeChanged(i, 1);
+            String mark = mPresenter.getMark(item);
+            now.put(item.getKey(), mark);
+            if (!mark.equals(mUpdatedShown.getOrDefault(item.getKey(), ""))) mAdapter.notifyArrayItemRangeChanged(i, 1);
         }
         mUpdatedShown.clear();
-        mUpdatedShown.addAll(now);
+        mUpdatedShown.putAll(now);
     }
 
     private String getFocusedHistoryKey() {
@@ -528,8 +526,28 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         mAdapter.notifyArrayItemRangeChanged(0, mAdapter.size());
     }
 
-    private void clearHistory() {
-        History.clear(VodConfig.getCid());
+    /** A second long press used to clear everything at once, where one held a little too long was enough. */
+    private void askClearHistory() {
+        // That of the cards on screen: a configuration that is just being loaded is not it.
+        int cid = mAdapter.size() > 1 && mAdapter.get(1) instanceof History item ? item.getCid() : VodConfig.getCid();
+        long revision = VodConfig.getDiscoveryRevision();
+        android.widget.Button cancel = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("清空全部观看历史？")
+                .setMessage("当前配置的观看记录和进度都会删除，不能撤回。只删一部的话，选中它按确认键。")
+                .setNegativeButton("取消", null).setPositiveButton("清空", (d, w) -> clearHistory(cid, revision))
+                .show().getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
+        // Opened by a finger's long press, the remote's next key has to find it (as in RestoreDialog).
+        cancel.setFocusableInTouchMode(true);
+        cancel.requestFocus();
+    }
+
+    private void clearHistory(int cid, long revision) {
+        // Another configuration since the question, or this one again with what a phone sent along: not what was asked about.
+        if (cid != VodConfig.getCid() || revision != VodConfig.getDiscoveryRevision()) {
+            if (mPresenter.isDelete()) setHistoryDelete(false);
+            getHistory();
+            return;
+        }
+        History.clear(cid);
         mPresenter.setDelete(false);
         mAdapter.removeItems(1, mAdapter.size() - 1);
         if (discovery != null) discovery.focusCurrentTab();
@@ -558,6 +576,8 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
                 if (discovery != null) discovery.configChanged();
                 break;
             case VOD:
+                // Also when another load came in the place of the one at the start, whose callback says nothing then.
+                showContent();
                 RefreshEvent.history();
                 RefreshEvent.home();
                 setLogo();
@@ -608,7 +628,7 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         if (VodConfig.get().getConfig().equals(event.config())) {
             VideoActivity.cast(this, event.history());
         } else {
-            VodConfig.load(event.config(), getCallback(event));
+            com.fongmi.android.tv.source.SourceManager.open(event.config(), getCallback(event));
         }
     }
 
@@ -629,7 +649,6 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
     @Override
     public void onItemClick(Func item) {
         if (item.getResId() == R.string.home_recent) { if (discovery != null) discovery.history(); }
-        else if (item.getResId() == R.string.home_vod) VodActivity.start(this, mResult);
         else if (item.getResId() == R.string.home_live) LiveActivity.start(this);
         else if (item.getResId() == R.string.home_keep) KeepActivity.start(this);
         else if (item.getResId() == R.string.home_push) PushActivity.start(this);
@@ -679,6 +698,11 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
     public void onItemDelete(History item) {
         int position = mAdapter.indexOf(item);
         mAdapter.remove(item.delete());
+        // With the second season gone from the history, the card of the first has to say that there is one.
+        List<History> left = new ArrayList<>();
+        for (int i = 0; i < mAdapter.size(); i++) if (mAdapter.get(i) instanceof History other) left.add(other);
+        mPresenter.setWatched(FollowChecker.watched(left));
+        redrawUpdated();
         if (mAdapter.size() > 1) {
             // The card that had focus is gone: the one taking its place gets it.
             if (mAdapter.get(Math.min(position, mAdapter.size() - 1)) instanceof History next) restoreHistoryFocus(next.getKey());
@@ -690,14 +714,14 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
 
     @Override
     public boolean onLongClick() {
-        if (mPresenter.isDelete()) clearHistory();
+        if (mPresenter.isDelete()) askClearHistory();
         else setHistoryDelete(true);
         return true;
     }
 
     @Override
     public void showDialog() {
-        SiteDialog.create().show(this);
+        SiteDialog.create().choose().show(this);
     }
 
     @Override

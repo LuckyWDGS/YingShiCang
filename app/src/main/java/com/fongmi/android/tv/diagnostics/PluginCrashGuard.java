@@ -60,7 +60,7 @@ public final class PluginCrashGuard {
         return false;
     }
 
-    private static boolean isPluginClass(String name) {
+    static boolean isPluginClass(String name) {
         for (String prefix : SYSTEM_PREFIXES) if (name.startsWith(prefix)) return false;
         // Reflection proxies have no loadable name either.
         if (name.startsWith("$Proxy") || name.contains(".$Proxy")) return false;

@@ -122,6 +122,7 @@ public final class DiagnosticsRunner {
         start(job, abort, () -> sampled(sample.call()));
     }
 
+    /** 上传日志: the log, the device facts and the address of the configuration in use (UploadAddress). */
     public void upload(Context context) {
         List<LogUploader.Receiver> receivers = LogUploader.receivers();
         if (receivers.isEmpty()) {
@@ -129,7 +130,7 @@ public final class DiagnosticsRunner {
             return;
         }
         Context app = context.getApplicationContext();
-        upload(uploader -> uploader.upload(DiagnosticLog.store(), receivers, DeviceReport.encode(app), DeviceId.get(app), "manual"));
+        upload(uploader -> uploader.upload(DiagnosticLog.store(), receivers, DeviceReport.encode(app), DeviceId.get(app), "manual", UploadAddress.inUse()));
     }
 
     void upload(Sender sender) {
@@ -209,9 +210,10 @@ public final class DiagnosticsRunner {
 
     private static State uploaded(LogUploader.Sent sent) {
         if (sent.nothing()) return new State(Step.NOTHING, "没有新日志", "没有新的日志要上传。");
+        String more = sent.note().isEmpty() ? "" : "\n" + sent.note();
         return new State(Step.DONE, "已上传", sent.cleared()
-                ? "已上传，本机这批日志已清理。\n反馈问题时，把下面的设备 ID 告诉我们，就能找到这份日志。"
-                : "已上传。本机这批日志没删掉，下次上传会再传一遍，不影响使用。", sent.reportId());
+                ? "已上传，本机这批日志已清理。" + more + "\n反馈问题时，把下面的设备 ID 告诉我们，就能找到这份日志。"
+                : "已上传。本机这批日志没删掉，下次上传会再传一遍，不影响使用。" + more, sent.reportId());
     }
 
     private static State failed(Job job, Throwable error) {

@@ -106,6 +106,9 @@ public final class StartupGuard {
     private static State state = new State();
     private static File file;
     private static int generation;
+    // Each load's own entry on the crash trail. A load that is replaced ends on its own thread after the new one began
+    // (BaseConfig.load), and must not take the new one's entry with it.
+    private static final ThreadLocal<Long> TRAIL = new ThreadLocal<>();
 
     private StartupGuard() {
     }
@@ -166,6 +169,16 @@ public final class StartupGuard {
         generation++;
         state.loading(automatic);
         store();
+        // On the crash trail too: a load that ends the process before any plugin call left no last_run (below
+        // Android 11), and nothing said that it was the load. A catalog's line takes over from its catalog.
+        leaveTrail();
+        TRAIL.set(CrashTrail.begin("config.load"));
+    }
+
+    private static void leaveTrail() {
+        Long entry = TRAIL.get();
+        if (entry != null) CrashTrail.end(entry);
+        TRAIL.remove();
     }
 
     /** The load failed in the ordinary way: nothing to hold against the configuration. */
@@ -173,10 +186,12 @@ public final class StartupGuard {
         generation++;
         state.disarm();
         store();
+        leaveTrail();
     }
 
     /** The load finished; still being here in 15s clears the count. */
     public static synchronized void loaded() {
+        leaveTrail();
         int expected = generation;
         App.post(() -> stable(expected), STABLE_MS);
     }

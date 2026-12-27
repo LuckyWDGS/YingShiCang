@@ -37,7 +37,7 @@
     <string name="setting_home_lines">配置线路</string>
     <string name="setting_home_lines_hint">切换、添加或删除配置。配置决定有哪些片源可以看。</string>
     <string name="setting_home_vod_home">主页站源</string>
-    <string name="setting_home_vod_home_hint">主页显示哪个站源的内容。在主页按菜单键也能换。</string>
+    <string name="setting_home_vod_home_hint">主页左上角显示哪个站源。想看某个站源自己的分类和配置，在主页按菜单键，选中它，再选「打开站源」。</string>
     <string name="setting_home_live">直播配置</string>
     <string name="setting_home_live_hint">直播频道从哪个配置地址来。</string>
     <string name="setting_home_live_home">默认直播源</string>
@@ -47,6 +47,8 @@
     <string name="setting_home_drive_hint">按确认键打开片源插件自己的登录窗口，在那里选网盘扫码，不用边播边扫。下面的状态读自插件保存的登录，仅供参考。</string>
     <string name="setting_home_drive_hint_status">当前配置的插件没有自己的登录窗口，请在播放网盘影片时扫码。下面的状态读自插件保存的登录，仅供参考。</string>
     <string name="setting_home_drive_count">已登录 %d 个</string>
+    <string name="setting_home_drive_failing_count">%d 个可能已失效</string>
+    <string name="setting_home_drive_both_count">已登录 %1$d，可能失效 %2$d</string>
     <string name="setting_home_drive_none">未登录</string>
     <string name="setting_home_drive_scanned">已登录</string>
     <string name="setting_home_drive_failing">可能已失效</string>
@@ -88,7 +90,7 @@
     <string name="setting_home_group_render">渲染与缓冲</string>
     <string name="setting_home_group_mpv">MPV</string>
     <string name="setting_home_group_network">网络</string>
-    <string name="setting_home_video_decode_hint">硬解花屏或没有画面时打开。软解更费性能，画面可能不够流畅。</string>
+    <string name="setting_home_video_decode_hint">打开后影片一开始就用软解，适合硬解花屏或没有画面的设备。软解更费性能，画面可能不够流畅。只想改正在看的这一部，在播放时的「更多」里切换。</string>
     <string name="setting_home_audio_decode_hint">没有声音时打开。</string>
     <string name="setting_home_pass_through_hint">把杜比和 DTS 原样交给功放或电视去解码。</string>
     <string name="setting_home_aac">AAC 优先</string>
@@ -136,7 +138,7 @@
     <string name="setting_home_group_upload">日志上传</string>
     <string name="setting_home_group_probe">播放诊断</string>
     <string name="setting_home_upload">上传日志</string>
-    <string name="setting_home_upload_hint">遇到问题时上传诊断日志和设备信息（型号、系统、解码能力），不含账号、播放地址或片名。服务器确认保存后才清除这批日志。</string>
+    <string name="setting_home_upload_hint">上传诊断日志、设备信息和正在用的配置地址，方便作者测试和修复。不含账号、网盘登录、IP、播放地址和片名；带口令的、家里网络的配置地址不会发。应用崩溃等情况下会自动上传一次，内容相同。</string>
     <string name="setting_home_device_id">本机设备 ID</string>
     <string name="setting_home_log_usage">日志占用</string>
     <string name="setting_home_report">报告编号\n%s</string>

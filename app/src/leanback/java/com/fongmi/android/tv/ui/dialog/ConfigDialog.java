@@ -136,10 +136,18 @@ public class ConfigDialog extends BaseAlertDialog {
     private void onPositive(View view) {
         String name = binding.name.getText().toString().trim();
         String text = binding.text.getText().toString().trim();
+        ConfigListener listener = (ConfigListener) requireActivity();
+        if (edit && type == 0 && !text.isEmpty()) {
+            // Stored once it has loaded. A live one is stored here, and put back by loading the one before again.
+            Config moved = Config.moved(url, text, type);
+            listener.setConfig(name.isEmpty() ? moved : moved.name(name));
+            dismiss();
+            return;
+        }
         if (edit) Config.find(url, type).url(text).update();
         if (text.isEmpty()) Config.delete(url, type);
-        if (name.isEmpty()) ((ConfigListener) requireActivity()).setConfig(Config.find(text, type));
-        else ((ConfigListener) requireActivity()).setConfig(Config.find(text, name, type));
+        if (name.isEmpty()) listener.setConfig(Config.find(text, type));
+        else listener.setConfig(Config.find(text, name, type));
         dismiss();
     }
 
@@ -172,7 +180,8 @@ public class ConfigDialog extends BaseAlertDialog {
 
     private void setConfig(Uri uri) {
         if (!isAdded()) return;
-        ((ConfigListener) requireActivity()).setConfig(Config.find(UrlUtil.toLocalUrl(uri), type));
+        String file = UrlUtil.toLocalUrl(uri);
+        ((ConfigListener) requireActivity()).setConfig(edit && type == 0 ? Config.moved(url, file, type) : Config.find(file, type));
         dismiss();
     }
 }

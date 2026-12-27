@@ -7,6 +7,7 @@ import androidx.annotation.VisibleForTesting;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.bean.Flag;
+import com.fongmi.android.tv.bean.Site;
 import com.github.catvod.utils.Prefers;
 
 import java.io.File;
@@ -16,6 +17,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -55,6 +57,51 @@ public final class DriveLogins {
         String pref(String key);
 
         long file(String name);
+
+        String content(String name);
+    }
+
+    /** The stored logins at one moment. Held in memory to tell whether they were changed, and never written down. */
+    public static final class Stored {
+        private final java.util.Map<String, String> values = new java.util.HashMap<>();
+
+        private Stored(Store store) {
+            for (String family : FAMILIES) values.put(family, switch (family) {
+                case QUARK -> store.pref("quark_ck");
+                case UC -> store.pref("uc_ck");
+                case BAIDU -> store.content("mybd_cookie");
+                default -> store.content("ali_user");
+            });
+        }
+    }
+
+    /** Reads the plugin's files: off the main thread. */
+    public static Stored stored() {
+        return stored(DEVICE);
+    }
+
+    static Stored stored(Store store) {
+        return new Stored(store);
+    }
+
+    /**
+     * The drives logged in to anew since: what was held against their old login (可能已失效) is over. Until now it stayed in
+     * Settings after the scan, until a line of that drive had played. Returns whether there are any.
+     */
+    public static synchronized boolean renewed(Stored before, Stored now) {
+        List<String> families = changed(before, now);
+        for (String family : families) {
+            REFUSED.remove(family);
+            if (Prefers.getInt(failedKey(family)) != 0) Prefers.put(failedKey(family), 0);
+        }
+        return !families.isEmpty();
+    }
+
+    /** Logged in now, and not with what was stored before. */
+    static List<String> changed(Stored before, Stored now) {
+        List<String> families = new ArrayList<>();
+        for (String family : FAMILIES) if (!Objects.equals(before.values.get(family), now.values.get(family)) && scanned.test(family)) families.add(family);
+        return families;
     }
 
     private static final Store DEVICE = new Store() {
@@ -67,6 +114,12 @@ public final class DriveLogins {
         public long file(String name) {
             File file = new File(App.get().getFilesDir(), name);
             return file.isFile() ? file.length() : 0;
+        }
+
+        @Override
+        public String content(String name) {
+            File file = new File(App.get().getFilesDir(), name);
+            return file.isFile() ? com.github.catvod.utils.Path.read(file) : "";
         }
     };
 
@@ -160,18 +213,22 @@ public final class DriveLogins {
     }
 
     /** A line of a scanned-in drive got an address or failed to. */
-    public static void played(String flag, boolean ok) {
+    public static void played(String flag, boolean ok, Site site, List<Site> sites) {
         if (!ok) return;
         REFUSED.remove(family(flag));
-        record(flag, true);
+        // Played with a login of its own it does not make good the one the other package has just been refused with.
+        if (LoginWay.usesKept(site, sites)) record(flag, true);
     }
 
-    public static void failed(String flag, Throwable error) {
+    public static void failed(String flag, Throwable error, Site site, List<Site> sites) {
         LoginNeeded login = loginNeeded(flag, error);
-        if (login != null) REFUSED.add(login.family());
+        if (login == null) return;
+        REFUSED.add(login.family());
+        // Another package's own login says nothing of the one Settings shows.
+        if (!LoginWay.isKept(login, site, sites)) return;
         // The source says there is no login while one is stored: that one is no use to it.
-        if (login != null && login.missing()) refused(login.family());
-        else if (authenticationFailure(error)) record(flag, false);
+        if (login.missing()) refused(login.family());
+        else record(flag, false);
     }
 
     private static synchronized void refused(String family) {
@@ -206,10 +263,6 @@ public final class DriveLogins {
         return !drive.isEmpty() && marked(scannedAmong(flags), flag) ? drive + "✓" : drive;
     }
 
-    static boolean authenticationFailure(Throwable error) {
-        return said(error, DriveLogins::expired) != null;
-    }
-
     // A generic 401/403 or a broken share says nothing about the drive login.
     private static boolean expired(String text) {
         return text.contains("登录已过期") || text.contains("登录失效") || text.contains("登录过期")
@@ -230,6 +283,7 @@ public final class DriveLogins {
 
     private static String said(Throwable error, Predicate<String> match) {
         if (com.fongmi.android.tv.resource.ResourceHealth.isCancellation(error)) return null;
+        // The outermost one: it can say where to log in, where the one inside only says that nobody is.
         for (int depth = 0; error != null && depth < 8; depth++, error = error.getCause()) {
             String message = error.getMessage();
             if (message != null && match.test(message.toLowerCase(Locale.ROOT).replace(" ", ""))) return message;
@@ -237,8 +291,26 @@ public final class DriveLogins {
         return null;
     }
 
+    /** What the source tells the user to do: go to its 配置中心, scan the code it has shown, or only to log in. */
+    enum Asks {CENTER, SCAN, LOGIN}
+
+    private static Asks asks(String said) {
+        if (said.contains("配置中心")) return Asks.CENTER;
+        return said.contains("未扫码") || said.contains("扫码超时") || said.contains("超时扫码") ? Asks.SCAN : Asks.LOGIN;
+    }
+
     /** A line that cannot play until the user logs in to its drive, with the source's own words. */
-    public record LoginNeeded(String family, boolean missing, String said) {
+    public record LoginNeeded(String family, boolean missing, String said, Asks asks) {
+        /** Settings opens the login window of a plugin that has these four; of a line that names no drive it may be one. */
+        boolean inSettings() {
+            return needsScan(family) || "other".equals(family);
+        }
+
+        /** In short, for the line that says where the app goes on. */
+        public String reason() {
+            return drive() + (missing ? "还没有登录" : "的登录可能已失效");
+        }
+
         public String drive() {
             return switch (family) {
                 case QUARK -> "夸克网盘";
@@ -263,31 +335,53 @@ public final class DriveLogins {
         String family = family(flag);
         // The line's name need not name the drive; the source's message usually does.
         if (!needsScan(family) && needsScan(family(said))) family = family(said);
-        return new LoginNeeded(family, never != null, readable(said));
+        return new LoginNeeded(family, never != null, readable(said), asks(said.replaceAll("\\s+", "")));
     }
 
-    /** The source's sentence without its tags ([quark](auth)), addresses or line breaks. */
+    // 夸克盘容量不足,请购买会员扩容或清理空间, UC盘容量不足,… (csp_WoGGGuard and others of its package, 7 devices, 2026-12).
+    private static boolean full(String text) {
+        return text.contains("盘容量不足");
+    }
+
+    /**
+     * The drive of the user has no room left for the film the source copies there first; null for any other failure. In the
+     * source's words it was never seen: the screen said 此线路暂时无法连接, which no waiting mends.
+     */
+    public static String full(String flag, Throwable error) {
+        String said = said(error, DriveLogins::full);
+        if (said == null) return null;
+        String family = needsScan(family(said)) ? family(said) : family(flag);
+        return new LoginNeeded(family, false, "", Asks.LOGIN).drive() + "容量不足";
+    }
+
+    /** The source's sentence without its tags ([quark](auth)), addresses or line breaks, nor where in its script it was thrown. */
     static String readable(String said) {
-        String text = said.replaceAll("https?://\\S+", "…").replaceAll("\\s+", " ").trim();
+        String text = said.replaceFirst("(?s)\\n\\s*at\\s.*", "").replaceAll("https?://\\S+", "…").replaceAll("\\s+", " ").trim();
+        // What wraps an error puts the name of its class before the words, and so does a script's own Error. Not \w: on
+        // Android that is a Chinese character too, and the words before an Error: went with it.
+        text = text.replaceFirst("^(?:(?:Uncaught )?[A-Za-z0-9_.$]{0,80}(?:Error|Exception): ?)+", "");
         text = text.replaceFirst("^(\\[[^\\]]*\\]|\\([^)]*\\)|\\s)+", "");
         return text.length() > 60 ? text.substring(0, 60) + "…" : text;
     }
 
     /**
      * What the screen says once lines were refused for want of a login, in parts for a screen that lays
-     * them out: which drives, the source's own words, whether Settings has the place to scan, and what
-     * else there is to say (the line the user picked was kept).
+     * them out: which drives, the source's own words, where to log in, and what else there is to say (the
+     * line the user picked was kept).
      */
-    public record Notice(String headline, String said, boolean settings, String note) {
+    public record Notice(String headline, String said, LoginWay way, String note) {
 
-        public static final String PATH = "设置 › 片源 › 网盘登录";
+        /** What is not laid out by itself: no place to log in, and the note. */
+        public String notes() {
+            return way.hint().isEmpty() || note.isEmpty() ? way.hint() + note : way.hint() + "\n" + note;
+        }
 
         /** The same in plain lines, for a screen that shows one text. */
         public String text() {
             List<String> lines = new ArrayList<>();
             if (!headline.isEmpty()) lines.add(headline);
             if (!said.isEmpty()) lines.add(said);
-            if (settings) lines.add("可到 " + PATH + " 扫码");
+            if (!way.text().isEmpty()) lines.add(way.text());
             if (!note.isEmpty()) lines.add(note);
             return String.join("\n", lines);
         }
@@ -295,11 +389,31 @@ public final class DriveLogins {
 
     /** What the screen says once lines were refused for want of a login; empty if none was. */
     public static String loginText(java.util.Collection<LoginNeeded> needed) {
-        return loginNotice(needed, false, "").text();
+        return loginNotice(needed, LoginWay.NONE, "").text();
     }
 
-    public static Notice loginNotice(java.util.Collection<LoginNeeded> needed, boolean settings, String note) {
-        if (needed.isEmpty()) return new Notice("", "", false, note);
+    /**
+     * Where to log in, of all that were refused, the last one last. The place told is that one's; when the app knows none for
+     * it, that of the drive refused before it. The headline names them all: a place that is not all of theirs is told with
+     * the name of its drive.
+     */
+    public static LoginWay loginWay(java.util.Collection<LoginNeeded> needed, java.util.Map<String, LoginWay> ways) {
+        List<LoginNeeded> all = new ArrayList<>(needed);
+        if (all.isEmpty()) return LoginWay.NONE;
+        LoginWay last = ways.getOrDefault(all.get(all.size() - 1).family(), LoginWay.NONE);
+        if (last != LoginWay.NONE && last != LoginWay.NOWHERE) {
+            boolean shared = last.path().isEmpty() || all.stream().allMatch(login -> ways.getOrDefault(login.family(), LoginWay.NONE).path().equals(last.path()));
+            return shared ? last : last.naming(all.get(all.size() - 1).drive());
+        }
+        for (int i = all.size() - 2; i >= 0; i--) {
+            LoginWay way = ways.getOrDefault(all.get(i).family(), LoginWay.NONE);
+            if (!way.path().isEmpty()) return way.naming(all.get(i).drive());
+        }
+        return last;
+    }
+
+    public static Notice loginNotice(java.util.Collection<LoginNeeded> needed, LoginWay way, String note) {
+        if (needed.isEmpty()) return new Notice("", "", LoginWay.NONE, note);
         List<String> never = new ArrayList<>();
         List<String> lost = new ArrayList<>();
         String said = "";
@@ -311,7 +425,7 @@ public final class DriveLogins {
         List<String> lines = new ArrayList<>();
         if (!never.isEmpty()) lines.add(String.join("、", never) + "还没有登录");
         if (!lost.isEmpty()) lines.add(String.join("、", lost) + "的登录可能已失效");
-        return new Notice(String.join("\n", lines), said.isEmpty() ? "" : "源提示：" + said, settings, note);
+        return new Notice(String.join("\n", lines), said.isEmpty() ? "" : "源提示：" + said, way, note);
     }
 
     private static synchronized void record(String flag, boolean ok) {

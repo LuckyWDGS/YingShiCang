@@ -14,6 +14,7 @@ import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.db.AppDatabase;
+import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.Diffable;
 import com.fongmi.android.tv.utils.Task;
 import com.google.gson.annotations.SerializedName;
@@ -86,6 +87,11 @@ public class History implements Diffable<History> {
         return items == null ? Collections.emptyList() : items;
     }
 
+    /** Of every configuration, none left out. */
+    public static List<History> all() {
+        return AppDatabase.get().getHistoryDao().findAll();
+    }
+
     public static List<History> get() {
         return get(VodConfig.getCid());
     }
@@ -120,16 +126,21 @@ public class History implements Diffable<History> {
     }
 
     public static void clear(int cid) {
-        Task.executeSerial(() -> delete(cid));
+        Task.executeSerial(() -> {
+            delete(cid);
+            // A page drawn anew in between still found them.
+            RefreshEvent.history();
+        });
     }
 
-    public static void sync(List<History> targets) {
+    /** cid: the configuration the records belong to, not whichever is in use by the time each one is written. */
+    public static void sync(int cid, List<History> targets) {
         targets.forEach(target -> {
-            List<History> items = findByName(target.getVodName());
-            if (items.isEmpty()) target.cid(VodConfig.getCid()).save();
+            List<History> items = findByName(cid, target.getVodName());
+            if (items.isEmpty()) target.cid(cid).save();
             else {
                 long latestTime = items.stream().mapToLong(History::getCreateTime).max().orElse(0L);
-                if (target.getCreateTime() > latestTime) target.cid(VodConfig.getCid()).mergeFrom(items, true).save();
+                if (target.getCreateTime() > latestTime) target.cid(cid).mergeFrom(items, true).save();
             }
         });
     }
@@ -465,6 +476,6 @@ public class History implements Diffable<History> {
 
     @Override
     public boolean isSameContent(History other) {
-        return getVodName().equals(other.getVodName()) && getVodPic().equals(other.getVodPic()) && getCreateTime() == other.getCreateTime();
+        return Objects.equals(getVodName(), other.getVodName()) && Objects.equals(getVodPic(), other.getVodPic()) && getCreateTime() == other.getCreateTime();
     }
 }

@@ -1,8 +1,12 @@
 package com.fongmi.android.tv.api.loader;
 
+import com.fongmi.android.tv.diagnostics.CrashTrail;
+
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * Source classes that were being made when a native crash ended the process, kept across launches until
@@ -13,9 +17,10 @@ import java.util.Map;
  * one, the launch after no longer knew of it, and it ended the process a second time. The same happened
  * to csp_Anime1Guard two minutes later.
  *
- * The package key says where the class died: the same class name is in many packages, and a user trying
- * configurations one after another would otherwise have it left out of a package where it works. A trail
- * written by a build that kept no key ("") matches the first package the class is met in, as before.
+ * The package's fingerprint says where the class died: the same class name is in many packages, and a user
+ * trying configurations one after another would otherwise have it left out of a package where it works. An
+ * entry without one ("": an old trail, or a file that could not be read) matches the first package the class
+ * is met in.
  */
 final class LethalSuspects {
 
@@ -41,12 +46,12 @@ final class LethalSuspects {
         return api + "\t" + (pack == null ? "" : pack);
     }
 
-    /** What the last process left (class to package key). True when what is kept changed. */
-    synchronized boolean add(Map<String, String> found, long now) {
+    /** What the last process left. True when what is kept changed. */
+    synchronized boolean add(List<CrashTrail.Creating> found, long now) {
         boolean changed = false;
-        for (Map.Entry<String, String> item : found.entrySet()) {
-            if (item.getKey() == null || item.getKey().isEmpty() || item.getKey().indexOf('\t') >= 0) continue;
-            String key = key(item.getKey(), item.getValue());
+        for (CrashTrail.Creating item : found) {
+            if (item.api() == null || item.api().isEmpty() || item.api().indexOf('\t') >= 0) continue;
+            String key = key(item.api(), item.pack());
             entries.remove(key);
             entries.put(key, now);
             changed = true;
@@ -71,13 +76,25 @@ final class LethalSuspects {
         return changed;
     }
 
-    /** The class is being met in this package: true, once, when it is the one that ended a process. */
-    synchronized boolean take(String api, String pack, long now) {
-        if (entries.isEmpty()) return false;
-        expire(now);
-        boolean here = entries.remove(key(api, pack)) != null;
-        boolean unknown = entries.remove(key(api, "")) != null;
-        return here || unknown;
+    /**
+     * The class is about to be made in this package: whether it is to be left out, because making it ended a process or
+     * because that is known already. A suspect met here goes over to {@code skipped}. That is written down before the
+     * suspect is taken off, so a process that ends in between has the one or the other; a package whose content could not
+     * be read has nothing to be known by later, and the class stays a suspect.
+     *
+     * @param older    the name builds up to 3.8.1 gave the package
+     * @param artifact the package's whole hash, "" when the file could not be read
+     */
+    synchronized boolean refuses(String api, String pack, String older, String artifact, MissingClasses skipped, long now, Consumer<String> saveSkipped, Consumer<String> saveSuspects) {
+        if (!entries.isEmpty()) expire(now);
+        List<String> met = List.of(key(api, pack), key(api, older), key(api, ""));
+        if (met.stream().noneMatch(entries::containsKey)) return skipped.known(api, artifact, now);
+        if (skipped.remember(api, artifact, now)) saveSkipped.accept(skipped.save());
+        if (skipped.known(api, artifact, now)) {
+            met.forEach(entries::remove);
+            saveSuspects.accept(save());
+        }
+        return true;
     }
 
     synchronized boolean isEmpty() {
