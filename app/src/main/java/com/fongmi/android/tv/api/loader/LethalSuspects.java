@@ -1,7 +1,10 @@
 package com.fongmi.android.tv.api.loader;
 
+import com.fongmi.android.tv.diagnostics.CrashTrail;
+
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -13,9 +16,10 @@ import java.util.Map;
  * one, the launch after no longer knew of it, and it ended the process a second time. The same happened
  * to csp_Anime1Guard two minutes later.
  *
- * The package key says where the class died: the same class name is in many packages, and a user trying
- * configurations one after another would otherwise have it left out of a package where it works. A trail
- * written by a build that kept no key ("") matches the first package the class is met in, as before.
+ * The package's fingerprint says where the class died: the same class name is in many packages, and a user
+ * trying configurations one after another would otherwise have it left out of a package where it works. An
+ * entry without one ("": an old trail, or a file that could not be read) matches the first package the class
+ * is met in.
  */
 final class LethalSuspects {
 
@@ -41,12 +45,12 @@ final class LethalSuspects {
         return api + "\t" + (pack == null ? "" : pack);
     }
 
-    /** What the last process left (class to package key). True when what is kept changed. */
-    synchronized boolean add(Map<String, String> found, long now) {
+    /** What the last process left. True when what is kept changed. */
+    synchronized boolean add(List<CrashTrail.Creating> found, long now) {
         boolean changed = false;
-        for (Map.Entry<String, String> item : found.entrySet()) {
-            if (item.getKey() == null || item.getKey().isEmpty() || item.getKey().indexOf('\t') >= 0) continue;
-            String key = key(item.getKey(), item.getValue());
+        for (CrashTrail.Creating item : found) {
+            if (item.api() == null || item.api().isEmpty() || item.api().indexOf('\t') >= 0) continue;
+            String key = key(item.api(), item.pack());
             entries.remove(key);
             entries.put(key, now);
             changed = true;

@@ -29,10 +29,20 @@ public class LogSummaryTest {
         assertEquals(6, lines.size());
         for (String line : lines) assertTrue(line.startsWith("NOW\tupload_summary\t"));
         assertTrue(lines.get(0).contains("from=2026-12-17T01:00:00Z to=2026-12-17T01:00:08Z lines=9 starts=1 versions=3.7.4:1"));
-        assertTrue(lines.get(2).contains("uncaught=1 native=0 anr=1 exits=reason6:1 last=IllegalStateException"));
+        assertTrue(lines.get(2).contains("uncaught=1 native=0 signal=0 anr=1 exits=reason6:1 last=IllegalStateException"));
         assertFalse(lines.get(2).contains("secret"));
         assertTrue(lines.get(3).contains("config ok=1 failed=1 paused=0 kinds=http_404:1 stages=fetch:1"));
         assertTrue(lines.get(5).contains("uploads=r2_fail:1,aliyun_ok:1 auto=crash:1,anr:1"));
+    }
+
+    /** Of the crashes the system has no record of only the signal is known (PluginDeaths): they are counted by themselves. */
+    @Test
+    public void crashesKnownByTheirSignalOnlyAreCountedApart() {
+        LogSummary summary = new LogSummary();
+        summary.add("2026-12-26T01:00:00Z\tnative_crash\tsig=SIGABRT/SI_TKILL frames=libart.so!abort abort=JNI kind=signal");
+        summary.add("2026-12-26T01:00:01Z\tnative_crash\tkind=signal sig=SIGSEGV");
+        summary.add("2026-12-26T01:00:02Z\tnative_crash\tkind=signal sig=SIGTRAP");
+        assertTrue(summary.lines("NOW").get(2).contains(" native=1 signal=2 anr=0 exits=none last=native"));
     }
 
     /** The receiver has the batch, only the copy here was not deleted (outcome=ok_uncleared, 2026-12-23). */

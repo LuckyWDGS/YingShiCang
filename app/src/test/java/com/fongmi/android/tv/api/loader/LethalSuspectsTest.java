@@ -4,20 +4,22 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.fongmi.android.tv.diagnostics.CrashTrail.Creating;
+
 import org.junit.Test;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.ArrayList;
+import java.util.List;
 
 public class LethalSuspectsTest {
 
     private static final long KEEP = 3L * 24 * 60 * 60 * 1000;
     private static final long NOW = 1_800_000_000_000L;
 
-    private static Map<String, String> found(String... pairs) {
-        Map<String, String> map = new LinkedHashMap<>();
-        for (int i = 0; i < pairs.length; i += 2) map.put(pairs[i], pairs[i + 1]);
-        return map;
+    private static List<Creating> found(String... pairs) {
+        List<Creating> list = new ArrayList<>();
+        for (int i = 0; i < pairs.length; i += 2) list.add(new Creating(pairs[i], pairs[i + 1]));
+        return list;
     }
 
     @Test
@@ -44,6 +46,16 @@ public class LethalSuspectsTest {
         assertFalse(kept.take("csp_WoGGGuard", "99999999", NOW + 1_000));
         assertFalse(kept.take("csp_Other", "1a2b3c4d", NOW + 1_000));
         assertTrue(kept.take("csp_WoGGGuard", "1a2b3c4d", NOW + 2_000));
+    }
+
+    @Test
+    public void aClassBeingMadeFromTwoPackagesAtOnceIsASuspectInBoth() {
+        LethalSuspects kept = new LethalSuspects("", KEEP);
+        kept.add(found("csp_WoGGGuard", "1a2b3c4d5e6f", "csp_WoGGGuard", "99999999aaaa"), NOW);
+        LethalSuspects next = new LethalSuspects(kept.save(), KEEP);
+        assertTrue(next.take("csp_WoGGGuard", "99999999aaaa", NOW + 1_000));
+        assertTrue(next.take("csp_WoGGGuard", "1a2b3c4d5e6f", NOW + 1_000));
+        assertTrue(next.isEmpty());
     }
 
     @Test

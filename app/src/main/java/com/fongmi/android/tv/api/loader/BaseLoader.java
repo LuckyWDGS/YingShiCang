@@ -119,6 +119,7 @@ public class BaseLoader {
     public void parseJar(String jar, boolean recent, boolean preferCached) {
         if (TextUtils.isEmpty(jar)) return;
         String key = Crypto.md5(jar);
+        if (recent) jarLoader.setMain(key);
         jarLoader.parseJar(key, jar, preferCached);
         if (recent) jarLoader.setRecent(key);
     }

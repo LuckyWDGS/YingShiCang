@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 
 /**
@@ -26,11 +27,19 @@ public final class CrashTrail {
     private static final int MAX_CALLS = 8;
     private static final Pattern NAME = Pattern.compile("[^A-Za-z0-9_.$-]");
     private static final Pattern KEY = Pattern.compile("[^A-Za-z0-9]");
-    // Between a class being made and the key of its package: "csp_X.new#1a2b3c4d@time".
+    // Between a call into a plugin package and which file that is: "csp_X.new#1a2b3c4d5e6f@time".
     private static final char PACK = '#';
-    private static final Pattern ENCODED = Pattern.compile("at=\\d+ screen=\\S* calls=\\d+( mem=\\S+)?( \\S+)?");
+    /**
+     * Characters of a package file's SHA-256 that name it, here and in plugin_package. Builds up to 3.8.1 wrote eight
+     * characters made from the package's address instead: read for the next launch, never told in the log.
+     */
+    public static final int FINGERPRINT = 12;
+    // Threads and address space are read again at most this often.
+    private static final long LOAD_EVERY_MS = 1_000;
+    private static final Pattern ENCODED = Pattern.compile("at=\\d+ screen=\\S* calls=\\d+( mem=\\S+)?( load=\\S+)?( [^\\s=]+)?");
 
     private static final State STATE = new State();
+    private static final AtomicLong SAMPLED = new AtomicLong();
     private static MappedByteBuffer map;
     private static volatile String left = "";
 
@@ -55,20 +64,31 @@ public final class CrashTrail {
 
     /** A source-plugin call starts; pass the result to {@link #end}. */
     public static long begin(String what) {
-        long token = STATE.begin(what, System.currentTimeMillis());
+        return begin(what, "");
+    }
+
+    /**
+     * The same for a call that runs a plugin package's own start-up (JarLoader: its entry, a source class being made
+     * or initialised). {@code pack} names the file really loaded ({@link #FINGERPRINT}; "" when it could not be read):
+     * the same class name is in many packages, and an address gives another file from one day to the next.
+     */
+    public static long begin(String what, String pack) {
+        long now = System.currentTimeMillis();
+        sample(now);
+        long token = STATE.begin(what, pack, now);
         store();
         return token;
     }
 
-    /**
-     * A source class is being made (JarLoader). {@code pack} is a short key of the plugin package it comes
-     * from, kept beside the name: the same class name is in many packages, and the next launch has to
-     * know which one ended the process.
-     */
-    public static long beginCreating(String api, String pack) {
-        long token = STATE.beginCreating(api, pack, System.currentTimeMillis());
-        store();
-        return token;
+    /** How full the process is: a 32-bit one also ends when its threads or its address space run out. */
+    private static void sample(long now) {
+        long last = SAMPLED.get();
+        if (now >= last && now - last < LOAD_EVERY_MS || !SAMPLED.compareAndSet(last, now)) return;
+        try {
+            STATE.load(ProcessLoad.brief(), now);
+        } catch (Throwable ignored) {
+            // A call into a plugin must not fail over its diagnostics.
+        }
     }
 
     public static void end(long token) {
@@ -81,7 +101,9 @@ public final class CrashTrail {
 
     /** The system asked the app to free memory (onTrimMemory level, or "low"), with what was still free. */
     static void memory(String level, long availMb) {
-        STATE.memory(level, availMb, System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+        sample(now);
+        STATE.memory(level, availMb, now);
         store();
     }
 
@@ -92,6 +114,8 @@ public final class CrashTrail {
 
     /** The suffix of a source class being created (JarLoader): "csp_X.new". */
     public static final String CREATING = ".new";
+    /** A plugin package's own entry (JarLoader). */
+    public static final String ENTRY = "jar.init";
 
     /** The previous process's trail as it was last written; empty if nothing was left. */
     static String leftRaw() {
@@ -104,32 +128,41 @@ public final class CrashTrail {
         return Long.parseLong(encoded.split(" ")[0].substring(3));
     }
 
-    /** The source classes whose creation was still under way in that trail. */
-    static List<String> creating(String encoded) {
-        return new ArrayList<>(creatingPacks(encoded).keySet());
+    /** A source class whose creation was under way, and its package ("" in a trail that names none). */
+    public record Creating(String api, String pack) {
     }
 
-    /** The same classes, each with the key of its plugin package ("" in a trail written before the key was kept). */
-    static Map<String, String> creatingPacks(String encoded) {
-        Map<String, String> names = new LinkedHashMap<>();
-        if (!ENCODED.matcher(encoded).matches()) return names;
-        String[] parts = encoded.split(" ");
-        String list = parts[parts.length - 1];
-        if (parts.length < 4 || list.startsWith("mem=") || list.startsWith("calls=")) return names;
+    /** The source classes whose creation was still under way in that trail; the same class of two packages is two. */
+    static List<Creating> creating(String encoded) {
+        List<Creating> classes = new ArrayList<>();
+        if (!ENCODED.matcher(encoded).matches()) return classes;
+        String list = encoded.substring(encoded.lastIndexOf(' ') + 1);
+        for (Call call : calls(list)) {
+            if (call.name().length() <= CREATING.length() || !call.name().endsWith(CREATING)) continue;
+            Creating found = new Creating(call.name().substring(0, call.name().length() - CREATING.length()), call.pack());
+            if (!classes.contains(found)) classes.add(found);
+        }
+        return classes;
+    }
+
+    /** One call of the list, "name#pack@time" (the pack only where a package is known). */
+    private record Call(String name, String pack, long since) {
+    }
+
+    private static List<Call> calls(String list) {
+        List<Call> calls = new ArrayList<>();
         for (String call : list.split(",")) {
             int split = call.lastIndexOf('@');
-            // A write cut short has no time after the name: not an entry.
-            if (split <= 0 || !call.substring(split + 1).matches("\\d+")) continue;
-            String what = call.substring(0, split), pack = "";
-            int mark = what.indexOf(PACK);
-            if (mark >= 0) {
-                pack = what.substring(mark + 1);
-                what = what.substring(0, mark);
+            if (split <= 0) continue;
+            int mark = call.indexOf(PACK);
+            boolean named = mark > 0 && mark < split;
+            try {
+                calls.add(new Call(call.substring(0, named ? mark : split), named ? call.substring(mark + 1, split) : "", Long.parseLong(call.substring(split + 1))));
+            } catch (NumberFormatException ignored) {
+                // A write cut short has no time after the name: not an entry.
             }
-            if (what.length() <= CREATING.length() || !what.endsWith(CREATING)) continue;
-            names.putIfAbsent(what.substring(0, what.length() - CREATING.length()), pack);
         }
-        return names;
+        return calls;
     }
 
     /** Calls still running when the previous process ended, for systems that keep no exit records. */
@@ -166,13 +199,26 @@ public final class CrashTrail {
         if (exitTime < 0) exitTime = at;
         StringBuilder text = new StringBuilder("idle=").append(Math.max(0, exitTime - at)).append("ms ")
                 .append(parts[1]).append(' ').append(parts[2]);
-        String memory = "", list = "";
+        String memory = "", load = "", list = "";
         for (int i = 3; i < parts.length; i++) {
             if (parts[i].startsWith("mem=")) memory = describeMemory(parts[i].substring(4), exitTime);
+            else if (parts[i].startsWith("load=")) load = describeLoad(parts[i].substring(5), exitTime);
             else list = parts[i];
         }
         if (!list.isEmpty()) text.append(' ').append(describeCalls(list, exitTime));
-        return text.append(memory).toString();
+        return text.append(memory).append(load).toString();
+    }
+
+    /** The threads and the address space at the last look, and how long before the end that was. */
+    private static String describeLoad(String value, long exitTime) {
+        int slash = value.indexOf('/'), split = value.lastIndexOf('@');
+        if (slash <= 0 || split <= slash) return "";
+        try {
+            long age = Math.max(0, exitTime - Long.parseLong(value.substring(split + 1)));
+            return " threads=" + value.substring(0, slash) + ":" + age + "ms vm=" + value.substring(slash + 1, split) + "MB";
+        } catch (NumberFormatException e) {
+            return "";
+        }
     }
 
     /** "none", or the last trim level with its age and the memory still free then. */
@@ -190,16 +236,10 @@ public final class CrashTrail {
 
     private static String describeCalls(String list, long exitTime) {
         List<String> calls = new ArrayList<>();
-        for (String call : list.split(",")) {
-            int split = call.lastIndexOf('@');
-            if (split <= 0) continue;
-            try {
-                long age = Math.max(0, exitTime - Long.parseLong(call.substring(split + 1)));
-                // The package key is for the next launch, not for the log line.
-                int mark = call.indexOf(PACK);
-                calls.add(call.substring(0, mark > 0 && mark < split ? mark : split) + ":" + age + "ms");
-            } catch (NumberFormatException ignored) {
-            }
+        for (Call call : calls(list)) {
+            // An older build's key was made from the package's address and names no file: not for the log.
+            String pack = call.pack().length() == FINGERPRINT ? PACK + call.pack() : "";
+            calls.add(call.name() + pack + ":" + Math.max(0, exitTime - call.since()) + "ms");
         }
         return String.join(",", calls);
     }
@@ -209,19 +249,18 @@ public final class CrashTrail {
         private final Map<Long, String> calls = new LinkedHashMap<>();
         private String screen = "";
         private String memory = "none";
+        private String load = "";
         private long next;
 
         synchronized long begin(String what, long now) {
-            long token = ++next;
-            calls.put(token, name(what) + "@" + now);
-            return token;
+            return begin(what, "", now);
         }
 
-        synchronized long beginCreating(String api, String pack, long now) {
+        synchronized long begin(String what, String pack, long now) {
             long token = ++next;
             String key = KEY.matcher(pack == null ? "" : pack).replaceAll("");
-            if (key.length() > 12) key = key.substring(0, 12);
-            calls.put(token, name(api + CREATING) + (key.isEmpty() ? "" : PACK + key) + "@" + now);
+            if (key.length() > FINGERPRINT) key = key.substring(0, FINGERPRINT);
+            calls.put(token, name(what) + (key.isEmpty() ? "" : PACK + key) + "@" + now);
             return token;
         }
 
@@ -240,14 +279,34 @@ public final class CrashTrail {
             memory = name(level) + "/" + availMb + "@" + now;
         }
 
-        /** The newest calls are listed; the count says how many ran in all. */
+        /** Threads and MB of address space, "212/3480"; "" when they could not be read. */
+        synchronized void load(String threadsAndMb, long now) {
+            load = threadsAndMb.isEmpty() ? "" : threadsAndMb + "@" + now;
+        }
+
+        /**
+         * The newest calls are listed; the count says how many ran in all. A package's entry and a class being made
+         * stay listed whatever began after them: a search starts dozens of calls at once, and the next launch looks
+         * for the class that ended the process.
+         */
         synchronized String encode(long now) {
             StringBuilder text = new StringBuilder("at=").append(now).append(" screen=").append(screen).append(" calls=").append(calls.size())
                     .append(" mem=").append(memory);
+            if (!load.isEmpty()) text.append(" load=").append(load);
             if (calls.isEmpty()) return text.toString();
             List<String> newest = new ArrayList<>(calls.values());
+            for (int i = 0; newest.size() > MAX_CALLS && i < newest.size(); ) {
+                if (starting(newest.get(i))) i++;
+                else newest.remove(i);
+            }
             if (newest.size() > MAX_CALLS) newest = newest.subList(newest.size() - MAX_CALLS, newest.size());
             return text.append(' ').append(String.join(",", newest)).toString();
+        }
+
+        private static boolean starting(String call) {
+            int mark = call.indexOf(PACK);
+            String what = call.substring(0, mark >= 0 ? mark : call.lastIndexOf('@'));
+            return what.equals(ENTRY) || what.endsWith(CREATING);
         }
 
         private static String name(String value) {
