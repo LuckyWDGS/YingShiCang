@@ -3,9 +3,9 @@ package com.fongmi.android.tv.search;
 import com.github.catvod.utils.Trans;
 
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -24,8 +24,8 @@ public final class SeasonTitles {
     private static final Pattern BRACKETS = Pattern.compile("^(.*?)\\(\\s*(" + NUMBER + ")\\s*\\)$");
     // Not the end of a longer number (1921, 末世2050) nor of 7-11, 3.14 or 24/7.
     private static final Pattern BARE = Pattern.compile("^(.*?)(?<![0-9])(?<![0-9][^\\p{L}\\p{N}\\s])(0?[1-9]|[1-9][0-9])$");
-    // 幸福2% and 心动² tell no season, and 《逆袭第二季》 is what a paragraph is about.
-    private static final Pattern NOT_THE_END = Pattern.compile("[0-9０-９]\\s*[^\\p{L}\\p{N}\\s)）]+\\s*$|[\\u00B2\\u00B3\\u00B9]\\s*$|》\\s*$");
+    // 幸福2% and 心动² tell no season by their number, and 《逆袭第二季》 is what a paragraph is about.
+    private static final Pattern MORE_BEHIND = Pattern.compile("[^\\p{L}\\p{N}\\s]\\s*$|[\\u00B2\\u00B3\\u00B9]\\s*$"), QUOTED = Pattern.compile("》\\s*$");
     private static final Pattern EDGES = Pattern.compile("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$");
     private static final Pattern COUNT = Pattern.compile("[0-9]+\\s*集");
     // Some entries are called by a whole paragraph: that is no name to look for.
@@ -111,15 +111,24 @@ public final class SeasonTitles {
     }
 
     /** The seasons the title of this id is one of; null when it has no other, or its own place among them is not told. */
-    public static Group group(String id, List<Entry> entries) {
+    public static Group group(String id, List<Entry> listed) {
+        List<Entry> entries = once(listed);
         Entry self = entries.stream().filter(entry -> entry.id().equals(id)).findFirst().orElse(null);
         if (self == null) return null;
         Title own = read(self.name());
-        // 代号2第二季 says of 代号2 that the number is of its name.
-        boolean named = own.kind() == Kind.LOOSE && entries.stream().map(entry -> read(entry.name())).anyMatch(title -> title.kind() == Kind.TOLD && title.base().equals(own.whole()));
+        // 代号2第二季 says of 代号2 that the number is of its name; 归途S2 is not called 归途2.
+        String name = EDGES.matcher(SearchResultRanker.simplified(self.name())).replaceAll("");
+        boolean named = own.kind() == Kind.LOOSE && entries.stream().map(entry -> read(entry.name())).anyMatch(title -> title.kind() == Kind.TOLD && title.text().equalsIgnoreCase(name));
         Group group = named || own.kind() == Kind.NONE ? null : group(self, own.base(), own.number(), own.kind() == Kind.LOOSE, entries);
         // 重返90 is no season of 重返, but 重返90第二季 is one of 重返90.
         return group != null || own.kind() == Kind.TOLD ? group : group(self, own.whole(), 0, false, entries);
+    }
+
+    /** Each title once, by the first of its names or the one that tells its season: under two numbers it would follow itself without end. */
+    private static List<Entry> once(List<Entry> listed) {
+        Map<String, Entry> entries = new LinkedHashMap<>();
+        for (Entry entry : listed) entries.merge(entry.id(), entry, (held, again) -> new Entry(held.id(), telling(held.name(), again.name()), held.pic(), held.counted() || again.counted()));
+        return List.copyOf(entries.values());
     }
 
     /** number: the season the open title tells, 0 when none. */
@@ -128,10 +137,8 @@ public final class SeasonTitles {
         TreeMap<Integer, Slot> slots = new TreeMap<>();
         if (number > 0) slots.put(number, new Slot(self, loose));
         Entry untold = number > 0 ? null : self;
-        // Listed under two numbers a title would follow itself without end.
-        Set<String> ids = new HashSet<>(Set.of(self.id()));
         for (Entry entry : entries) {
-            if (!ids.add(entry.id())) continue;
+            if (entry.id().equals(self.id())) continue;
             Title title = read(entry.name());
             if (title.kind() != Kind.TOLD && title.whole().equals(base)) {
                 if (isBetter(entry, untold, self)) untold = entry;
@@ -165,12 +172,12 @@ public final class SeasonTitles {
 
     private static Title read(String name) {
         String all = SearchResultRanker.simplified(name == null ? "" : name).trim();
-        if (name != null && NOT_THE_END.matcher(name).find()) return plain(all);
+        if (QUOTED.matcher(all).find()) return plain(all);
         String bare = EDGES.matcher(all).replaceAll("");
         Title title = match(BRACKETS, Kind.LOOSE, all, all);
         if (title == null) title = match(TOLD, Kind.TOLD, bare, all);
         if (title == null) title = match(SHORT, Kind.LOOSE, bare, all);
-        if (title == null) title = match(BARE, Kind.LOOSE, bare, all);
+        if (title == null && !MORE_BEHIND.matcher(name == null ? "" : name).find()) title = match(BARE, Kind.LOOSE, bare, all);
         return title == null ? plain(all) : title;
     }
 

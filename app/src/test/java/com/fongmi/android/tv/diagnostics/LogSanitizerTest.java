@@ -25,7 +25,7 @@ public class LogSanitizerTest {
 
     @Test
     public void whatOnlyLooksLikeOneStays() {
-        for (String line : new String[]{"3.8.2.1/leanback", "3.8.2/137", "asked=31/31 hits=584", "ms=1/2/3", "at a/b/C.java:12", "12:30:11", "jar.init#1234567890ab/csp_X.new", "a/::", "at 26/12:30:11", "a/b:c:d", "a/abc::method", "3.8.2.1/137 x", "Chrome/119.0.6045.193", "300.1.2.3", "v1.2.3.4"})
+        for (String line : new String[]{"3.8.2.1/leanback", "3.8.2/137", "asked=31/31 hits=584", "ms=1/2/3", "at a/b/C.java:12", "12:30:11", "jar.init#1234567890ab/csp_X.new", "a/::", "at 26/12:30:11", "a/b:c:d", "a/abc::method", "3.8.2.1/137 x", "Chrome/119.0.6045.193", "300.1.2.3", "[12:34:56.789]", "[1:2:3]", "[a:b:c]", "version:3.8.2.1", "versionName=3.8.2.1", "v1.2.3.4"})
             assertEquals(line, LogSanitizer.clean(line));
     }
 

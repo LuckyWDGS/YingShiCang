@@ -45,7 +45,7 @@ public final class DanmakuMatch {
     /** Only a season that is named: the number a title ends with (战狼2, 24小时, 1917) can be anything. */
     private static final Pattern SEASON = Pattern.compile("第\\s*([0-9]{1,2}|[一二三四五六七八九十]{1,3})\\s*(?:季(?!度)|部(?![分队门落]))"
             + "|(?i)(?<![a-z0-9])(?:season\\s*|s)([0-9]{1,2})(?=\\s*e|[^0-9a-z]|$)");
-    private static final Pattern NOTED_SEASON = Pattern.compile("(?<=[" + HAN + "])\\s*[(（【\\[]\\s*([一二三四五六七八九十]{1,3})\\s*[)）】\\]]\\s*$");
+    private static final Pattern NOTED_SEASON = Pattern.compile("(?<=[" + HAN + "])(?<![局集章回篇外话期])\\s*[(（【\\[]\\s*([一二三四五六七八九十]{1,3})\\s*[)）】\\]]");
     private static final Pattern ROMAN = Pattern.compile("(?<=[" + HAN + "])\\s?(III|II|IV)(?![A-Za-z])");
 
     /** Never a main episode: 番外1 is not episode 1. */
@@ -208,12 +208,13 @@ public final class DanmakuMatch {
     }
 
     private static Reading reading(String name) {
-        Label label = label(name);
-        Matcher end = NUMBER_END.matcher(text(name));
+        String text = noted(text(name));
+        Label label = isAddress(name) ? Label.NOTHING : read(text, false);
+        Matcher end = NUMBER_END.matcher(text);
         Label numbered = !label.listed() && end.find() ? numbered(read(end.replaceFirst(""), true), Integer.parseInt(end.group(end.group(1) == null ? 2 : 1))) : null;
         // The title has ended with its season: 某剧 第二季 07.
         if (numbered != null && numbered.season > 0) label = numbered;
-        else if (!label.listed() && (numbered == null || numbered.number != 1) && hasNumber(text(name), label.head)) label = label.unreadable();
+        else if (!label.listed() && (numbered == null || numbered.number != 1) && hasNumber(text, label.head)) label = label.unreadable();
         return new Reading(label, numbered, DanmakuName.of(name));
     }
 
@@ -583,7 +584,12 @@ public final class DanmakuMatch {
 
     /** One of digits alone (1921, 86) is no episode. */
     private static Label labelOfTitle(String title) {
-        return isAddress(title) ? Label.NOTHING : read(text(title), true);
+        return isAddress(title) ? Label.NOTHING : read(noted(text(title)), true);
+    }
+
+    /** 逆袭（二） is a second season; 大结局（二） is a part of the last episode. */
+    private static String noted(String text) {
+        return NOTED_SEASON.matcher(text).replaceAll(" 第$1季 ");
     }
 
     private static Label read(String text, boolean title) {
@@ -632,8 +638,8 @@ public final class DanmakuMatch {
         }
         // 第5集 剧情解说 may be the episode's title or a version of it, 第5集 抢先版 is one: taken only when nothing better is there.
         boolean loose = extras.isEmpty() && (EXTRA_END.matcher(behind).find() || plain(behind).endsWith("版"));
-        // 逆袭（二）: only of what is a title for certain, as 大结局（一） is an episode's.
-        if (title || number >= 0) before = NOTED_SEASON.matcher(before).replaceFirst(" 第$1季 ").trim();
+        // A drive file called by its show: 逆袭（二） 第1集.mkv.
+        if (number >= 0) before = noted(before).trim();
         int season = season(before);
         if (season == 0) {
             // S00E05: specials, in the numbering drives use.

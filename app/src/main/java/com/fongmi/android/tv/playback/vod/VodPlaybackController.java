@@ -871,6 +871,8 @@ public class VodPlaybackController {
             return;
         }
         origin = null;
+        // The card can tell the year where the detail does not.
+        if (!item.getYear().isEmpty()) state.setYear(item.getYear());
         switchSource(item, false);
     }
 

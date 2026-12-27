@@ -57,6 +57,7 @@ public class VodLineFlowTest {
     private boolean session;
     private int finished;
     private boolean fromCollect;
+    private String pickedYear = "";
     // The configuration's address, whether it is there, and what waits for it: one at a time, as SiteViewModel.awaitConfig has it.
     private String config = "配置一";
     private boolean configReady = true;
@@ -1696,6 +1697,11 @@ public class VodLineFlowTest {
         pickSource("qb");
         open(line("线路", 5));
         assertEquals("2019", state.getYear());
+        pickedYear = "2021";
+        pickSource("qc");
+        assertEquals("what the card picked says goes before", "2021", state.getYear());
+        open(line("线路", 5));
+        assertEquals("2021", state.getYear());
     }
 
     @Test
@@ -1710,6 +1716,7 @@ public class VodLineFlowTest {
         Vod vod = new Vod() {
             @Override public String getName() { return "QA"; }
             @Override public String getId() { return ID; }
+            @Override public String getYear() { return pickedYear; }
         };
         vod.setSite(Site.get(site, site.toUpperCase()));
         controller.selectSource(vod);

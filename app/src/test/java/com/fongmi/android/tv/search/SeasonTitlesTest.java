@@ -100,7 +100,7 @@ public class SeasonTitlesTest {
     @Test
     public void everyFormOfASeasonIsRead() {
         for (String second : new String[]{"逆袭第2季", "逆袭第二季", "逆袭 第 2 季", "逆袭第02季", "逆袭第２季", "逆袭第二部", "逆袭第2部", "逆袭第两季",
-                "逆袭S2", "逆袭 s02", "逆袭Season 2", "逆袭 season2", "逆袭2", "逆袭 2", "逆袭（二）", "逆袭(2)", "逆袭（2）", "《逆袭》第二季", "逆襲第二季", "逆袭第二季！"}) {
+                "逆袭S2", "逆袭 s02", "逆袭Season 2", "逆袭 Season 2！", "逆袭 season2", "逆袭2", "逆袭 2", "逆袭（二）", "逆袭(2)", "逆袭（2）", "《逆袭》第二季", "逆襲第二季", "逆袭第二季！"}) {
             assertEquals(second, "1 [2]", seasons(second, "逆袭"));
             assertEquals(second, "[1] 2", seasons("逆袭", second));
             assertEquals(second, "逆袭", SeasonTitles.keyword(second));
@@ -178,6 +178,7 @@ public class SeasonTitlesTest {
         assertEquals("1 [2]", seasons("重返90第二季", "重返90"));
         assertEquals("1 [2]", seasons("1921 第二季", "1921"));
         assertEquals("1921", SeasonTitles.keyword("1921 第二季"));
+        assertEquals("归途S2 is not called 归途2", "1 [2] 3", seasons("归途S2", "归途S1", "归途S3", "归途2第二季"));
         assertEquals("another season of 代号2 says that 2 is of the name", "[1] 2", seasons("代号2", "代号", "代号3", "代号2第二季"));
     }
 
@@ -187,6 +188,8 @@ public class SeasonTitlesTest {
         List<SeasonTitles.Entry> entries = List.of(entry("a", "归途第一季", ""), entry("b", "归途第二季", ""), entry("a", "归途第三季", ""), entry("b", "归途第四季", ""));
         assertEquals("[1] 2", describe(SeasonTitles.group("a", entries)));
         assertEquals("1 [2]", describe(SeasonTitles.group("b", entries)));
+        entries = List.of(entry("a", "归途第一季", ""), entry("b", "归途", ""), entry("b", "归途第二季", ""), entry("c", "归途第三季", ""));
+        assertEquals("by the name that tells the season", "[1] 2 3", describe(SeasonTitles.group("a", entries)));
     }
 
     // Two titles for one season.
