@@ -594,7 +594,7 @@ public class SiteApi {
             return result;
         } catch (Exception error) {
             timing("source_player", key, start, failure(error) + " drive=" + drive(flag) + spiderMs() + " " + net.end());
-            com.fongmi.android.tv.cloudlogin.DriveLogins.failed(flag, error);
+            com.fongmi.android.tv.cloudlogin.DriveLogins.failed(flag, error, VodConfig.get().getSite(key), VodConfig.get().getSites());
             throw error;
         } finally {
             net.end();

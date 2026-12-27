@@ -69,6 +69,7 @@ class VodFallbackPolicy {
         items.removeIf(this::mismatch);
         state.getSources().removeIf(this::mismatch);
         state.appendSources(items);
+        controller.offerLeft();
         if (state.isSelectFirstSource() && hasReadySource()) nextSource();
         else host.renderSources(state.getSources());
         if (items.isEmpty()) return;

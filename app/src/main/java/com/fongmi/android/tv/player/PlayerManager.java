@@ -227,7 +227,8 @@ public class PlayerManager implements ParseCallback {
 
     /** The address of the film in hand is still being looked for on a web page. */
     public boolean isParsing() {
-        return spec != null && TextUtils.isEmpty(spec.getUrl());
+        // A search that has failed for good leaves the film without an address as well, but nothing to wait for.
+        return parseJob != null && spec != null && TextUtils.isEmpty(spec.getUrl());
     }
 
     /** Nothing starts by itself any more, and there is no film in hand. */
@@ -593,9 +594,15 @@ public class PlayerManager implements ParseCallback {
         TrackUtil.reset(player);
     }
 
-    public void toggleDecode() {
-        decode.toggle(engine.getType());
+    /** key: of the page the button is on (DecodeChoice). */
+    public void toggleDecode(String key) {
+        decode.toggle(engine.getType(), key);
         applyDecode();
+    }
+
+    /** The title in hand goes on under another key (DecodeChoice). */
+    public void followTitle(String from, String to) {
+        decode.follow(from, to);
     }
 
     private void handleDecodeError(PlaybackException e) {
@@ -755,7 +762,9 @@ public class PlayerManager implements ParseCallback {
     }
 
     private boolean trySoftwareHevcFallback() {
-        if (spec == null || engine == null || engine.getType() != PlayerEngine.Type.EXO || decode.isSoftwarePicked()) return false;
+        if (spec == null || engine == null || engine.getType() != PlayerEngine.Type.EXO) return false;
+        // Asked for, by the button or by 视频软解: MPV would go back to the hardware decoder that was to be left alone.
+        if (decode.of(PlayerEngine.Type.EXO) == PlayerEngine.SOFT) return false;
         // A previous player's READY event can arrive while a new quality is
         // still parsing. Its decoder observation belongs to that old media.
         if (!currentMediaMatchesSpec() || TextUtils.isEmpty(spec.getUrl())

@@ -585,7 +585,14 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public void setVodId(String id) {
+        String from = getHistoryKey();
         getIntent().putExtra("id", id);
+        followTitle(from);
+    }
+
+    /** The key the title in hand had until now: what was chosen for it (硬解/软解) stays. */
+    private void followTitle(String from) {
+        if (service() != null) player().followTitle(from, getHistoryKey());
     }
 
     @Override
@@ -673,8 +680,11 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void prepareSource(Vod item) {
         cancelPendingSeek();
+        String from = getHistoryKey();
         getIntent().putExtra("key", item.getSiteKey());
         getIntent().putExtra("id", item.getId());
+        followTitle(from);
+        checkKeepImg();
         putPic(getIntent(), item.getPic());
         mBinding.scroll.scrollTo(0, 0);
         mClock.setCallback(null);
@@ -914,6 +924,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void openSeason(String id, String name, String pic) {
         // Back leads to where the first season was opened from, so what the page was opened with stays, but not the episode.
+        String from = getHistoryKey();
         Intent intent = new Intent(getIntent());
         intent.putExtra("id", id);
         intent.putExtra("name", name);
@@ -923,6 +934,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         clearPreload();
         stopPlaybackForRefresh();
         openTitle(intent);
+        followTitle(from);
         showProgress();
     }
 
@@ -1365,6 +1377,11 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     private void onKeep() {
         Keep keep = findKeep();
+        // The page still shows the title, but the source in hand has just been said not to open.
+        if (keep == null && mVod.isUnopened()) {
+            Notify.show(R.string.keep_unopened);
+            return;
+        }
         Notify.show(keep != null ? R.string.keep_del : R.string.keep_add);
         if (keep != null) keep.delete();
         else createKeep();
@@ -1805,8 +1822,10 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private void onDecode() {
-        mClock.setCallback(null);
-        player().toggleDecode();
+        // The clock keeps going: with the same decoder after all (none other fits an encrypted film) nothing would start it
+        // again, and neither the progress nor the way on at the credits came any more.
+        player().toggleDecode(getPlaybackKey());
+        setPlaybackMode();
     }
 
     private void onTrack(View view) {
@@ -2717,7 +2736,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     protected void onDestroy() {
-        mVod.cancelRetry();
+        mVod.release();
         cancelPendingSeek();
         mClock.release();
         mDayTime.release();

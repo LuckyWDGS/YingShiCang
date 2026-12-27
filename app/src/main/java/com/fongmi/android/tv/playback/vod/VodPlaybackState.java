@@ -21,6 +21,7 @@ public class VodPlaybackState {
     private final Set<SourceId> failedSources;
     private final Set<String> failedLines;
     private final java.util.Map<String, com.fongmi.android.tv.cloudlogin.DriveLogins.LoginNeeded> loginNeeded = new java.util.LinkedHashMap<>();
+    private final java.util.Map<String, com.fongmi.android.tv.cloudlogin.LoginWay> loginWays = new java.util.HashMap<>();
     private final List<Vod> sources;
     private final List<Flag> flags;
     private VodPlayRequest pendingRequest;
@@ -45,6 +46,25 @@ public class VodPlaybackState {
     private String searchConfig;
     private String year;
     private long searchRevision;
+    // What a change of source leaves behind. Here and not with the page: made anew (another font size) it closed over a
+    // source that did not open, or waited for a retry that nobody made any more (2026-12-27, found in review).
+    private Carry carry;
+    private boolean inPlace;
+    private boolean unopened;
+    private Vod left;
+    private Vod leftPlain;
+    // What the card that now says 刚才的片源 was before.
+    private Vod marked;
+    private String leftConfig;
+    private VodPlayRequest pausedRetry;
+    private String switchReason = "";
+
+    /** The episode being watched when the source was changed, and the history it came from (key; empty: for any). */
+    record Carry(String key, String flag, String remarks, long position, long duration) {
+        Carry forAny() {
+            return new Carry("", flag, remarks, position, duration);
+        }
+    }
 
     public VodPlaybackState() {
         this.failedSources = new HashSet<>();
@@ -78,7 +98,63 @@ public class VodPlaybackState {
         useParse = false;
         fallbackSearchStarted = false;
         searchFinished = false;
+        carry = null;
+        inPlace = unopened = false;
+        left = leftPlain = marked = null;
+        leftConfig = null;
+        pausedRetry = null;
+        switchReason = "";
     }
+
+    Carry getCarry() { return carry; }
+    void setCarry(@Nullable Carry value) { carry = value; }
+
+    /** The page has shown the title from another source before the one in hand. */
+    boolean isInPlace() { return inPlace; }
+    void setInPlace(boolean value) { inPlace = value; }
+
+    /** The source in hand was picked for the title and has nothing to play: the page has no title of its own until the next one. */
+    boolean isUnopened() { return unopened; }
+    void setUnopened(boolean value) { unopened = value; }
+
+    static final String LEFT_REMARK = "刚才的片源";
+
+    /** The source a pick has left, as a card among the others and as one that says nothing, and the configuration it is of. */
+    void setLeft(@Nullable Vod value, @Nullable Vod plain, @Nullable String config) {
+        left = value;
+        leftPlain = plain;
+        leftConfig = config;
+    }
+
+    Vod getLeft() { return left; }
+
+    /** It stands first and says what it is, unless it is the one in hand. The card that did so before says again what it said. */
+    void offerLeft(String config, boolean inHand) {
+        // Of another configuration its key can stand for another source.
+        boolean offered = left != null && !inHand && Objects.equals(leftConfig, config);
+        Vod known = null;
+        for (int i = 0; i < sources.size(); i++) {
+            Vod item = sources.get(i);
+            // Another object each time: the list tells a changed card by that.
+            if (LEFT_REMARK.equals(item.getRemarks())) sources.set(i, item = marked);
+            if (offered && isSame(item, left)) known = item;
+        }
+        if (!offered) return;
+        marked = known != null ? known : leftPlain;
+        sources.removeIf(item -> isSame(item, left));
+        sources.add(0, left);
+    }
+
+    static boolean isSame(Vod one, Vod other) {
+        return one.getSiteKey().equals(other.getSiteKey()) && one.getId().equals(other.getId());
+    }
+
+    VodPlayRequest getPausedRetry() { return pausedRetry; }
+    void setPausedRetry(@Nullable VodPlayRequest value) { pausedRetry = value; }
+
+    /** Why the line in hand is left, while another is chosen for it or looked for. */
+    String getSwitchReason() { return switchReason; }
+    void setSwitchReason(String value) { switchReason = value; }
 
     void addFailedLine(Flag flag) {
         failedLines.add(flag.getFlag());
@@ -93,9 +169,11 @@ public class VodPlaybackState {
     }
 
     /** True the first time this drive is refused for want of a login. The last one refused is the last here: its words are shown. */
-    boolean addLoginNeeded(com.fongmi.android.tv.cloudlogin.DriveLogins.LoginNeeded login) {
+    boolean addLoginNeeded(com.fongmi.android.tv.cloudlogin.DriveLogins.LoginNeeded login, com.fongmi.android.tv.cloudlogin.LoginWay way) {
         boolean first = loginNeeded.remove(login.family()) == null;
         loginNeeded.put(login.family(), login);
+        // Of the source that refused it: a source tried after that one has another place, or none.
+        loginWays.put(login.family(), way);
         return first;
     }
 
@@ -106,6 +184,10 @@ public class VodPlaybackState {
 
     java.util.Collection<com.fongmi.android.tv.cloudlogin.DriveLogins.LoginNeeded> getLoginNeeded() {
         return loginNeeded.values();
+    }
+
+    com.fongmi.android.tv.cloudlogin.LoginWay getLoginWay() {
+        return com.fongmi.android.tv.cloudlogin.DriveLogins.loginWay(loginNeeded.values(), loginWays);
     }
 
     void loggedIn(String flag) {
@@ -352,6 +434,8 @@ public class VodPlaybackState {
 
     void setSelectFirstSource(boolean selectFirstSource) {
         this.selectFirstSource = selectFirstSource;
+        // Of the change that was waited for: it is made, or called off.
+        if (!selectFirstSource) switchReason = "";
     }
 
     boolean isAutoFallback() {

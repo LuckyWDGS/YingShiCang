@@ -217,7 +217,7 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
 
     private void onDecode() {
         if (player().isEmpty()) return;
-        player().toggleDecode();
+        player().toggleDecode(getPlaybackKey());
     }
 
     private void onTrack(View view) {

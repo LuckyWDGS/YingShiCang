@@ -116,6 +116,11 @@ public class Notify {
         return true;
     }
 
+    /** A line is on the screen. Main thread. */
+    public static boolean isShowing() {
+        return get().mNotice != null;
+    }
+
     /** Takes the offered line away before its time, if it is still up. Main thread. */
     public static void withdraw() {
         if (get().mOffered != null) get().hideNotice();

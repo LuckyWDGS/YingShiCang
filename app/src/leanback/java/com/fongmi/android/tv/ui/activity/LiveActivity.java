@@ -430,7 +430,7 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     }
 
     private void onDecode() {
-        player().toggleDecode();
+        player().toggleDecode(getPlaybackKey());
     }
 
     private void hideUI() {

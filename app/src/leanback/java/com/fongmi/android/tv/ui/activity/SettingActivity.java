@@ -123,7 +123,8 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     private String driveStatus = "";
     private boolean driveOpening;
     // The logins as they were when the plugin's window was opened from here; null before that.
-    private volatile DriveLogins.Stored driveStored;
+    private DriveLogins.Stored driveStored;
+    private final Object driveLock = new Object();
     private Drawable updateArrow;
     private boolean resumed;
     /** The progress notice is up for a switch of the configuration. */
@@ -488,7 +489,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         driveOpening = true;
         driveStatus = getString(DriveLoginEntry.state() == DriveLoginEntry.State.LOADING ? R.string.setting_home_drive_waiting : R.string.setting_home_drive_opening);
         Task.executor().execute(() -> {
-            driveStored = DriveLogins.stored();
+            isDriveRenewed(true);
             DriveLoginEntry.Outcome outcome = DriveLoginEntry.open(() -> !isFinishing() && !isDestroyed());
             App.post(() -> {
                 driveOpening = false;
@@ -504,6 +505,19 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         });
     }
 
+    /**
+     * Compared with what was stored when the window was opened, and that goes on as the new measure. Opened again at once, it
+     * is the opening that finds the login made before: it used to take it for the measure, and the change was never seen.
+     */
+    private boolean isDriveRenewed(boolean opening) {
+        synchronized (driveLock) {
+            if (driveStored == null && !opening) return false;
+            DriveLogins.Stored before = driveStored;
+            driveStored = DriveLogins.stored();
+            return before != null && DriveLogins.renewed(before, driveStored);
+        }
+    }
+
     /** The plugin's window has closed: what it stored may have changed. */
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
@@ -511,10 +525,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         if (!hasFocus || pages[0] == null) return;
         Task.executor().execute(() -> {
             DriveLogins.note();
-            DriveLogins.Stored before = driveStored;
-            if (before == null) return;
-            driveStored = DriveLogins.stored();
-            if (DriveLogins.renewed(before, driveStored)) App.post(() -> {
+            if (isDriveRenewed(false)) App.post(() -> {
                 if (!isFinishing() && !isDestroyed()) refresh();
             });
         });

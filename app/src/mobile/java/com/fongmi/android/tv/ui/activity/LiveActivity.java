@@ -439,7 +439,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
     }
 
     private void onDecode() {
-        player().toggleDecode();
+        player().toggleDecode(getPlaybackKey());
         setR1Callback();
     }
 

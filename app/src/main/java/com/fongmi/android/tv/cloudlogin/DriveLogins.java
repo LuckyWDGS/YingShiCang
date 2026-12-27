@@ -7,6 +7,7 @@ import androidx.annotation.VisibleForTesting;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.bean.Flag;
+import com.fongmi.android.tv.bean.Site;
 import com.github.catvod.utils.Prefers;
 
 import java.io.File;
@@ -87,7 +88,7 @@ public final class DriveLogins {
      * The drives logged in to anew since: what was held against their old login (可能已失效) is over. Until now it stayed in
      * Settings after the scan, until a line of that drive had played. Returns whether there are any.
      */
-    public static boolean renewed(Stored before, Stored now) {
+    public static synchronized boolean renewed(Stored before, Stored now) {
         List<String> families = changed(before, now);
         for (String family : families) {
             REFUSED.remove(family);
@@ -218,12 +219,15 @@ public final class DriveLogins {
         record(flag, true);
     }
 
-    public static void failed(String flag, Throwable error) {
+    public static void failed(String flag, Throwable error, Site site, List<Site> sites) {
         LoginNeeded login = loginNeeded(flag, error);
-        if (login != null) REFUSED.add(login.family());
+        if (login == null) return;
+        REFUSED.add(login.family());
+        // Another package's own login says nothing of the one Settings shows.
+        if (!LoginWay.isKept(login, site, sites)) return;
         // The source says there is no login while one is stored: that one is no use to it.
-        if (login != null && login.missing()) refused(login.family());
-        else if (authenticationFailure(error)) record(flag, false);
+        if (login.missing()) refused(login.family());
+        else record(flag, false);
     }
 
     private static synchronized void refused(String family) {
@@ -256,10 +260,6 @@ public final class DriveLogins {
             default -> "";
         };
         return !drive.isEmpty() && marked(scannedAmong(flags), flag) ? drive + "✓" : drive;
-    }
-
-    static boolean authenticationFailure(Throwable error) {
-        return said(error, DriveLogins::expired) != null;
     }
 
     // A generic 401/403 or a broken share says nothing about the drive login.
@@ -385,6 +385,23 @@ public final class DriveLogins {
     /** What the screen says once lines were refused for want of a login; empty if none was. */
     public static String loginText(java.util.Collection<LoginNeeded> needed) {
         return loginNotice(needed, LoginWay.NONE, "").text();
+    }
+
+    /**
+     * Where to log in, of all that were refused, the last one last. The place told is that one's; when the app knows none for
+     * it, the place of the drive refused before it is told with its name. The headline names them all, and 没找到登录的地方
+     * stood below a drive that Settings logs in to.
+     */
+    public static LoginWay loginWay(java.util.Collection<LoginNeeded> needed, java.util.Map<String, LoginWay> ways) {
+        List<LoginNeeded> all = new ArrayList<>(needed);
+        if (all.isEmpty()) return LoginWay.NONE;
+        LoginWay last = ways.getOrDefault(all.get(all.size() - 1).family(), LoginWay.NONE);
+        if (last != LoginWay.NONE && last != LoginWay.NOWHERE) return last;
+        for (int i = all.size() - 2; i >= 0; i--) {
+            LoginWay way = ways.getOrDefault(all.get(i).family(), LoginWay.NONE);
+            if (!way.path().isEmpty()) return way.naming(all.get(i).drive());
+        }
+        return last;
     }
 
     public static Notice loginNotice(java.util.Collection<LoginNeeded> needed, LoginWay way, String note) {

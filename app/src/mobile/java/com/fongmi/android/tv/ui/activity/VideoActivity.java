@@ -466,7 +466,14 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void setVodId(String id) {
+        String from = getHistoryKey();
         getIntent().putExtra("id", id);
+        followTitle(from);
+    }
+
+    /** The key the title in hand had until now: what was chosen for it (硬解/软解) stays. */
+    private void followTitle(String from) {
+        if (service() != null) player().followTitle(from, getHistoryKey());
     }
 
     @Override
@@ -553,8 +560,11 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void prepareSource(Vod item) {
+        String from = getHistoryKey();
         getIntent().putExtra("key", item.getSiteKey());
         getIntent().putExtra("id", item.getId());
+        followTitle(from);
+        checkKeepImg();
         mBinding.swipeLayout.setRefreshing(true);
         mBinding.swipeLayout.setEnabled(false);
         putPic(getIntent(), item.getPic());
@@ -937,6 +947,11 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     private void onKeep() {
         Keep keep = findKeep();
+        // The page still shows the title, but the source in hand has just been said not to open.
+        if (keep == null && mVod.isUnopened()) {
+            Notify.show(R.string.keep_unopened);
+            return;
+        }
         Notify.show(keep != null ? R.string.keep_del : R.string.keep_add);
         if (keep != null) keep.delete();
         else createKeep();
@@ -1071,8 +1086,9 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private void onDecode() {
-        mClock.setCallback(null);
-        player().toggleDecode();
+        // The clock keeps going: with the same decoder after all nothing would start it again (TV page).
+        player().toggleDecode(getPlaybackKey());
+        setPlaybackMode();
         setR1Callback();
     }
 
@@ -1128,6 +1144,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     private void onSwipeRefresh() {
         if (mBinding.progressLayout.isEmpty()) mVod.requestDetail();
+        else if (mVod.isUnopened()) mVod.reopen();
         else mVod.refresh();
     }
 
@@ -1713,7 +1730,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     protected void onDestroy() {
-        mVod.cancelRetry();
+        mVod.release();
         mClock.release();
         saveHistory(true);
         Timer.get().reset();

@@ -1,6 +1,8 @@
 package com.fongmi.android.tv.cloudlogin;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import com.fongmi.android.tv.bean.Site;
 
@@ -58,6 +60,20 @@ public class LoginWayTest {
         Site script = site("脚本", "https://example.com/a.js", "a.jar");
         assertEquals("当前配置里没找到登录的地方，请换线路或片源", way("夸克1", "请先登录", script, DriveLoginEntry.State.PRESENT, DRIVE, script));
         assertEquals("nothing is known yet", "", way("夸克1", "请先登录", GUARD, DriveLoginEntry.State.LOADING));
+    }
+
+    /** Its 请先去配置中心登录 had a login that works shown as expired in Settings. */
+    @Test
+    public void aSourceOfAnotherPackageSaysNothingOfTheLoginInSettings() {
+        List<Site> sites = List.of(DRIVE, GUARD, OTHER);
+        DriveLogins.LoginNeeded center = DriveLogins.loginNeeded("夸克1", new Exception("还没有配置夸克 Cookie，请先去配置中心登录夸克"));
+        DriveLogins.LoginNeeded code = DriveLogins.loginNeeded("夸父原1", new Exception("未扫码登录无法观看"));
+        DriveLogins.LoginNeeded expired = DriveLogins.loginNeeded("夸父原1", new Exception("登录已过期"));
+        assertFalse(LoginWay.isKept(center, OTHER, sites));
+        assertFalse(LoginWay.isKept(expired, OTHER, sites));
+        assertTrue(LoginWay.isKept(expired, GUARD, sites));
+        assertTrue(LoginWay.isKept(code, GUARD, sites));
+        assertTrue("without 我的云盘 nothing speaks against it", LoginWay.isKept(expired, OTHER, List.of(OTHER)));
     }
 
     @Test

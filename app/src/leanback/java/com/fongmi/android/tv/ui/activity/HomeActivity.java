@@ -403,6 +403,11 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
     private void announceUpdate() {
         String version = UpdateNotice.available();
         if (!mResumed || version.isEmpty() || isFinishing() || isDestroyed()) return;
+        // Said once and never again, so not in the place of another line, such as why a title did not open.
+        if (Notify.isShowing()) {
+            mBinding.actions.postDelayed(mAnnounceUpdate, 3000);
+            return;
+        }
         if (UpdateNotice.announce(version)) Notify.show(getString(R.string.update_found_notice, version));
     }
 

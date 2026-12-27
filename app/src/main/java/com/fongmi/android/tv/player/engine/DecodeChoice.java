@@ -28,9 +28,18 @@ public final class DecodeChoice {
      * cast has its address there, and among those the press holds from one to the next.
      */
     public void onStart(String key) {
-        String next = key != null && key.contains(AppDatabase.SYMBOL) ? key : "";
+        String next = title(key);
         if (!Objects.equals(title, next)) picked = null;
         title = next;
+    }
+
+    /** The same title goes on under another key: from another source, with its next season, or the source gave it another id. */
+    public void follow(String from, String to) {
+        if (title(from).equals(title)) title = title(to);
+    }
+
+    private static String title(String key) {
+        return key != null && key.contains(AppDatabase.SYMBOL) ? key : "";
     }
 
     public int of(PlayerEngine.Type type) {
@@ -38,15 +47,16 @@ public final class DecodeChoice {
         return picked != null ? picked : softwareFirst.getAsBoolean() ? PlayerEngine.SOFT : PlayerEngine.HARD;
     }
 
-    public void toggle(PlayerEngine.Type type) {
+    /** key: of the page the button is on. Pressed before its film has an address, the press is for that film. */
+    public void toggle(PlayerEngine.Type type, String key) {
+        onStart(key);
+        toggle(type);
+    }
+
+    private void toggle(PlayerEngine.Type type) {
         int other = of(type) == PlayerEngine.HARD ? PlayerEngine.SOFT : PlayerEngine.HARD;
         if (type == PlayerEngine.Type.MPV) mpv = other;
         else picked = other;
-    }
-
-    /** Pressed in this title: then no other engine takes over because the software decoder is slow. */
-    public boolean isSoftwarePicked() {
-        return picked != null && picked == PlayerEngine.SOFT;
     }
 
     /** A decoder has failed: MPV goes on with the other one. Exo plays the same again, its own fallbacks having been tried. */

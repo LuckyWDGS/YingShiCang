@@ -43,6 +43,22 @@ public record LoginWay(String path, String verb, String hint, String label) {
         return center(refuser, sites, NOWHERE);
     }
 
+    /**
+     * Whether the login a source has just refused is the one kept where the app can see it, by the package of 我的云盘. A source
+     * of another package speaks of its own: its 请先去配置中心登录 marked a login as expired in Settings that worked.
+     */
+    public static boolean isKept(DriveLogins.LoginNeeded login, Site refuser, List<Site> sites) {
+        if (login.asks() == DriveLogins.Asks.CENTER) return false;
+        if (login.asks() == DriveLogins.Asks.SCAN) return true;
+        for (Site site : sites) if (DriveLoginEntry.API.equals(site.getApi())) return samePackage(refuser, site);
+        return true;
+    }
+
+    /** The same place, for a screen that speaks of several drives: which of them can be logged in to there. */
+    LoginWay naming(String drive) {
+        return new LoginWay(path, (verb.equals("扫码") ? "扫码登录" : verb) + drive, "", label);
+    }
+
     private static LoginWay center(Site refuser, List<Site> sites, LoginWay without) {
         for (Site site : sites) {
             // A hidden one cannot be picked in the source list.

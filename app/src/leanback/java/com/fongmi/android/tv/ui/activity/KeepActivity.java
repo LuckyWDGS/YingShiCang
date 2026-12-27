@@ -114,7 +114,8 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
         if (event.getType() == RefreshEvent.Type.KEEP) getKeep();
         // The history tells where each was left and which season was watched last. The favorites are the same.
         if (event.getType() != RefreshEvent.Type.HISTORY) return;
-        setHistory(mAdapter.getItems());
+        // Those that are kept, not those on the page: one kept a moment ago, or given another id, is only on its way there.
+        setHistory(Keep.getVod());
         mAdapter.redrawUpdated();
     }
 
