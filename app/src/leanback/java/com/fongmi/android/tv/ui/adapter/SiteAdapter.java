@@ -67,6 +67,11 @@ public class SiteAdapter extends RecyclerView.Adapter<SiteAdapter.ViewHolder> {
         return Math.max(0, items.indexOf(item));
     }
 
+    /** Whether a source shown is still in use. Another configuration, or the same loaded again, has another one under its key. */
+    public static boolean isCurrent(List<Site> sites, Site item) {
+        return sites.stream().anyMatch(site -> site == item);
+    }
+
     @Override
     public int getItemCount() {
         return mItems.size();

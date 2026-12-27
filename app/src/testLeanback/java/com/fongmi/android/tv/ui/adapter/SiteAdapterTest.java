@@ -8,6 +8,8 @@ import org.junit.Test;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 public class SiteAdapterTest {
 
@@ -29,6 +31,15 @@ public class SiteAdapterTest {
         assertEquals(0, SiteAdapter.position(shown, site("hidden")));
         assertEquals(0, SiteAdapter.position(shown, new Site()));
         assertEquals(0, SiteAdapter.position(List.of(), site("home")));
+    }
+
+    /** The list of one configuration, open while another was put in place, made its source the home source of that one. */
+    @Test
+    public void aSourceOfAnotherConfigurationIsNotTheOneInUse() {
+        Site shown = site("home");
+        assertTrue(SiteAdapter.isCurrent(List.of(site("first"), shown), shown));
+        assertFalse("The same key in another configuration", SiteAdapter.isCurrent(List.of(site("first"), site("home")), shown));
+        assertFalse(SiteAdapter.isCurrent(List.of(), shown));
     }
 
     private static Site site(String key) {

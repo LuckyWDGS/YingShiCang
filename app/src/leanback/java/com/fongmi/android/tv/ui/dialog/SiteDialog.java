@@ -22,6 +22,7 @@ import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.activity.VodActivity;
 import com.fongmi.android.tv.ui.adapter.SiteAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
+import com.fongmi.android.tv.utils.Notify;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickListener {
@@ -194,13 +195,20 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
     }
 
     private void open(Site item) {
-        VodActivity.start(requireActivity(), item.getKey());
+        if (isCurrent(item)) VodActivity.start(requireActivity(), item.getKey());
         dismiss();
     }
 
     private void setHome(Site item) {
-        if (listener != null) listener.setSite(item);
+        if (listener != null && isCurrent(item)) listener.setSite(item);
         dismiss();
+    }
+
+    /** Not when a phone, say, has put another configuration in place since the list was opened. */
+    private boolean isCurrent(Site item) {
+        boolean current = SiteAdapter.isCurrent(VodConfig.get().getSites(), item);
+        if (!current) Notify.show(com.fongmi.android.tv.R.string.source_changed);
+        return current;
     }
 
     @Override
