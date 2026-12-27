@@ -36,6 +36,7 @@ import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.model.SiteViewModel;
+import com.fongmi.android.tv.source.SourceManager;
 import com.fongmi.android.tv.ui.adapter.TypeAdapter;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.fragment.FolderFragment;
@@ -58,6 +59,9 @@ import java.util.Locale;
  * from Home's source list with the source's key alone; it asks for the rest itself, also when Android brings it back.
  */
 public class VodActivity extends BaseActivity implements TypeAdapter.OnClickListener {
+
+    // VOD_LOADING comes before the load itself; after this one has begun, or none does.
+    private static final long LOAD_BEGINS_MS = 2_000;
 
     private ActivityVodBinding mBinding;
     private SiteViewModel mViewModel;
@@ -184,8 +188,9 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
     /** From nothing: the configuration first, then the source. */
     private void load() {
         forget();
+        // Begun again while it waited, it has waited since then (source_page's ms).
+        if (!mAsked) mStarted = SystemClock.elapsedRealtime();
         mAsked = true;
-        mStarted = SystemClock.elapsedRealtime();
         setStatus(getString(R.string.source_page_waiting), false);
         mViewModel.awaitConfig(() -> {
             if (isFinishing() || isDestroyed()) return;
@@ -232,14 +237,25 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
         mViewModel.cancelPage();
         getFolders().forEach(FolderFragment::suspend);
         if (mPage == null && mAsked) setStatus(getString(R.string.source_page_waiting), false);
+        App.post(mAwait, LOAD_BEGINS_MS);
     }
 
-    /** A load has ended. */
+    /**
+     * A load tells its end itself (onConfigEvent). Without one there is none to come: a Home that Android destroys behind
+     * this page takes the configuration with it (EntryActivity.close). Then this has it loaded.
+     */
+    private final Runnable mAwait = () -> mViewModel.awaitConfig(this::settle);
+
+    /** A load has ended, or has been waited for in vain. */
     private void settle() {
         if (isFinishing() || isDestroyed()) return;
-        switch (SourcePage.settled(!VodConfig.get().getSites().isEmpty(), mSite, findSite())) {
+        App.removeCallbacks(mAwait);
+        switch (SourcePage.settled(!VodConfig.get().getSites().isEmpty(), SourceManager.busy(), mSite, findSite())) {
             case CHANGED -> load();
             case KEPT -> mViewModel.awaitConfig(this::resume);
+            case SWITCHING -> {
+                // The end of the switch says what becomes of the page.
+            }
             case NO_CONFIG -> {
                 // Not load(): that would have the configuration that has just failed loaded once more.
                 forget();
@@ -255,11 +271,10 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
         getFolders().forEach(FolderFragment::resume);
     }
 
-    /** Whether a card can be pressed. Should nothing be loading the configuration that is waited for, this has it loaded. */
+    /** Whether a card can be pressed; if not, that is said. */
     public boolean canPress() {
         if (isCurrent()) return true;
         Notify.show(R.string.source_page_waiting);
-        mViewModel.awaitConfig(this::settle);
         return false;
     }
 
@@ -416,7 +431,8 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onConfigEvent(ConfigEvent event) {
         if (event.type() == ConfigEvent.Type.VOD_LOADING) suspend();
-        else if (event.isVod()) settle();
+        // Posted: a switch that failed puts the configuration before back in a message of its own, which this can overtake.
+        else if (event.isVod()) App.post(this::settle);
     }
 
     @Override
@@ -462,7 +478,7 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
 
     @Override
     protected void onDestroy() {
-        App.removeCallbacks(mRunnable);
+        App.removeCallbacks(mRunnable, mAwait);
         if (mAsked && isFinishing()) log("left");
         super.onDestroy();
     }

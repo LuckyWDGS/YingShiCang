@@ -207,16 +207,24 @@ public class SourcePageTest {
     /** The end of a load that came after the page had given up waiting changed nothing: 重试 had to be pressed. */
     @Test
     public void aLoadThatEndsLateStillOpensThePage() {
-        assertEquals(Settled.CHANGED, SourcePage.settled(true, new Site(), Site.get("a", "a")));
+        assertEquals(Settled.CHANGED, SourcePage.settled(true, false, new Site(), Site.get("a", "a")));
     }
 
     @Test
     public void aSwitchThatFailsLeavesThePageAndAnyOtherLoadMakesItAnew() {
         Site shown = Site.get("a", "a");
-        assertEquals(Settled.KEPT, SourcePage.settled(true, shown, shown));
-        assertEquals("Another source with the same key", Settled.CHANGED, SourcePage.settled(true, shown, Site.get("a", "a")));
-        assertEquals("No such source any more", Settled.CHANGED, SourcePage.settled(true, shown, new Site()));
-        assertEquals(Settled.NO_CONFIG, SourcePage.settled(false, shown, new Site()));
+        assertEquals(Settled.KEPT, SourcePage.settled(true, false, shown, shown));
+        assertEquals("Another source with the same key", Settled.CHANGED, SourcePage.settled(true, false, shown, Site.get("a", "a")));
+        assertEquals("No such source any more", Settled.CHANGED, SourcePage.settled(true, false, shown, new Site()));
+        assertEquals(Settled.NO_CONFIG, SourcePage.settled(false, false, shown, new Site()));
+    }
+
+    /** An older load ending meanwhile, or 45 s gone by, took the page away that the switch, failing, would have left. */
+    @Test
+    public void aSwitchStillUnderWayDecidesNothing() {
+        Site shown = Site.get("a", "a");
+        assertEquals(Settled.SWITCHING, SourcePage.settled(false, true, shown, new Site()));
+        assertEquals("Its sources are there, the rest of it is not yet", Settled.CHANGED, SourcePage.settled(true, true, shown, Site.get("a", "a")));
     }
 
     private static Class filtered(String id, Filter... filters) {

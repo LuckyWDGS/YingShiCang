@@ -77,15 +77,18 @@ public final class SourcePage {
     }
 
     /** What the end of a load of the configuration means for a page. */
-    public enum Settled {NO_CONFIG, KEPT, CHANGED}
+    public enum Settled {NO_CONFIG, SWITCHING, KEPT, CHANGED}
 
     /**
      * {@code shown} is the source the page was made from, {@code now} the one under its key. They are compared as objects:
      * another configuration, or the same loaded again, has another one there; the configuration that comes back when a switch
      * fails still has this one. A page that gave up waiting was made from none, so a load that ends late still opens it.
+     * Without sources in use the user's switch can still be under way ({@code switching}), and the page be kept after all: it was
+     * an older load that ended, or the switch takes longer than the page waits.
      */
-    public static Settled settled(boolean configured, Site shown, Site now) {
-        return !configured ? Settled.NO_CONFIG : shown == now ? Settled.KEPT : Settled.CHANGED;
+    public static Settled settled(boolean configured, boolean switching, Site shown, Site now) {
+        if (!configured) return switching ? Settled.SWITCHING : Settled.NO_CONFIG;
+        return shown == now ? Settled.KEPT : Settled.CHANGED;
     }
 
     /** What to say of an answer: why a plugin has none counts more than that there is none. */
