@@ -21,6 +21,7 @@ import okhttp3.*;
 public final class LogUploader {
     private static final AtomicBoolean BUSY = new AtomicBoolean();
     private static final MediaType GZIP = MediaType.get("application/gzip");
+    private static final String PACKED = "ysc-log-upload";
     private volatile Call call;
     private volatile boolean canceled;
     public void cancel() { canceled = true; Call request = call; if (request != null) request.cancel(); }
@@ -52,8 +53,10 @@ public final class LogUploader {
     /**
      * What an upload came to: the number the receiver filed the batch under (empty: there was nothing to send), and
      * whether the batch could be deleted here afterwards. One that could not is sent once more by the next upload.
+     * {@code note}: what the user is told became of the configuration's address (AddressChoice), "" for nothing.
      */
-    public record Sent(String reportId, boolean cleared) {
+    public record Sent(String reportId, boolean cleared, String note) {
+        Sent(String reportId, boolean cleared) { this(reportId, cleared, ""); }
         public boolean nothing() { return reportId.isEmpty(); }
     }
 
@@ -113,9 +116,10 @@ public final class LogUploader {
         File packed = null;
         try {
             if (canceled) throw new InterruptedIOException("已取消");
+            clearLeftovers();
             RingLog.Batch batch = store.snapshot();
             if (batch.bytes() == 0) return new Sent("", true);
-            packed = File.createTempFile("ysc-log-upload", ".gz");
+            packed = File.createTempFile(PACKED, ".gz");
             Packed body = pack(store, batch, choice, packed);
             String from = "", why = "";
             for (int i = 0; ; i++) {
@@ -135,13 +139,19 @@ public final class LogUploader {
                 }
                 boolean cleared = clear(store, batch);
                 log(outcome(cleared), receiver.name(), body, started);
-                return new Sent(reportId, cleared);
+                return new Sent(reportId, cleared, choice.note());
             }
         } finally {
             if (packed != null && !packed.delete()) packed.deleteOnExit();
             BUSY.set(false);
             call = null;
         }
+    }
+
+    /** The file of an upload whose process ended first: it is the log, and may end with an address sent for once. Only one upload runs (BUSY). */
+    private static void clearLeftovers() {
+        File[] left = new File(System.getProperty("java.io.tmpdir", ".")).listFiles((folder, name) -> name.startsWith(PACKED) && name.endsWith(".gz"));
+        if (left != null) for (File file : left) file.delete();
     }
 
     /** The word log_upload has for a confirmed upload; LogSummary counts every one that begins with ok. */
@@ -268,6 +278,7 @@ public final class LogUploader {
      * Writes the summary (LogSummary), the batch and, when the user said yes to it, the configuration's address
      * gzip-compressed into {@code target}. The batch is read twice: once for the summary, which comes first, once to send.
      * The address is in this file alone, not in the log on the device: digest and size cover it, so a receipt does too.
+     * It has a line of its own, also after a log that breaks off inside one: fetch_logs.py takes it out by that.
      */
     private static Packed pack(RingLog store, RingLog.Batch batch, AddressChoice address, File target) throws IOException {
         byte[] lead = lead(store, batch, new com.fongmi.android.tv.diagnostics.LogSummary());
@@ -275,14 +286,41 @@ public final class LogUploader {
         java.security.MessageDigest hash;
         try { hash = java.security.MessageDigest.getInstance("SHA-256"); }
         catch (Exception e) { throw new IOException(e); }
-        try (OutputStream out = new java.util.zip.GZIPOutputStream(new java.security.DigestOutputStream(new FileOutputStream(target), hash), 8192)) {
+        Counted out = new Counted(new java.util.zip.GZIPOutputStream(new java.security.DigestOutputStream(new FileOutputStream(target), hash), 8192));
+        try (out) {
             out.write(lead);
             store.stream(batch, out);
+            if (tail.length > 0 && out.last != '\n') out.write('\n');
             out.write(tail);
         }
         StringBuilder digest = new StringBuilder();
         for (byte b : hash.digest()) digest.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
-        return new Packed(target, digest.toString(), target.length(), lead.length + batch.bytes() + tail.length);
+        return new Packed(target, digest.toString(), target.length(), out.count);
+    }
+
+    /** How much was written before the compression, and with what it ended. */
+    private static final class Counted extends FilterOutputStream {
+        private long count;
+        private int last = '\n';
+
+        Counted(OutputStream out) {
+            super(out);
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            out.write(b);
+            count++;
+            last = b;
+        }
+
+        @Override
+        public void write(byte[] bytes, int offset, int length) throws IOException {
+            if (length <= 0) return;
+            out.write(bytes, offset, length);
+            count += length;
+            last = bytes[offset + length - 1];
+        }
     }
 
     /**

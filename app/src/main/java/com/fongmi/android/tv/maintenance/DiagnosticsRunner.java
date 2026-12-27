@@ -20,6 +20,7 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Future;
+import java.util.function.Supplier;
 
 /**
  * What the diagnostics page does, apart from how a screen shows it: the manual log upload and the short speed
@@ -122,8 +123,11 @@ public final class DiagnosticsRunner {
         start(job, abort, () -> sampled(sample.call()));
     }
 
-    /** @param address what the user said about the configuration's address; the page asks each time (UploadQuestion) */
-    public void upload(Context context, AddressChoice address) {
+    /**
+     * @param address what the user said about the configuration's address; the page asks each time (UploadQuestion)
+     * @param inUse   the address of the configuration in use, asked again when the upload begins
+     */
+    public void upload(Context context, AddressChoice address, Supplier<String> inUse) {
         List<LogUploader.Receiver> receivers = LogUploader.receivers();
         if (receivers.isEmpty()) {
             put(Job.UPLOAD, new State(Step.FAILED, "上传失败", "此版本未内置日志服务地址，无法上传。"));
@@ -131,19 +135,19 @@ public final class DiagnosticsRunner {
         }
         Context app = context.getApplicationContext();
         if (!address.kept().isEmpty()) DiagnosticLog.write(app, "config_address_kept", "why=" + address.kept());
-        upload(address, uploader -> uploader.upload(DiagnosticLog.store(), receivers, DeviceReport.encode(app), DeviceId.get(app), "manual", address));
+        upload(uploader -> {
+            // The facts first: whatever is loaded after them, the address is the one of the configuration they tell of.
+            String facts = DeviceReport.encode(app);
+            return uploader.upload(DiagnosticLog.store(), receivers, facts, DeviceId.get(app), "manual", address.against(inUse.get()));
+        });
     }
 
     void upload(Sender sender) {
-        upload(AddressChoice.NONE, sender);
-    }
-
-    void upload(AddressChoice address, Sender sender) {
         // The log is on its way: another press changes nothing (user 2026-12-23: a second tap broke the first upload off).
         if (running == Job.UPLOAD) return;
         waiting.clear();
         LogUploader uploader = new LogUploader();
-        start(Job.UPLOAD, uploader::cancel, () -> uploaded(sender.send(uploader), address.note()));
+        start(Job.UPLOAD, uploader::cancel, () -> uploaded(sender.send(uploader)));
         lastUpload = operation;
     }
 
@@ -213,10 +217,9 @@ public final class DiagnosticsRunner {
         return new State(Step.DONE, speed, String.format(Locale.ROOT, "%s：%s（%.2f MB/s）\n读取 %.2f MB，用时 %d ms，响应 %d ms\n仅短时吞吐样本，解码与长期稳定性未验证", data.kind(), speed, data.mbps() / 8, data.bytes() / 1_000_000.0, data.elapsedMs(), data.firstResponseMs()));
     }
 
-    /** note: what became of the configuration's address, "" when there is nothing to tell. */
-    private static State uploaded(LogUploader.Sent sent, String note) {
+    private static State uploaded(LogUploader.Sent sent) {
         if (sent.nothing()) return new State(Step.NOTHING, "没有新日志", "没有新的日志要上传。");
-        String more = note.isEmpty() ? "" : "\n" + note;
+        String more = sent.note().isEmpty() ? "" : "\n" + sent.note();
         return new State(Step.DONE, "已上传", sent.cleared()
                 ? "已上传，本机这批日志已清理。" + more + "\n反馈问题时，把下面的设备 ID 告诉我们，就能找到这份日志。"
                 : "已上传。本机这批日志没删掉，下次上传会再传一遍，不影响使用。" + more, sent.reportId());

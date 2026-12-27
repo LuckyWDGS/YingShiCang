@@ -30,13 +30,13 @@ public final class UploadQuestion {
         if (runner.state(DiagnosticsRunner.Job.UPLOAD).step() == DiagnosticsRunner.Step.RUNNING) return;
         AddressChoice choice = AddressChoice.of(inUse());
         if (!choice.asks()) {
-            runner.upload(activity, choice);
+            runner.upload(activity, choice, UploadQuestion::inUse);
             return;
         }
         AlertDialog dialog = new MaterialAlertDialogBuilder(activity).setTitle("上传日志")
                 .setMessage("把正在使用的配置地址一起发给作者，方便测试和修复？\n\n" + choice.address())
-                .setNegativeButton("不附地址", (d, which) -> runner.upload(activity, choice))
-                .setPositiveButton("附上地址", (d, which) -> runner.upload(activity, choice.attached()))
+                .setNegativeButton("不附地址", (d, which) -> runner.upload(activity, choice, UploadQuestion::inUse))
+                .setPositiveButton("附上地址", (d, which) -> runner.upload(activity, choice.attached(), UploadQuestion::inUse))
                 .show();
         // Shown as it is sent: a line that ends inside a word must not get a hyphen of its own (Android 9 and older).
         TextView message = dialog.findViewById(android.R.id.message);
