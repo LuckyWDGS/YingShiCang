@@ -53,7 +53,7 @@ public final class LogUploader {
     /**
      * What an upload came to: the number the receiver filed the batch under (empty: there was nothing to send), and
      * whether the batch could be deleted here afterwards. One that could not is sent once more by the next upload.
-     * {@code note}: what the user is told became of the configuration's address (AddressChoice), "" for nothing.
+     * {@code note}: what the user is told became of the configuration's address (UploadAddress), "" for nothing.
      */
     public record Sent(String reportId, boolean cleared, String note) {
         Sent(String reportId, boolean cleared) { this(reportId, cleared, ""); }
@@ -90,18 +90,17 @@ public final class LogUploader {
     }
 
     public Sent upload(RingLog store, java.util.List<Receiver> receivers, String deviceInfo, String deviceId, String by) throws IOException {
-        return upload(store, receivers, deviceInfo, deviceId, by, AddressChoice.NONE);
+        return upload(store, receivers, deviceInfo, deviceId, by, UploadAddress.NONE);
     }
 
     /**
      * @param deviceInfo base64url device facts for X-Device-Info, or empty to omit the header.
      * @param deviceId   anonymous {@link DeviceId} the server files this device's logs under, or empty.
      * @param by         what asked for the upload: manual, or auto:reason,… (told to the receiver in upload.by)
-     * @param address    what the user said about the configuration's address; without effect on an upload nobody asked for
+     * @param address    the address of the configuration in use, which ends the log that is sent
      */
-    public Sent upload(RingLog store, java.util.List<Receiver> receivers, String deviceInfo, String deviceId, String by, AddressChoice address) throws IOException {
+    public Sent upload(RingLog store, java.util.List<Receiver> receivers, String deviceInfo, String deviceId, String by, UploadAddress address) throws IOException {
         String asked = by == null || by.isEmpty() ? "manual" : by;
-        AddressChoice choice = asked.equals("manual") ? address : AddressChoice.NONE;
         if (receivers.isEmpty()) throw new IOException("此版本未内置日志服务地址，无法上传。");
         // An address that cannot be used is passed over; with none left the first one's problem is told.
         java.util.List<Receiver> usable = new java.util.ArrayList<>();
@@ -120,11 +119,11 @@ public final class LogUploader {
             RingLog.Batch batch = store.snapshot();
             if (batch.bytes() == 0) return new Sent("", true);
             packed = File.createTempFile(PACKED, ".gz");
-            Packed body = pack(store, batch, choice, packed);
+            Packed body = pack(store, batch, address, packed);
             String from = "", why = "";
             for (int i = 0; ; i++) {
                 Receiver receiver = receivers.get(i);
-                Route route = new Route(receiver.name(), from, why, asked, choice.fact());
+                Route route = new Route(receiver.name(), from, why, asked, address.fact());
                 long started = System.nanoTime();
                 String reportId;
                 try {
@@ -139,7 +138,7 @@ public final class LogUploader {
                 }
                 boolean cleared = clear(store, batch);
                 log(outcome(cleared), receiver.name(), body, started);
-                return new Sent(reportId, cleared, choice.note());
+                return new Sent(reportId, cleared, address.note());
             }
         } finally {
             if (packed != null && !packed.delete()) packed.deleteOnExit();
@@ -148,7 +147,7 @@ public final class LogUploader {
         }
     }
 
-    /** The file of an upload whose process ended first: it is the log, and may end with an address sent for once. Only one upload runs (BUSY). */
+    /** The file of an upload whose process ended first: it is the log, and may end with an address, which is not to stay in a file. Only one upload runs (BUSY). */
     private static void clearLeftovers() {
         File[] left = new File(System.getProperty("java.io.tmpdir", ".")).listFiles((folder, name) -> name.startsWith(PACKED) && name.endsWith(".gz"));
         if (left != null) for (File file : left) file.delete();
@@ -242,7 +241,7 @@ public final class LogUploader {
 
     /**
      * What the receiver is told about this upload (the device facts' "upload"): to, from and why, what asked, and whether
-     * the log ends with the configuration's address (AddressChoice.fact; the address itself is never in the facts).
+     * the log ends with the configuration's address (UploadAddress.fact; the address itself is never in the facts).
      */
     record Route(String to, String from, String why, String by, String address) {}
 
@@ -275,12 +274,11 @@ public final class LogUploader {
     private record Packed(File file, String digest, long sent, long raw) {}
 
     /**
-     * Writes the summary (LogSummary), the batch and, when the user said yes to it, the configuration's address
-     * gzip-compressed into {@code target}. The batch is read twice: once for the summary, which comes first, once to send.
+     * Writes the summary (LogSummary), the batch and the configuration's address gzip-compressed into {@code target}. The batch is read twice: once for the summary, which comes first, once to send.
      * The address is in this file alone, not in the log on the device: digest and size cover it, so a receipt does too.
      * It has a line of its own, also after a log that breaks off inside one: fetch_logs.py takes it out by that.
      */
-    private static Packed pack(RingLog store, RingLog.Batch batch, AddressChoice address, File target) throws IOException {
+    private static Packed pack(RingLog store, RingLog.Batch batch, UploadAddress address, File target) throws IOException {
         byte[] lead = lead(store, batch, new com.fongmi.android.tv.diagnostics.LogSummary());
         byte[] tail = address.line(java.time.Instant.now().toString()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
         java.security.MessageDigest hash;

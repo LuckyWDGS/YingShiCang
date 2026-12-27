@@ -20,7 +20,6 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Future;
-import java.util.function.Supplier;
 
 /**
  * What the diagnostics page does, apart from how a screen shows it: the manual log upload and the short speed
@@ -123,23 +122,15 @@ public final class DiagnosticsRunner {
         start(job, abort, () -> sampled(sample.call()));
     }
 
-    /**
-     * @param address what the user said about the configuration's address; the page asks each time (UploadQuestion)
-     * @param inUse   the address of the configuration in use, asked again when the upload begins
-     */
-    public void upload(Context context, AddressChoice address, Supplier<String> inUse) {
+    /** 上传日志: the log, the device facts and the address of the configuration in use (UploadAddress). */
+    public void upload(Context context) {
         List<LogUploader.Receiver> receivers = LogUploader.receivers();
         if (receivers.isEmpty()) {
             put(Job.UPLOAD, new State(Step.FAILED, "上传失败", "此版本未内置日志服务地址，无法上传。"));
             return;
         }
         Context app = context.getApplicationContext();
-        if (!address.kept().isEmpty()) DiagnosticLog.write(app, "config_address_kept", "why=" + address.kept());
-        upload(uploader -> {
-            // The facts first: whatever is loaded after them, the address is the one of the configuration they tell of.
-            String facts = DeviceReport.encode(app);
-            return uploader.upload(DiagnosticLog.store(), receivers, facts, DeviceId.get(app), "manual", address.against(inUse.get()));
-        });
+        upload(uploader -> uploader.upload(DiagnosticLog.store(), receivers, DeviceReport.encode(app), DeviceId.get(app), "manual", UploadAddress.inUse()));
     }
 
     void upload(Sender sender) {

@@ -301,7 +301,7 @@ def printable(value):
 
 
 def address_in(text):
-    """The configuration's address: the app writes it at the end of a log whose user agreed to send it; None without one."""
+    """The configuration's address: the app writes it at the end of the log it sends; None without one."""
     parts = ADDRESS.split(text)
     return plain(parts[-1].split("\n", 1)[0]) if len(parts) > 1 else None
 
@@ -381,13 +381,9 @@ def report_facts(row, info, show_address=False):
             lines.append("  配置地址：" + (address_in(unpacked(row["store"].read(row["key"])).decode("utf-8", errors="replace")) or "日志里没有找到"))
             lines.append("  （地址来自上传，谁都可以伪造；打开配置就会运行里面的插件，只在测试模拟器里打开）")
         else:
-            lines.append("  配置地址：用户附上了，加 --show-address 才显示")
-    elif address == "declined":
-        lines.append("  配置地址：用户选了不附")
-    elif address == "kept:changed":
-        lines.append("  配置地址：用户同意附上，但上传时配置已经换了，没有附")
+            lines.append("  配置地址：有，加 --show-address 才显示")
     elif address.startswith("kept:"):
-        lines.append(f"  配置地址：没有问，地址不适合外传（{printable(address).removeprefix('kept:')}）")
+        lines.append(f"  配置地址：没有附，地址不适合外传（{printable(address).removeprefix('kept:')}）")
     return lines
 
 
@@ -574,7 +570,7 @@ def main():
     config = sub.add_parser("config", help="设备或某次上传用的配置和加载情况")
     config.add_argument("which", help="设备 ID 或报告编号")
     config.add_argument("-n", type=int, default=10, help="看这台设备最近几次上传（默认 10）")
-    config.add_argument("--show-address", action="store_true", help="显示用户同意附上的配置地址")
+    config.add_argument("--show-address", action="store_true", help="显示随日志附上的配置地址")
     match = sub.add_parser("match", help="哪些设备用的是你手上的这份配置")
     match.add_argument("source", help="配置文件；或一个地址，要加 --fetch")
     match.add_argument("--fetch", action="store_true", help="下载你输入的这个地址的文字来比对")

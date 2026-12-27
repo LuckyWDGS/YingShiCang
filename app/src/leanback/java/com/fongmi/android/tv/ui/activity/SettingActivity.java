@@ -71,7 +71,6 @@ import com.fongmi.android.tv.ui.dialog.SourceLineDialog;
 import com.fongmi.android.tv.source.CatalogStore;
 import com.fongmi.android.tv.source.SourceManager;
 import com.fongmi.android.tv.ui.dialog.UaDialog;
-import com.fongmi.android.tv.ui.dialog.UploadQuestion;
 import com.fongmi.android.tv.utils.FileUtil;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.PermissionUtil;
@@ -436,7 +435,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     private Row uploadRow() {
         Supplier<DiagnosticsRunner.State> state = () -> runner.state(DiagnosticsRunner.Job.UPLOAD);
         BooleanSupplier idle = () -> state.get().step() == DiagnosticsRunner.Step.IDLE;
-        Row row = action(R.string.setting_home_upload, R.string.setting_home_upload_hint, () -> UploadQuestion.upload(this, runner));
+        Row row = action(R.string.setting_home_upload, R.string.setting_home_upload_hint, () -> runner.upload(this));
         row.value = () -> state.get().word();
         row.text = () -> idle.getAsBoolean() ? getString(R.string.setting_home_upload_hint) : "";
         row.report = () -> state.get().report();

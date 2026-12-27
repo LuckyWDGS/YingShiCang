@@ -13,10 +13,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Whether a configuration address may be offered for an upload (user 2026-12-26). Such an address can be somebody's
+ * Whether a configuration address may go along with an upload (user 2026-12-26). Such an address can be somebody's
  * paid or private subscription, or point at their home, and no mask is sure to find the secret in it: so it goes along
- * whole or not at all, and whatever is not plainly a public address is a no. What passes is still shown to the user,
- * who decides; this only keeps the question from being asked about an address that should not leave the device.
+ * whole or not at all, and whatever is not plainly a public address is a no. Nobody looks at it in between.
  */
 public final class AddressSafety {
 
@@ -91,7 +90,7 @@ public final class AddressSafety {
     private AddressSafety() {
     }
 
-    /** One word for what keeps the address here, "" when it may be offered. The word is all the log is told. */
+    /** One word for what keeps the address here, "" when it may go along. The word is all the receiver is told. */
     public static String problem(String address) {
         if (address == null || address.isEmpty()) return "empty";
         if (!address.regionMatches(true, 0, "http://", 0, 7) && !address.regionMatches(true, 0, "https://", 0, 8)) return "scheme";

@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * or native on Android 11+), the system ending the app as not responding, the start-up guard pausing loads, three
  * launches in a row whose configuration would not load, and three ends for want of memory within a day. 15s after the
  * launch or the failure; each reason once a UTC day, at most three automatic uploads a device a day, three attempts for
- * what waits (AutoUploadState). Every other upload stays manual. The log stays on the device whatever happens.
+ * what waits (AutoUploadState). Every other upload stays manual; what goes along is the same (UploadAddress). The log stays on the device whatever happens.
  */
 public final class AutoLogUpload {
 
@@ -101,7 +101,7 @@ public final class AutoLogUpload {
         write(marker, new AutoUploadState.Pending(attempt, pending.reasons()).format());
         String sent = String.join(",", due);
         try {
-            new LogUploader().upload(DiagnosticLog.store(), receivers, DeviceReport.encode(context), DeviceId.get(context), "auto:" + sent);
+            new LogUploader().upload(DiagnosticLog.store(), receivers, DeviceReport.encode(context), DeviceId.get(context), "auto:" + sent, UploadAddress.inUse());
             marker.delete();
             Prefers.put(LEDGER, AutoUploadState.sent(ledger, due).format());
             DiagnosticLog.write(context, "auto_upload", "ok reasons=" + sent + " attempt=" + attempt);

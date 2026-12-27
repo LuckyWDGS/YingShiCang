@@ -136,7 +136,7 @@
     <string name="setting_home_group_upload">日志上传</string>
     <string name="setting_home_group_probe">播放诊断</string>
     <string name="setting_home_upload">上传日志</string>
-    <string name="setting_home_upload_hint">上传诊断日志和设备信息（型号、系统、解码能力、片源数量、配置识别码），不含账号、播放地址或片名；配置地址先问你再附。服务器确认保存后才清除这批日志。</string>
+    <string name="setting_home_upload_hint">上传诊断日志、设备信息和正在用的配置地址，方便作者测试和修复。不含账号、网盘登录、IP、播放地址和片名；带口令的、家里网络的配置地址不会发。应用崩溃等情况下会自动上传一次，内容相同。</string>
     <string name="setting_home_device_id">本机设备 ID</string>
     <string name="setting_home_log_usage">日志占用</string>
     <string name="setting_home_report">报告编号\n%s</string>

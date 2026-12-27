@@ -130,14 +130,14 @@ public class LogUploadTest {
             assertEquals("kept\nx", out.toString("UTF-8"));
         }
     }
-    /** The user's yes: the address is the last line, the receipt covers it, and nothing but a word about it is in the facts. */
-    @Test public void theAddressTheUserAgreedToEndsTheUploadedLogAndNothingElse() throws Exception {
+    /** The address is the last line, the receipt covers it, and nothing but a word about it is in the facts. */
+    @Test public void theAddressInUseEndsTheUploadedLogAndNothingElse() throws Exception {
         String address = "http://www.天天影视.com/tv.json";
-        AddressChoice yes = AddressChoice.of(address).attached();
+        UploadAddress inUse = UploadAddress.of(address);
         try (OneShot r2 = new OneShot(502); OneShot aliyun = new OneShot(200)) {
             RingLog ring = ring();
             assertEquals(new LogUploader.Sent("test-report", true, "配置地址也一起发给作者了。"), new LogUploader().upload(ring,
-                    List.of(new LogUploader.Receiver("r2", r2.url()), new LogUploader.Receiver("aliyun", aliyun.url())), "eyJtb2RlbCI6IlRWIn0", "K7Q2-9MZD", "manual", yes));
+                    List.of(new LogUploader.Receiver("r2", r2.url()), new LogUploader.Receiver("aliyun", aliyun.url())), "eyJtb2RlbCI6IlRWIn0", "K7Q2-9MZD", "manual", inUse));
             Map<String,String> headers = aliyun.headers.get(10, TimeUnit.SECONDS);
             String log = unpacked(aliyun.body);
             assertTrue(log, log.matches("(?s).*\nkept\n[^\t\n]+\tconfig_address\turl=" + java.util.regex.Pattern.quote(address) + "\n"));
@@ -158,14 +158,14 @@ public class LogUploadTest {
         RingLog ring = new RingLog(directory, 4096); ring.append("kept");
         for (File file : directory.listFiles()) try (FileOutputStream out = new FileOutputStream(file, true)) { out.write("2026-12-26T00:00:00Z\tbroken\toff".getBytes(StandardCharsets.UTF_8)); }
         try (OneShot server = new OneShot(200)) {
-            new LogUploader().upload(ring, List.of(new LogUploader.Receiver("main", server.url())), "", "", "manual", AddressChoice.of(address).attached());
+            new LogUploader().upload(ring, List.of(new LogUploader.Receiver("main", server.url())), "", "", "auto:crash", UploadAddress.of(address));
             Map<String,String> headers = server.headers.get(10, TimeUnit.SECONDS);
             String log = unpacked(server.body);
             assertTrue(log, log.matches("(?s).*\tbroken\toff\n[^\t\n]+\tconfig_address\turl=" + java.util.regex.Pattern.quote(address) + "\n"));
             assertEquals(String.valueOf(log.getBytes(StandardCharsets.UTF_8).length), headers.get("X-Log-Bytes"));
         }
     }
-    /** It can hold an address the user agreed to send once; the process that wrote it did not come to delete it. */
+    /** It can hold an address; the process that wrote it did not come to delete it. */
     @Test public void whatAnUploadLeftWhoseProcessEndedIsGoneWithTheNextOne() throws Exception {
         File left = File.createTempFile("ysc-log-upload", ".gz"), other = File.createTempFile("ysc-update", ".gz");
         try (OneShot server = new OneShot(200)) {
@@ -176,18 +176,17 @@ public class LogUploadTest {
             assertEquals(0, now.length);
         } finally { left.delete(); other.delete(); }
     }
-    @Test public void withoutAYesOnlyAWordSaysWhyThereIsNoAddress() throws Exception {
-        assertEquals("kept:changed", withoutAddress("manual", AddressChoice.of("http://www.example.com/tv.json").attached().against("http://www.example.org/tv.json")).get("address").getAsString());
-        assertEquals("declined", withoutAddress("manual", AddressChoice.of("http://www.example.com/tv.json")).get("address").getAsString());
-        assertEquals("kept:query", withoutAddress("manual", AddressChoice.of("http://www.example.com/tv.json?token=abc").attached()).get("address").getAsString());
+    /** By hand or not: an upload somebody has pressed for is no reason to send a key along. */
+    @Test public void anAddressThatIsNobodyElsesBusinessLeavesOnlyAWord() throws Exception {
+        for (String by : List.of("manual", "auto:crash,config")) {
+            assertEquals("kept:query", withoutAddress(by, UploadAddress.of("http://www.example.com/tv.json?token=abc")).get("address").getAsString());
+            assertEquals("kept:ip", withoutAddress(by, UploadAddress.of("http://192.168.1.8/example.json")).get("address").getAsString());
+            assertNull(withoutAddress(by, UploadAddress.of("")).get("address"));
+        }
     }
-    /** An upload nobody asked for takes no address, whatever it is given. */
-    @Test public void anAutomaticUploadNeverTakesAnAddress() throws Exception {
-        assertNull(withoutAddress("auto:crash", AddressChoice.of("http://www.example.com/tv.json").attached()).get("address"));
-    }
-    private static com.google.gson.JsonObject withoutAddress(String by, AddressChoice choice) throws Exception {
+    private static com.google.gson.JsonObject withoutAddress(String by, UploadAddress address) throws Exception {
         try (OneShot server = new OneShot(200)) {
-            new LogUploader().upload(ring(), List.of(new LogUploader.Receiver("main", server.url())), "", "", by, choice);
+            new LogUploader().upload(ring(), List.of(new LogUploader.Receiver("main", server.url())), "", "", by, address);
             Map<String,String> headers = server.headers.get(10, TimeUnit.SECONDS);
             String log = unpacked(server.body);
             assertTrue(log, log.endsWith("\nkept\n"));
