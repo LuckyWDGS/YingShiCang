@@ -2,6 +2,8 @@ package com.fongmi.android.tv.playback.vod;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import androidx.media3.common.C;
@@ -57,6 +59,8 @@ public class VodLineFlowTest {
     private boolean session;
     private int finished;
     private final List<String> reasons = new ArrayList<>();
+    private Runnable scheduled;
+    private long scheduledMs;
     private final List<String> switchReasons = new ArrayList<>();
     private boolean fromCollect;
     private String pickedYear = "";
@@ -1706,6 +1710,87 @@ public class VodLineFlowTest {
         assertEquals("other", key);
     }
 
+    private void refused() {
+        controller.playbackError("HTTP 403", false, true);
+    }
+
+    @Test
+    public void aRefusedAddressIsAskedForAnewTwiceTheSecondTimeAfterAPause() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24), line("线路二", 24));
+        addressArrives();
+        assertTrue("nothing has played", controller.isUntried());
+        refused();
+        assertEquals("at once", 2, requests.size());
+        addressArrives();
+        refused();
+        assertEquals(2, requests.size());
+        assertEquals(VodPlaybackController.REFUSED_PAUSE_MS, scheduledMs);
+        assertTrue("the spinner stands", controller.isAddressAwaited());
+        scheduled.run();
+        assertEquals(3, requests.size());
+        assertEquals("线路一", last().getFlag());
+        addressArrives();
+        refused();
+        assertEquals("then the next line", "线路二", last().getFlag());
+        assertEquals(List.of("线路二"), switched);
+    }
+
+    @Test
+    public void whateverIsPressedDuringThePauseTakesItsPlace() {
+        for (int press = 0; press < 5; press++) {
+            controller.reset();
+            requests.clear();
+            saved("线路一", "第5集");
+            open(line("线路一", 24), line("线路二", 24));
+            addressArrives();
+            refused();
+            addressArrives();
+            refused();
+            Runnable due = scheduled;
+            assertNotNull(due);
+            switch (press) {
+                case 0 -> controller.selectEpisode(state.getFlag().getEpisodes().get(7));
+                case 1 -> controller.pickFlag(state.getFlags().get(1));
+                case 2 -> pickSource("qb");
+                case 3 -> controller.cancelRetry();
+                default -> controller.reset();
+            }
+            assertNull("press " + press, scheduled);
+            int asked = requests.size();
+            // One that was on its way all the same.
+            due.run();
+            assertEquals("press " + press, asked, requests.size());
+            key = KEY;
+        }
+    }
+
+    @Test
+    public void anEpisodeThatHasPlayedIsNoneToTakeARefusalFor() {
+        saved("线路一", "第5集");
+        open(line("线路一", 24));
+        addressArrives();
+        controller.playbackReady();
+        assertFalse(controller.isUntried());
+        // The source gives it another address: the same episode still.
+        controller.updateVod(vodOf(fresh("线路一", 24)));
+        controller.refresh();
+        addressArrives();
+        assertFalse(controller.isUntried());
+        controller.selectEpisode(state.getFlag().getEpisodes().get(7));
+        addressArrives();
+        assertTrue(controller.isUntried());
+    }
+
+    private static Vod vodOf(Flag... lines) {
+        Vod vod = new Vod() {
+            @Override public String getName() { return "QA"; }
+            @Override public String getId() { return ID; }
+        };
+        vod.getFlags().addAll(List.of(lines));
+        return vod;
+    }
+
     /** Its year forgotten, a remake of the same name would be taken for it by itself. */
     @Test
     public void aSourcePickedByHandThatTellsNoYearKeepsTheOneKnown() {
@@ -2759,6 +2844,8 @@ public class VodLineFlowTest {
         @Override public void showSwitchSource(Vod item, String reason) { switchReasons.add(reason); }
         @Override public void showNoNext(boolean reversed) {}
         @Override public void showNoPrev(boolean reversed) {}
+        @Override public void schedule(Runnable action, long ms) { scheduled = action; scheduledMs = ms; }
+        @Override public void unschedule(Runnable action) { if (scheduled == action) scheduled = null; }
         @Override public void finishVod(String reason) { finished++; reasons.add(reason); }
     }
 }

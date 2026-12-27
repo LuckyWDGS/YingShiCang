@@ -128,6 +128,7 @@ public class VodPlaybackController {
 
     public void reset() {
         preloader.clear();
+        cancelRetry();
         cachedDetail = false;
         deferredFailure = null;
         deferredError = null;
@@ -226,6 +227,7 @@ public class VodPlaybackController {
      * so too).
      */
     private void forgetFailure() {
+        cancelRetry();
         shownFailure = null;
         deferredFailure = null;
         deferredError = null;
@@ -711,7 +713,7 @@ public class VodPlaybackController {
     /** The address in hand was asked for and has neither come nor been given up, or will be asked for again once the
      *  source's detail is there: the spinner belongs on screen. */
     public boolean isAddressAwaited() {
-        return deferredError != null || state.getPendingRequest() != null && state.getPendingRequest() != shownFailure;
+        return deferredError != null || pausedRetry != null || state.getPendingRequest() != null && state.getPendingRequest() != shownFailure;
     }
 
     private void selectFlag(Flag item, boolean force) {
@@ -908,6 +910,7 @@ public class VodPlaybackController {
         // The way back to the first source ends here (sourcesExhausted sets it anew): another one, taken before the first had
         // answered, was said to lack the very episode it opened on (2026-12-24, found in review).
         settling = null;
+        cancelRetry();
         pickedLine = null;
         shownFailure = null;
         detailAt = -1;
@@ -981,6 +984,18 @@ public class VodPlaybackController {
      * round of the same answer is not waited for.
      */
     public void playbackError(String msg, boolean sourceRefused) {
+        playbackError(msg, sourceRefused, false);
+    }
+
+    // Before the source is asked for another address the second time, when a server refused the one before at once.
+    static final long REFUSED_PAUSE_MS = 1000;
+
+    /**
+     * addressRefused: a server elsewhere refused the address and was asked only once (RefusedAddressPolicy). The player used
+     * to ask it four times over some seconds, in which some servers come round: a second is left for that.
+     */
+    public void playbackError(String msg, boolean sourceRefused, boolean addressRefused) {
+        cancelRetry();
         // The same address started once more (OK in full screen) and failed again: nothing shown until it is dealt with.
         shownFailure = null;
         if (cachedDetail) {
@@ -999,7 +1014,11 @@ public class VodPlaybackController {
             // 3s (its local component was restarting) and the retry played. The log tells such a retry apart;
             // the screen shows the spinner for every one and says nothing (user 2026-12-23).
             host.onPlaybackRetry(retries.used() == 1 && !playing.matches(startedRequest));
-            refresh();
+            if (addressRefused && retries.used() > 1) {
+                pausedRetry = playing;
+                host.onPlaybackRequested();
+                host.schedule(retryDue, REFUSED_PAUSE_MS);
+            } else refresh();
             return;
         }
         if (askStaleDetail()) {
@@ -1017,6 +1036,22 @@ public class VodPlaybackController {
         fallbackPolicy.playbackError();
     }
 
+    // The request to be asked again in a moment. Whatever is asked, picked or opened meanwhile takes its place.
+    private VodPlayRequest pausedRetry;
+    private final Runnable retryDue = this::retryAfterPause;
+
+    private void retryAfterPause() {
+        VodPlayRequest due = pausedRetry;
+        pausedRetry = null;
+        if (due != null && due == state.getPlayingRequest() && due.matches(state.getActiveRequest())) refresh();
+    }
+
+    public void cancelRetry() {
+        if (pausedRetry == null) return;
+        pausedRetry = null;
+        host.unschedule(retryDue);
+    }
+
     /** The player's failure waits for the source's detail, after which the film is asked for again: the spinner stands meanwhile. */
     private void deferError(String msg, boolean sourceRefused) {
         deferredError = msg;
@@ -1031,6 +1066,12 @@ public class VodPlaybackController {
 
     // The request that last reached READY: a failure of any other request happened before it played.
     private VodPlayRequest startedRequest;
+
+    /** The episode now to be played has not played on this page, neither under this address nor under one it had before. */
+    public boolean isUntried() {
+        Episode episode = findEpisode(state.getPlayingRequest());
+        return episode != null && episode != findEpisode(startedRequest);
+    }
 
     public void playbackReady() {
         if (state.getPlayingRequest() == null) return;

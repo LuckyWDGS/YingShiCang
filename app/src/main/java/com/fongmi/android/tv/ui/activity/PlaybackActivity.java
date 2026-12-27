@@ -290,11 +290,16 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         return null;
     }
 
+    /** Whether an address refused by its server is not asked for again by the player (PlaySpec). */
+    protected boolean isRefusalFinal() {
+        return false;
+    }
+
     private void startPlayerInternal(String key, Result result, boolean useParse, long timeout, long startPositionMs, MediaMetadata metadata) {
         attachPlayerView();
         updateNavigationKey(key);
-        if (result.needParse() || useParse) player().parse(key, result, useParse, metadata, startPositionMs);
-        else player().start(PlaySpec.from(result, key, metadata), timeout, startPositionMs);
+        if (result.needParse() || useParse) player().parse(key, result, useParse, metadata, startPositionMs, isRefusalFinal());
+        else player().start(PlaySpec.from(result, key, metadata).setRefusalFinal(isRefusalFinal()), timeout, startPositionMs);
     }
 
     private void bindPlaybackService() {

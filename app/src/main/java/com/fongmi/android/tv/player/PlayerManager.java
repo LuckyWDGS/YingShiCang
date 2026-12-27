@@ -83,6 +83,8 @@ public class PlayerManager implements ParseCallback {
     private boolean started;
     // The error being reported came from the source's own local server (SourceRefusal).
     private boolean sourceRefused;
+    // It was a server's refusal, taken at its first word (RefusedAddressPolicy).
+    private boolean addressRefused;
     private final TrackSelectionState trackSelection = new TrackSelectionState();
     private int retry;
     private final DecodeChoice decode = new DecodeChoice(DecodeSetting::isVideoPrefer);
@@ -453,6 +455,13 @@ public class PlayerManager implements ParseCallback {
         return value;
     }
 
+    /** As takeSourceRefused, of an address refused by a server elsewhere that was asked only once. */
+    public boolean takeAddressRefused() {
+        boolean value = addressRefused;
+        addressRefused = false;
+        return value;
+    }
+
     private boolean isMpvEngine() {
         return engine != null && engine.getType() == PlayerEngine.Type.MPV;
     }
@@ -773,13 +782,13 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void parse(String key, Result result, boolean useParse, MediaMetadata metadata) {
-        parse(key, result, useParse, metadata, C.TIME_UNSET);
+        parse(key, result, useParse, metadata, C.TIME_UNSET, false);
     }
 
-    public void parse(String key, Result result, boolean useParse, MediaMetadata metadata, long startPositionMs) {
+    public void parse(String key, Result result, boolean useParse, MediaMetadata metadata, long startPositionMs, boolean refusalFinal) {
         stopParse();
         pendingStartPositionMs = startPositionMs;
-        PlaySpec requested = PlaySpec.fromParse(result, key, metadata);
+        PlaySpec requested = PlaySpec.fromParse(result, key, metadata).setRefusalFinal(refusalFinal);
         // A parse request always owns a new PlaySpec.  Drop the previous
         // temporary HEVC fallback marker here as well as in start(), otherwise
         // a long lived manager could retain an old media graph until the next
@@ -990,6 +999,7 @@ public class PlayerManager implements ParseCallback {
                     && currentMediaMatchesSpec()) App.removeCallbacks(runnable);
             if (state == Player.STATE_READY && trySoftwareHevcFallback()) return;
             if (state == Player.STATE_READY) {
+                spec.setRefusalFinal(false);
                 startPreloadIfReady();
                 observeResource(true);
             }
@@ -1032,6 +1042,7 @@ public class PlayerManager implements ParseCallback {
                     || player.getPlayerError() != e) return;
             com.fongmi.android.tv.player.exo.SourceRefusal refusal = com.fongmi.android.tv.player.exo.SourceRefusal.of(e);
             sourceRefused = refusal != null;
+            addressRefused = spec.isRefusalFinal() && com.fongmi.android.tv.player.exo.ExoUtil.isAddressRefused(e);
             DiagnosticLog.write(App.get(), "playback_error", e.getErrorCodeName() + " engine=" + (engine instanceof com.fongmi.android.tv.player.exo.ExoPlayerEngine ? "exo" : "mpv") + (refusal == null ? "" : " " + refusal.log()));
             PlayerEngine.ErrorAction action = engine.handleError(e);
             // Ending the session here left a live stream that carried on with no session in the log (TCL, 2026-11-10).

@@ -41,6 +41,8 @@ public class PlaySpec {
     private String key;
     private String url;
     private Drm drm;
+    // Read by the player's loading threads.
+    private volatile boolean refusalFinal;
 
     private PlaySpec(String key, String url, Map<String, String> headers, String format, Drm drm, List<Sub> subs, List<Danmaku> danmakus, MediaMetadata metadata) {
         this.key = key;
@@ -101,6 +103,19 @@ public class PlaySpec {
 
     public void setFormat(String format) {
         this.format = format;
+    }
+
+    /**
+     * Whether a server's refusal of the address is taken at its first word (RefusedAddressPolicy): the page asks its source
+     * for another one then. Off unless the page says so, and over once the film has been ready.
+     */
+    public boolean isRefusalFinal() {
+        return refusalFinal;
+    }
+
+    public PlaySpec setRefusalFinal(boolean refusalFinal) {
+        this.refusalFinal = refusalFinal;
+        return this;
     }
 
     public Drm getDrm() {

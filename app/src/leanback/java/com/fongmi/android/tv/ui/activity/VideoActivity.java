@@ -732,7 +732,17 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public boolean preloadPlayback(Result result, long startPositionMs, MediaMetadata metadata) {
-        return player().preload(PlaySpec.from(result, getHistoryKey(), metadata), startPositionMs, isShortDrama());
+        return player().preload(PlaySpec.from(result, getHistoryKey(), metadata).setRefusalFinal(hasSource()), startPositionMs, isShortDrama());
+    }
+
+    /** The title is a source's, which can be asked for another address; one pushed or cast has only that. */
+    private boolean hasSource() {
+        return !SiteApi.PUSH.equals(getKey()) && !getIntent().getBooleanExtra("cast", false);
+    }
+
+    @Override
+    protected boolean isRefusalFinal() {
+        return hasSource() && mVod.isUntried();
     }
 
     @Override
@@ -2165,7 +2175,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         cancelPendingSeek();
         // Here already: a failure that waits for the source's detail is dealt with only when that has come.
         dropHold();
-        mVod.playbackError(msg, player().takeSourceRefused());
+        mVod.playbackError(msg, player().takeSourceRefused(), player().takeAddressRefused());
     }
 
     @Override
@@ -2707,6 +2717,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     protected void onDestroy() {
+        mVod.cancelRetry();
         cancelPendingSeek();
         mClock.release();
         mDayTime.release();

@@ -154,6 +154,14 @@ public interface VodPlaybackHost {
     /** The page closes, with nothing to show. reason: to be said on the page behind it. */
     void finishVod(String reason);
 
+    default void schedule(Runnable action, long ms) {
+        com.fongmi.android.tv.App.post(action, ms);
+    }
+
+    default void unschedule(Runnable action) {
+        com.fongmi.android.tv.App.removeCallbacks(action);
+    }
+
     /** Whether the source of this title lists every season as a title of its own, and the page links them (短剧漫剧 on the TV). */
     default boolean linksSeasons() {
         return false;

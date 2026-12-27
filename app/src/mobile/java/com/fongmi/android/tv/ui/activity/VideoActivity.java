@@ -594,7 +594,17 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public boolean preloadPlayback(Result result, long startPositionMs, MediaMetadata metadata) {
-        return player().preload(PlaySpec.from(result, getHistoryKey(), metadata), startPositionMs, isShortDrama());
+        return player().preload(PlaySpec.from(result, getHistoryKey(), metadata).setRefusalFinal(hasSource()), startPositionMs, isShortDrama());
+    }
+
+    /** The title is a source's, which can be asked for another address; one pushed or cast has only that. */
+    private boolean hasSource() {
+        return !SiteApi.PUSH.equals(getKey()) && !getIntent().getBooleanExtra("cast", false);
+    }
+
+    @Override
+    protected boolean isRefusalFinal() {
+        return hasSource() && mVod.isUntried();
     }
 
     @Override
@@ -1367,7 +1377,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     protected void onError(String msg) {
-        mVod.playbackError(msg, player().takeSourceRefused());
+        mVod.playbackError(msg, player().takeSourceRefused(), player().takeAddressRefused());
     }
 
     @Override
@@ -1703,6 +1713,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     protected void onDestroy() {
+        mVod.cancelRetry();
         mClock.release();
         saveHistory(true);
         Timer.get().reset();
