@@ -12,8 +12,10 @@ import androidx.room.PrimaryKey;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.db.AppDatabase;
+import com.fongmi.android.tv.discovery.AiDramaRunner;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.Diffable;
 import com.fongmi.android.tv.utils.Task;
@@ -66,6 +68,11 @@ public class History implements Diffable<History> {
     @SerializedName("cid")
     private int cid;
 
+    // Added to the time a row was last watched, which puts it aside: no list finds it. A 短剧 watched on on another source is
+    // kept that way, where any other title's row is deleted. It tells that another title of its name is another title, and
+    // comes back with its card once there is one.
+    private static final long ASIDE = Long.MIN_VALUE;
+
     private transient long saveTime;
 
     public History() {
@@ -104,8 +111,11 @@ public class History implements Diffable<History> {
         return find(VodConfig.getCid(), key);
     }
 
+    /** Not one that is put aside: its title goes on where the other source was left, unless there are two of its name. */
     public static History find(int cid, String key) {
-        return AppDatabase.get().getHistoryDao().find(cid, key);
+        History row = AppDatabase.get().getHistoryDao().find(cid, key);
+        if (row == null || !row.isAside()) return row;
+        return !row.isMark() && isShared(cid, key, findByName(cid, row.getVodName())) ? row.back() : null;
     }
 
     public static List<History> findByName(String name) {
@@ -119,6 +129,40 @@ public class History implements Diffable<History> {
         } catch (Exception e) {
             return Collections.emptyList();
         }
+    }
+
+    /**
+     * Whether the source is 短剧漫剧. While its configuration is not there to tell, any may be: that costs a card too many,
+     * the other way two titles become one for good.
+     */
+    public static boolean isDrama(int cid, String site) {
+        if (cid != VodConfig.getCid() || VodConfig.get().getSites().isEmpty()) return !SiteApi.PUSH.equals(site);
+        return AiDramaRunner.supportedApi(VodConfig.get().getSite(site).getApi());
+    }
+
+    private static boolean isShared(int cid, String key, List<History> rows) {
+        return SameName.isShared(key, rows.stream().map(History::getKey).toList(), site -> isDrama(cid, site));
+    }
+
+    /** The rows a title can go on from, the last watched first: those of its name, or its own alone when two 短剧 have the name. */
+    public static List<History> related(int cid, String key, String name) {
+        return related(cid, key, findByName(cid, name));
+    }
+
+    private static List<History> related(int cid, String key, List<History> rows) {
+        boolean shared = isShared(cid, key, rows);
+        return rows.stream().filter(row -> !row.isMark() && (!shared || row.getKey().equals(key))).toList();
+    }
+
+    /** This 短剧 exists, of which nothing else is known: left for another source before it had played, or its card deleted. */
+    public static void mark(int cid, String key, String name) {
+        if (name == null || name.isEmpty()) return;
+        History row = new History();
+        row.setKey(key);
+        row.setCid(cid);
+        row.setVodName(name);
+        row.setCreateTime(ASIDE);
+        if (isDrama(cid, row.getSiteKey())) AppDatabase.get().getHistoryDao().insert(row);
     }
 
     public static void delete(int cid) {
@@ -135,13 +179,12 @@ public class History implements Diffable<History> {
 
     /** cid: the configuration the records belong to, not whichever is in use by the time each one is written. */
     public static void sync(int cid, List<History> targets) {
+        // All of them first: the row of another source, being the newest, had both 短剧 of the name turned away.
+        targets.forEach(target -> mark(cid, target.cid(cid).getKey(), target.getVodName()));
         targets.forEach(target -> {
-            List<History> items = findByName(cid, target.getVodName());
-            if (items.isEmpty()) target.cid(cid).save();
-            else {
-                long latestTime = items.stream().mapToLong(History::getCreateTime).max().orElse(0L);
-                if (target.getCreateTime() > latestTime) target.cid(cid).mergeFrom(items, true).save();
-            }
+            List<History> items = target.takeable();
+            long latestTime = items.stream().mapToLong(History::getCreateTime).max().orElse(ASIDE);
+            if (items.isEmpty() || target.getCreateTime() > latestTime) target.mergeFrom(items, true).save();
         });
     }
 
@@ -393,31 +436,54 @@ public class History implements Diffable<History> {
         return item;
     }
 
-    public History merge() {
-        return merge(false);
-    }
-
     // Among the rows of its own configuration: with those of the one in use, a film left after a phone had put another
     // configuration in place deleted that one's history of the title (2026-12-23, found in review).
-    private History merge(boolean force) {
-        return mergeFrom(findByName(getCid(), getVodName()), force);
+    public History merge() {
+        return mergeFrom(takeable(), false);
+    }
+
+    // What a row about to be written can take in. With two 短剧 of the name that is nothing, and those put aside while there
+    // was only one get their cards back.
+    private List<History> takeable() {
+        List<History> rows = findByName(getCid(), getVodName());
+        if (isShared(getCid(), getKey(), rows)) rows.stream().filter(row -> row.isAside() && !row.isMark()).forEach(row -> row.back().save());
+        return related(getCid(), getKey(), rows);
+    }
+
+    public boolean isAside() {
+        return createTime < ASIDE / 2;
+    }
+
+    // Nothing was watched: a row is only ever put aside for one of about its length.
+    private boolean isMark() {
+        return isAside() && duration <= 0;
+    }
+
+    private History back() {
+        createTime -= ASIDE;
+        return this;
+    }
+
+    /** Its title goes on in the row of another source. */
+    private void giveWay() {
+        if (!isDrama(getCid(), getSiteKey())) delete();
+        else if (!isAside()) {
+            createTime += ASIDE;
+            save();
+        }
     }
 
     private History mergeFrom(List<History> items, boolean force) {
         List<History> matches = items.stream().filter(item -> item.shouldMerge(this, force)).toList();
         if (matches.isEmpty()) return this;
         matches.get(0).copyTo(this);
-        matches.forEach(History::delete);
+        matches.forEach(History::giveWay);
         return this;
     }
 
     public void replace(String key) {
         delete();
         setKey(key);
-    }
-
-    public History save(int cid) {
-        return cid(cid).merge(true).save();
     }
 
     public History save() {
@@ -432,11 +498,20 @@ public class History implements Diffable<History> {
         return this;
     }
 
+    /** Its card is deleted, and with it what it stood for. That there are two 短剧 of the name stays known. */
+    public History forget() {
+        List<History> rows = findByName(getCid(), getVodName());
+        delete();
+        if (isShared(getCid(), getKey(), rows)) mark(getCid(), getKey(), getVodName());
+        else rows.stream().filter(History::isAside).forEach(History::delete);
+        return this;
+    }
+
     public void findEpisode(List<Flag> flags) {
         if (flags.isEmpty()) return;
         setVodFlag(flags.get(0).getFlag());
         if (!flags.get(0).getEpisodes().isEmpty()) setVodRemarks(flags.get(0).getEpisodes().get(0).getName());
-        for (History item : findByName(getCid(), getVodName())) {
+        for (History item : related(getCid(), getKey(), getVodName())) {
             if (getPosition() >= 0) break;
             for (Flag flag : flags) {
                 Episode episode = flag.find(item.getVodRemarks(), true);

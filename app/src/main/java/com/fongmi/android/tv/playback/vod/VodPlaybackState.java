@@ -49,6 +49,8 @@ public class VodPlaybackState {
     // What a change of source leaves behind. Here and not with the page: made anew (another font size) it closed over a
     // source that did not open, or waited for a retry that nobody made any more (2026-12-27, found in review).
     private Carry carry;
+    // The 短剧 that another source goes on with, by its history's key; empty when there are two of the name, null for none.
+    private String drama;
     private boolean inPlace;
     private boolean unopened;
     private Vod left;
@@ -110,6 +112,7 @@ public class VodPlaybackState {
         fallbackSearchStarted = false;
         searchFinished = false;
         carry = null;
+        drama = null;
         inPlace = unopened = false;
         left = leftPlain = offered = marked = null;
         leftConfig = null;
@@ -123,6 +126,10 @@ public class VodPlaybackState {
 
     Carry getCarry() { return carry; }
     void setCarry(@Nullable Carry value) { carry = value; }
+
+    @Nullable
+    String getDrama() { return drama; }
+    void setDrama(@Nullable String value) { drama = value; }
 
     /** The page has shown the title from another source before the one in hand. */
     boolean isInPlace() { return inPlace; }

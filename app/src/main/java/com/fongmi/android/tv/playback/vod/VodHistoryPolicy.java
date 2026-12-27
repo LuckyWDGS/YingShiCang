@@ -7,6 +7,7 @@ import androidx.media3.common.C;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.History;
+import com.fongmi.android.tv.bean.SameName;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.setting.Setting;
@@ -50,7 +51,7 @@ public class VodHistoryPolicy {
     public String wanted(String key, int cid, String mark, String name) {
         if (!TextUtils.isEmpty(mark)) return mark;
         History history = History.find(cid, key);
-        if (history == null) history = History.findByName(cid, name).stream().findFirst().orElse(null);
+        if (history == null) history = History.related(cid, key, name).stream().findFirst().orElse(null);
         return history == null ? "" : history.getVodRemarks();
     }
 
@@ -71,6 +72,21 @@ public class VodHistoryPolicy {
         }
     }
 
+    /** Whether the source is 短剧漫剧, where a name stands for as many titles as it has ids. */
+    public boolean isDrama(int cid, String site) {
+        return History.isDrama(cid, site);
+    }
+
+    /** The 短剧 a title opened by its card goes on with (SameName.dramaOf). */
+    public String dramaOf(History history) {
+        return SameName.dramaOf(history.getKey(), History.findByName(history.getCid(), history.getVodName()).stream().map(History::getKey).toList(), site -> isDrama(history.getCid(), site));
+    }
+
+    /** A 短剧 is left for another source. Without a row of its own that one's history would pass for the other of its name. */
+    public void mark(String key, int cid, String name) {
+        if (!Setting.isIncognito()) History.mark(cid, key, name);
+    }
+
     private History create(String key, int cid, Vod item) {
         History history = new History();
         history.setKey(key);
@@ -88,7 +104,9 @@ public class VodHistoryPolicy {
         if (history == null || !history.canSave() || Setting.isIncognito()) return;
         History copy = copyForSave(history);
         Task.executeSerial(() -> {
-            copy.merge().save();
+            // Not a place only carried along to a source that has not played: it took the title's card away with it, and
+            // showed none itself (2026-12-27, found in review).
+            if (copy.getCreateTime() > 0) copy.merge().save();
             if (exit) RefreshEvent.history();
         });
     }

@@ -1,0 +1,598 @@
+package com.fongmi.android.tv.playback.vod;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import androidx.media3.common.C;
+import androidx.media3.common.MediaMetadata;
+import androidx.room.InvalidationTracker;
+
+import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.bean.Config;
+import com.fongmi.android.tv.bean.Episode;
+import com.fongmi.android.tv.bean.Flag;
+import com.fongmi.android.tv.bean.History;
+import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.bean.Site;
+import com.fongmi.android.tv.bean.Track;
+import com.fongmi.android.tv.bean.Vod;
+import com.fongmi.android.tv.db.AppDatabase;
+import com.fongmi.android.tv.db.dao.ConfigDao;
+import com.fongmi.android.tv.db.dao.DeviceDao;
+import com.fongmi.android.tv.db.dao.HistoryDao;
+import com.fongmi.android.tv.db.dao.KeepDao;
+import com.fongmi.android.tv.db.dao.LiveDao;
+import com.fongmi.android.tv.db.dao.SiteDao;
+import com.fongmi.android.tv.db.dao.TrackDao;
+import com.fongmi.android.tv.playback.PlaybackResult;
+import com.fongmi.android.tv.utils.Task;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Two 短剧 of one name, ids 81 and 93 of the source ai, and other sources of that name, m and n: from the page down to the
+ * table of the histories, which is the only stand-in.
+ */
+public class SameNameFlowTest {
+
+    private static final String ONE = "81", TWO = "93";
+    private static final String START = "1/" + C.TIME_UNSET;
+    private static final long EPISODE_MS = 180_000;
+
+    private final Map<String, History> table = Collections.synchronizedMap(new LinkedHashMap<>());
+    private final List<VodPlayRequest> requests = new ArrayList<>();
+    private final List<String> searches = new ArrayList<>();
+    private String key = "ai";
+    private String id = ONE;
+    private long now = 1_000_000_000_000L;
+    private long position;
+    private VodPlaybackState state;
+    private VodPlaybackController controller;
+
+    private final VodPlaybackHost page = (VodPlaybackHost) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{VodPlaybackHost.class}, (proxy, method, args) -> {
+        switch (method.getName()) {
+            case "getVodKey": return key;
+            case "getVodId": return id;
+            case "getVodName": return "QA";
+            case "getHistoryKey": return key + "@@@" + id + "@@@1";
+            case "isSiteChangeable": case "hasPlaybackSession": return true;
+            case "canTrackPlaybackProgress": return position > 0;
+            case "getPlayerPosition": return position;
+            case "getPlayerDuration": return EPISODE_MS;
+            case "prepareSource": key = ((Vod) args[0]).getSiteKey(); id = ((Vod) args[0]).getId(); return null;
+            case "stopPlaybackForRefresh": position = 0; return null;
+        }
+        Class<?> type = method.getReturnType();
+        return type == boolean.class ? false : type == int.class ? (Object) 0 : type == long.class ? 0L : type == String.class ? "" : null;
+    });
+
+    private final VodDataSource source = new VodDataSource() {
+        @Override public String configUrl() { return "c"; }
+        @Override public int configId() { return 1; }
+        @Override public void detailContent(String key, String id) {}
+        @Override public void freshDetail(String key, String id) {}
+        @Override public void playerContent(VodPlayRequest request) { requests.add(request); }
+        @Override public void preloadContent(VodPlayRequest request) {}
+        @Override public void searchContent(List<Site> sites, String keyword, boolean quick) { searches.add(keyword); }
+    };
+
+    @Before
+    public void setUp() throws Exception {
+        set(null, AppDatabase.class, "instance", new Database());
+        Config config = new Config();
+        config.setId(1);
+        VodConfig.get().config(config);
+        sites(new ArrayList<>(List.of(site("ai", "csp_AiDj"), site("m", "csp_M"), site("n", "csp_N"))));
+    }
+
+    @After
+    public void tearDown() throws Exception {
+        written();
+        set(null, AppDatabase.class, "instance", null);
+        VodConfig.get().config(null);
+        sites(null);
+    }
+
+    private static void set(Object on, Class<?> type, String name, Object value) throws Exception {
+        Field field = type.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(on, value);
+    }
+
+    private static void sites(List<Site> sites) throws Exception {
+        set(VodConfig.get(), VodConfig.class, "sites", sites);
+    }
+
+    private static Site site(String key, String api) {
+        Site site = Site.get(key, key);
+        site.setApi(api);
+        return site;
+    }
+
+    /** The histories are written on a thread of their own. */
+    private static void written() throws Exception {
+        CountDownLatch done = new CountDownLatch(1);
+        Task.executeSerial(done::countDown);
+        assertTrue(done.await(5, TimeUnit.SECONDS));
+    }
+
+    private static Vod title(String site, String id, int episodes) {
+        Vod title = new Vod() {
+            @Override public String getName() { return "QA"; }
+            @Override public String getId() { return id; }
+        };
+        title.setSite(Site.get(site, site));
+        if (episodes == 0) return title;
+        Flag line = new Flag("线路一");
+        for (int i = 1; i <= episodes; i++) line.getEpisodes().add(Episode.create("第" + i + "集", "线路一/" + i));
+        title.getFlags().add(line);
+        return title;
+    }
+
+    private void page(String site, String title) {
+        key = site;
+        id = title;
+        position = 0;
+        state = new VodPlaybackState();
+        controller = new VodPlaybackController(page, source, state, new VodHistoryPolicy(), () -> now) {
+            @Override MediaMetadata metadata(Episode episode) { return MediaMetadata.EMPTY; }
+        };
+        controller.checkId();
+    }
+
+    private void opens() {
+        controller.onDetailResult(new VodDetailResult(key, id, Result.vod(title(key, id, 60))));
+    }
+
+    private void hasNothing() {
+        controller.onDetailResult(new VodDetailResult(key, id, Result.empty()));
+    }
+
+    private void open(String site, String title) {
+        page(site, title);
+        opens();
+    }
+
+    private void play() {
+        Result result = new Result();
+        result.setUrl("http://127.0.0.1/" + requests.size());
+        controller.onPlaybackResult(new PlaybackResult<>(requests.get(requests.size() - 1), result));
+        controller.playbackReady();
+    }
+
+    private void watch(int episode, long at) {
+        controller.selectEpisode(state.getFlag().getEpisodes().get(episode - 1));
+        play();
+        position = at;
+        controller.onTimeChanged(now += 10_000, at, EPISODE_MS);
+    }
+
+    private void leave() throws Exception {
+        controller.saveHistory(true, now += 10_000, position, EPISODE_MS);
+        controller.reset();
+        position = 0;
+        written();
+    }
+
+    /** Pressed among the other sources. */
+    private void pick(String site, String title) {
+        if (searches.isEmpty()) controller.search("QA");
+        controller.selectSource(title(site, title, 0));
+    }
+
+    private void goesOnWith(String site, String title) {
+        pick(site, title);
+        opens();
+        play();
+    }
+
+    private void fails() {
+        for (int i = 0; i < 3; i++) {
+            if (i > 0) play();
+            controller.playbackError("x");
+        }
+    }
+
+    private void found(Vod... items) {
+        Result result = new Result();
+        result.setList(List.of(items));
+        controller.onSearchResult(result);
+    }
+
+    /** What the history page shows: ai81=40 is the first one, left at its episode 40. */
+    private String cards() {
+        return String.join(" ", new Rows().find(1, 0).stream().map(row -> row.getSiteKey() + row.getVodId() + "=" + number(row)).sorted().toList());
+    }
+
+    private String at() {
+        return number(state.getHistory()) + "/" + state.getHistory().getPosition();
+    }
+
+    private static String number(History row) {
+        return row.getVodRemarks().replaceAll("\\D", "");
+    }
+
+    @Test
+    public void eachHasACardAndAPlace() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        controller.setOpening(5_000);
+        leave();
+        open("ai", TWO);
+        assertEquals("not where the other was left", START, at());
+        assertEquals("nor with its 片头", C.TIME_UNSET, state.getHistory().getLineOpening());
+        watch(7, 30_000);
+        leave();
+        assertEquals("ai81=40 ai93=7", cards());
+        open("ai", ONE);
+        assertEquals("40/60000", at());
+        assertEquals(5_000, state.getHistory().getLineOpening());
+        leave();
+        open("ai", TWO);
+        assertEquals("7/30000", at());
+    }
+
+    /** The common case, as it was: one card, of the source watched last, and every source goes on from it. */
+    @Test
+    public void theOnlyOneOfItsNameGoesOnWithAnotherSourceAndBack() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        pick("m", "1");
+        opens();
+        assertEquals("40/60000", at());
+        play();
+        watch(45, 50_000);
+        leave();
+        assertEquals("m1=45", cards());
+        open("ai", ONE);
+        assertEquals("45/50000", at());
+        watch(46, 1_000);
+        leave();
+        assertEquals("ai81=46", cards());
+    }
+
+    /** The first is watched on on another source, where its card is, before the second is opened at all. */
+    @Test
+    public void theSecondOpenedLaterBringsTheFirstOnesCardBack() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        goesOnWith("m", "1");
+        watch(45, 50_000);
+        leave();
+        assertEquals("m1=45", cards());
+        open("ai", TWO);
+        assertEquals(START, at());
+        watch(3, 9_000);
+        pick("m", "1");
+        opens();
+        assertEquals("its own place goes along", "3/9000", at());
+        play();
+        watch(4, 8_000);
+        goesOnWith("ai", TWO);
+        assertEquals("4/8000", at());
+        leave();
+        assertEquals("ai81=40 ai93=4 m1=4", cards());
+        open("ai", ONE);
+        assertEquals("40/60000", at());
+    }
+
+    @Test
+    public void openedAgainBeforeItsCardIsBackItIsItsOwnRecord() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        controller.setOpening(5_000);
+        goesOnWith("m", "1");
+        watch(45, 50_000);
+        leave();
+        // The second has nothing to play, and is only known by its name since.
+        page("ai", TWO);
+        hasNothing();
+        found(title("m", "1", 0));
+        opens();
+        open("ai", ONE);
+        assertEquals("40/60000", at());
+        assertEquals(5_000, state.getHistory().getLineOpening());
+    }
+
+    @Test
+    public void bothPlacesSurviveBeingWatchedOnOneOtherSource() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        goesOnWith("m", "1");
+        watch(41, 5_000);
+        leave();
+        open("ai", TWO);
+        watch(3, 9_000);
+        goesOnWith("m", "1");
+        watch(4, 8_000);
+        leave();
+        assertEquals("ai81=40 ai93=3 m1=4", cards());
+        open("m", "1");
+        assertEquals("4/8000", at());
+        // Which of the two it goes on from is not known: by itself neither is taken for it.
+        play();
+        fails();
+        found(title("ai", ONE, 0), title("ai", TWO, 0), title("n", "1", 0));
+        assertEquals("n", key);
+    }
+
+    @Test
+    public void pickedAmongTheSourcesTheOtherOneOpensOnItsOwnRecord() throws Exception {
+        open("ai", TWO);
+        watch(7, 30_000);
+        leave();
+        open("ai", ONE);
+        watch(40, 60_000);
+        goesOnWith("m", "1");
+        watch(41, 5_000);
+        pick("ai", TWO);
+        opens();
+        assertEquals("7/30000", at());
+        leave();
+        open("ai", ONE);
+        assertEquals("40/60000", at());
+    }
+
+    /** 刚才的片源 leads back to the episode that was watched, though the other one was picked in between. */
+    @Test
+    public void whenTheOtherOneDoesNotOpenTheWayBackIsAsItWas() throws Exception {
+        open("ai", TWO);
+        watch(7, 30_000);
+        leave();
+        open("ai", ONE);
+        watch(40, 60_000);
+        goesOnWith("m", "1");
+        watch(41, 5_000);
+        pick("ai", TWO);
+        hasNothing();
+        assertTrue(controller.isUnopened());
+        pick("ai", ONE);
+        opens();
+        assertEquals("41/5000", at());
+    }
+
+    /** The search for other sources finds it under the same name, at the first step and at the second. */
+    @Test
+    public void theOtherOneIsNoOtherSourceByItself() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        fails();
+        assertEquals(1, searches.size());
+        found(title("ai", TWO, 0), title("m", "1", 0));
+        assertEquals("m", key);
+        opens();
+        play();
+        fails();
+        found(title("ai", TWO, 0), title("n", "1", 0));
+        assertEquals("n", key);
+        opens();
+        assertEquals("40/60000", at());
+        written();
+        assertEquals("none of them has played", "ai81=40", cards());
+    }
+
+    /** Its address or its detail fails, and the page goes on by itself: the film found is not of the one in the history. */
+    @Test
+    public void oneThatNeverPlayedIsKnownToo() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        leave();
+        page("ai", TWO);
+        hasNothing();
+        found(title("ai", ONE, 0), title("m", "1", 0));
+        assertEquals("m", key);
+        opens();
+        assertEquals(START, at());
+        play();
+        watch(2, 1_000);
+        leave();
+        assertEquals("ai81=40 m1=2", cards());
+        open("ai", ONE);
+        assertEquals("40/60000", at());
+    }
+
+    @Test
+    public void openedFromTheSearchAnotherSourceTakesFromNeitherAndGivesToNeither() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        leave();
+        open("ai", TWO);
+        watch(7, 30_000);
+        leave();
+        open("m", "1");
+        assertEquals(START, at());
+        play();
+        watch(2, 1_000);
+        pick("ai", ONE);
+        opens();
+        assertEquals("40/60000", at());
+        leave();
+        assertEquals("ai81=40 ai93=7 m1=2", cards());
+    }
+
+    @Test
+    public void aDeletedCardGoesWithWhatItStoodFor() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        goesOnWith("m", "1");
+        watch(45, 50_000);
+        leave();
+        table.get("m@@@1@@@1").forget();
+        assertTrue(table.isEmpty());
+        open("ai", ONE);
+        assertEquals(START, at());
+        watch(4, 1_000);
+        leave();
+        open("ai", TWO);
+        watch(7, 1_000);
+        goesOnWith("m", "1");
+        watch(8, 1_000);
+        leave();
+        table.get("ai@@@93@@@1").forget();
+        assertEquals("ai81=4 m1=8", cards());
+        open("m", "1");
+        play();
+        watch(9, 1_000);
+        leave();
+        assertEquals("not taken for the first one's", "ai81=4 m1=9", cards());
+        open("ai", TWO);
+        assertEquals(START, at());
+    }
+
+    private static History row(String site, String id, int episode, long time) {
+        History row = new History();
+        row.setKey(site + "@@@" + id + "@@@7");
+        row.setCid(7);
+        row.setVodName("QA");
+        row.setVodRemarks("第" + episode + "集");
+        row.setPosition(5);
+        row.setDuration(EPISODE_MS);
+        row.setCreateTime(time);
+        return row;
+    }
+
+    /** They come the newest first, and are compared with what has that name already. */
+    @Test
+    public void bothArriveFromAPhone() {
+        History.sync(1, List.of(row("m", "1", 45, 300), row("ai", ONE, 40, 200), row("ai", TWO, 7, 100)));
+        assertEquals("ai81=40 ai93=7 m1=45", cards());
+        table.clear();
+        History.sync(1, List.of(row("ai", TWO, 7, 100), row("ai", ONE, 40, 200)));
+        assertEquals("ai81=40 ai93=7", cards());
+    }
+
+    @Test
+    public void theOnlyOneOfItsNameArrivesFromAPhoneAsBefore() {
+        History.sync(1, List.of(row("ai", ONE, 40, 200)));
+        History.sync(1, List.of(row("m", "1", 41, 300)));
+        assertEquals("m1=41", cards());
+        History.sync(1, List.of(row("ai", ONE, 40, 250)));
+        assertEquals("an older one", "m1=41", cards());
+        History.sync(1, List.of(row("ai", ONE, 42, 400)));
+        assertEquals("ai81=42", cards());
+        History.sync(1, List.of(row("ai", TWO, 7, 100)));
+        assertEquals("ai81=42 ai93=7", cards());
+    }
+
+    /** A configuration being loaded anew, or another one in its place: nobody can tell which source is which. */
+    @Test
+    public void withoutTheSourcesAtHandNothingOfThatNameIsDeleted() throws Exception {
+        open("ai", TWO);
+        watch(7, 30_000);
+        leave();
+        open("ai", ONE);
+        watch(40, 60_000);
+        sites(null);
+        leave();
+        assertEquals("ai81=40 ai93=7", cards());
+    }
+
+    @Test
+    public void twoVersionsOnAnotherSourceShareTheirPlaceAsBefore() throws Exception {
+        open("m", "1");
+        play();
+        watch(7, 30_000);
+        leave();
+        open("m", "2");
+        assertEquals("7/30000", at());
+        play();
+        watch(8, 30_000);
+        leave();
+        assertEquals("m2=8", cards());
+        assertEquals("nothing is put aside", 1, table.size());
+    }
+
+    /** Any title: its card went as soon as another source was tried, and when none of them played it had none. */
+    @Test
+    public void aTitleKeepsItsCardUntilAnotherSourceHasPlayed() throws Exception {
+        open("n", "1");
+        play();
+        watch(7, 30_000);
+        pick("m", "1");
+        opens();
+        assertEquals("7/30000", at());
+        written();
+        assertEquals("n1=7", cards());
+        play();
+        position = 31_000;
+        controller.onTimeChanged(now += 10_000, position, EPISODE_MS);
+        leave();
+        assertEquals("m1=7", cards());
+    }
+
+    /** The media browser of a car makes its histories itself. */
+    @Test
+    public void aHistoryMadeElsewhereKeepsThemApartToo() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        leave();
+        History made = new History();
+        made.setKey("ai@@@" + TWO + "@@@1");
+        made.setCid(1);
+        made.setVodName("QA");
+        made.findEpisode(title("ai", TWO, 60).getFlags());
+        assertEquals("第1集", made.getVodRemarks());
+        made.setPosition(1_000);
+        made.setDuration(EPISODE_MS);
+        made.setCreateTime(now += 10_000);
+        new VodHistoryPolicy().save(made);
+        written();
+        assertEquals("ai81=40 ai93=1", cards());
+    }
+
+    /** As the database keeps them: rows of its own, by the time they were last watched. */
+    private final class Rows extends HistoryDao {
+        private List<History> all() {
+            synchronized (table) {
+                return table.values().stream().map(History::copy).sorted(Comparator.comparingLong(History::getCreateTime).reversed()).toList();
+            }
+        }
+        @Override public List<History> findAll() { return all(); }
+        @Override public List<History> find(int cid, long time) { return all().stream().filter(row -> row.getCid() == cid && row.getCreateTime() > time).toList(); }
+        @Override public History find(int cid, String key) { return all().stream().filter(row -> row.getCid() == cid && row.getKey().equals(key)).findFirst().orElse(null); }
+        @Override public List<History> findByName(int cid, String name) { return all().stream().filter(row -> row.getCid() == cid && row.getVodName().equals(name)).toList(); }
+        @Override public void delete(int cid, String key) { table.remove(key); }
+        @Override public void delete(int cid) { table.clear(); }
+        @Override public void delete() { table.clear(); }
+        @Override public Long insert(History item) { return table.putIfAbsent(item.getKey(), item.copy()) == null ? 1L : -1L; }
+        @Override public List<Long> insert(List<History> items) { return List.of(); }
+        @Override public void update(History item) { table.put(item.getKey(), item.copy()); }
+        @Override public void update(List<History> items) {}
+    }
+
+    private static final class Tracks extends TrackDao {
+        @Override public List<Track> find(String key) { return List.of(); }
+        @Override public Long insert(Track item) { return 1L; }
+        @Override public List<Long> insert(List<Track> items) { return List.of(); }
+        @Override public void update(Track item) {}
+        @Override public void update(List<Track> items) {}
+        @Override public void delete(String key) {}
+    }
+
+    private final class Database extends AppDatabase {
+        private final HistoryDao histories = new Rows();
+        private final TrackDao tracks = new Tracks();
+        @Override public HistoryDao getHistoryDao() { return histories; }
+        @Override public TrackDao getTrackDao() { return tracks; }
+        @Override public KeepDao getKeepDao() { return null; }
+        @Override public SiteDao getSiteDao() { return null; }
+        @Override public LiveDao getLiveDao() { return null; }
+        @Override public ConfigDao getConfigDao() { return null; }
+        @Override public DeviceDao getDeviceDao() { return null; }
+        @Override protected InvalidationTracker createInvalidationTracker() { return null; }
+        @Override public void clearAllTables() {}
+    }
+}

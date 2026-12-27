@@ -199,7 +199,7 @@ class VodFallbackPolicy {
         if (ResourceHealth.isFiltered(VodConfig.getDiscoveryRevision(), item.getSiteKey(), item.getId())) return true;
         // 第四季, 第4季 and 4 are the same season and a quality mark is no part of the title: compared to the letter, a
         // title found under one spelling had none of its other sources tried (2026-12-26, found in review).
-        if (state.isAutoFallback()) return !SearchResultRanker.sameWork(item.getName(), item.getYear(), state.getSearchKeyword(), state.getYear());
+        if (state.isAutoFallback()) return controller.isOtherDrama(item) || !SearchResultRanker.sameWork(item.getName(), item.getYear(), state.getSearchKeyword(), state.getYear());
         return !item.getName().contains(state.getSearchKeyword()) && SearchResultRanker.titleRank(item.getName(), state.getSearchKeyword()) > 2;
     }
 }

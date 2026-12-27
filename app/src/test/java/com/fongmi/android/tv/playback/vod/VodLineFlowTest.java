@@ -3244,6 +3244,8 @@ public class VodLineFlowTest {
             if (stored.containsKey(key)) return stored.get(key).getVodRemarks();
             return stored.values().stream().findFirst().map(History::getVodRemarks).orElse("");
         }
+        @Override public boolean isDrama(int cid, String site) { return false; }
+        @Override public String dramaOf(History history) { return null; }
         @Override public void save(History history) {}
         @Override public void save(History history, boolean exit) {}
         @Override public void saveCurrent(History history) {}
