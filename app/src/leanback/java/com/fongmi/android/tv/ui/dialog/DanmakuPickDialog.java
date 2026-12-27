@@ -3,11 +3,13 @@ package com.fongmi.android.tv.ui.dialog;
 import android.app.Dialog;
 import android.os.Bundle;
 import android.view.LayoutInflater;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.view.OneShotPreDrawListener;
 import androidx.fragment.app.FragmentActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -41,6 +43,8 @@ public final class DanmakuPickDialog extends BaseSideSheetDialog implements Danm
 
     private DialogDanmakuPickBinding binding;
     private DanmakuPickAdapter adapter;
+    // The row the remote was on last.
+    private int focused;
 
     public static void show(FragmentActivity activity) {
         if (activity.getSupportFragmentManager().findFragmentByTag(TAG) == null) new DanmakuPickDialog().show(activity.getSupportFragmentManager(), TAG);
@@ -77,29 +81,37 @@ public final class DanmakuPickDialog extends BaseSideSheetDialog implements Danm
         screen().getDanmaku().open(this::render);
     }
 
-    /** Also when the rows come after the window, opened before the first address: no key leads from the empty list into them. */
-    private void focusStart() {
-        int start = adapter.getStart();
-        binding.recycler.scrollToPosition(start);
-        binding.recycler.post(() -> focus(start));
-    }
-
+    /** Scrolls to a row and puts the remote on it with the layout that shows it. */
     private void focus(int position) {
-        RecyclerView.ViewHolder holder = binding == null ? null : binding.recycler.findViewHolderForAdapterPosition(position);
-        if (holder != null) holder.itemView.requestFocus();
+        binding.recycler.scrollToPosition(position);
+        OneShotPreDrawListener.add(binding.recycler, () -> {
+            RecyclerView.ViewHolder holder = binding == null ? null : binding.recycler.findViewHolderForAdapterPosition(position);
+            if (holder != null) holder.itemView.requestFocus();
+        });
     }
 
     private void render() {
         if (binding == null) return;
         binding.status.setText(getStatus());
+        View row = binding.recycler.getFocusedChild();
+        int position = row == null ? RecyclerView.NO_POSITION : binding.recycler.getChildAdapterPosition(row);
+        if (position != RecyclerView.NO_POSITION) focused = position;
         boolean first = adapter.getItemCount() == 0;
-        adapter.setRows(getRows());
-        if (first && adapter.getItemCount() > 0) focusStart();
+        if (!adapter.setRows(getRows()) || adapter.getItemCount() == 0) return;
+        // Also when the rows come after the window, opened before the first address: no key leads from the empty list into them.
+        if (first) focus(adapter.getStart());
+        else OneShotPreDrawListener.add(binding.recycler, this::keepFocus);
+    }
+
+    /** The row the remote was on is gone (other words, a shorter list): it goes to the one nearest to where that was. */
+    private void keepFocus() {
+        if (binding != null && binding.recycler.isFocused() && !binding.recycler.isInTouchMode() && adapter.getItemCount() > 0) focus(adapter.getNearest(focused));
     }
 
     private String getStatus() {
         DanmakuSession danmaku = screen().getDanmaku();
         PlaySpec spec = danmaku.getSpec();
+        if (screen().isDanmakuAwaited()) return getString(R.string.danmaku_pick_waiting);
         if (!screen().isDanmakuOn()) return getString(R.string.danmaku_pick_off);
         if (spec == null || spec.getSelectedDanmaku() == null) return getString(danmaku.isSearching() ? R.string.danmaku_searching : R.string.danmaku_pick_nothing);
         int count = screen().getDanmakuCount();
@@ -121,11 +133,13 @@ public final class DanmakuPickDialog extends BaseSideSheetDialog implements Danm
             rows.add(Row.text("state", getString(R.string.danmaku_pick_no_api)));
             return rows;
         }
-        rows.add(Row.action(WORD, getString(R.string.danmaku_pick_word), getString(R.string.danmaku_pick_word_now, danmaku.getWord()), false));
+        String word = danmaku.getWord();
+        rows.add(Row.action(WORD, getString(R.string.danmaku_pick_word), word.isEmpty() ? "" : getString(R.string.danmaku_pick_word_now, word), false));
         // Found with other words than these: the one in force is always there to be seen.
         Danmaku shown = spec.getSelectedDanmaku();
         if (shown != null && Danmaku.API.equals(shown.getOrigin()) && !danmaku.getResults().contains(shown)) add(rows, 0, List.of(shown));
         if (danmaku.isSearching()) rows.add(Row.text("state", getString(R.string.danmaku_searching)));
+        else if (word.isEmpty()) rows.add(Row.text("state", getString(R.string.danmaku_pick_no_name)));
         else if (danmaku.isFailed()) rows.add(Row.text("state", getString(R.string.danmaku_pick_search_failed)));
         else if (danmaku.getResults().isEmpty()) rows.add(Row.text("state", getString(R.string.danmaku_pick_none)));
         else add(rows, 0, danmaku.getResults());

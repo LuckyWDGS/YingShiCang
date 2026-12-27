@@ -46,10 +46,31 @@ public class DanmakuPickAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
         setHasStableIds(true);
     }
 
-    public void setRows(List<Row> rows) {
-        if (rows.equals(this.rows)) return;
+    /** False when nothing is different. Another choice, with the same rows, redraws those it is about and no other. */
+    public boolean setRows(List<Row> rows) {
+        List<Row> before = this.rows;
+        if (rows.equals(before)) return false;
         this.rows = rows;
-        notifyDataSetChanged();
+        if (sameKeys(before, rows)) {
+            for (int i = 0; i < rows.size(); i++) if (!rows.get(i).equals(before.get(i))) notifyItemChanged(i);
+        } else {
+            notifyDataSetChanged();
+        }
+        return true;
+    }
+
+    private static boolean sameKeys(List<Row> some, List<Row> others) {
+        if (some.size() != others.size()) return false;
+        for (int i = 0; i < some.size(); i++) if (!some.get(i).key().equals(others.get(i).key())) return false;
+        return true;
+    }
+
+    /** The row that can be pressed at this place, else the next one above, else below. */
+    public int getNearest(int position) {
+        int start = Math.min(position, rows.size() - 1);
+        for (int i = start; i >= 0; i--) if (!rows.get(i).text()) return i;
+        for (int i = start + 1; i < rows.size(); i++) if (!rows.get(i).text()) return i;
+        return 0;
     }
 
     /** The danmaku shown, else the first row that can be pressed. */
