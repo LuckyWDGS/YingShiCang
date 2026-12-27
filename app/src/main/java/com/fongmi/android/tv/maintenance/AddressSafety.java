@@ -37,9 +37,9 @@ public final class AddressSafety {
     private static final List<String> PRIVATE_PARTS = List.of("token", "secret", "passw", "apikey", "subscri", "accesskey", "credential", "cdkey", "licens", "licenc",
             "activation", "dingyue", "huiyuan", "yonghu");
     /** The simplified and the traditional forms. */
-    private static final List<String> PRIVATE_HAN = List.of("口令", "密码", "密碼", "密钥", "密鑰", "密匙", "金钥", "金鑰", "令牌", "卡密", "凭证", "憑證",
+    private static final List<String> PRIVATE_HAN = List.of("口令", "密码", "密碼", "密钥", "密鑰", "秘钥", "秘鑰", "私钥", "私鑰", "密匙", "金钥", "金鑰", "令牌", "卡密", "凭证", "憑證",
             "会员", "會員", "私人", "私有", "个人", "個人", "专属", "專屬", "付费", "付費", "账号", "帐号", "賬號", "帳號", "账户", "帐户", "賬戶", "帳戶", "用户", "用戶",
-            "订阅", "訂閱", "授权", "授權", "激活", "注册码", "註冊碼", "注冊碼", "邀请", "邀請");
+            "订阅", "訂閱", "授权", "授權", "激活", "注册码", "註冊碼", "注冊碼", "验证码", "驗證碼", "邀请", "邀請");
     /** Parameters that choose a version or a form; anything else, however short, may be a key (k, code, pin, sig …). */
     private static final Set<String> PARAMETERS = Set.of("v", "ver", "version", "type", "format", "raw", "ref", "ref_type", "inline", "lang", "charset");
     /** The values such a parameter has; eight letters nobody can read are a key under any name (v=kqxzwvbn). */
@@ -152,13 +152,18 @@ public final class AddressSafety {
         if (labels.length < 2 || LOCAL.contains(last)) return "lan";
         for (String router : ROUTERS) if (host.equals(router) || host.endsWith("." + router)) return "lan";
         if (!last.matches("[a-z]{2,}|xn--[a-z0-9-]+")) return "malformed";
-        for (String service : DYNAMIC) if (host.equals(service) || host.endsWith("." + service)) return "dynamic";
+        if (dynamic(host)) return "dynamic";
         for (int i = 0; i < labels.length - 1; i++) {
             if (HOME.contains(labels[i]) || labels[i].contains("ddns")) return "dynamic";
             // The name somebody registered is public; what stands before it can be a customer's own code.
             if (i < labels.length - 2 && !readable(IDN.toUnicode(labels[i]), true)) return "host";
         }
         return "";
+    }
+
+    private static boolean dynamic(String host) {
+        for (String service : DYNAMIC) if (host.equals(service) || host.endsWith("." + service)) return true;
+        return false;
     }
 
     private static boolean harmless(String query) {
@@ -213,8 +218,9 @@ public final class AddressSafety {
     private static String inside(String segment) {
         String name = segment.toLowerCase(Locale.ROOT).replaceFirst(":\\d{1,5}$", "").replaceFirst("\\.+$", "");
         if (name.matches("\\d{1,3}(\\.\\d{1,3}){3}")) return "ip";
-        // home.json is a file, not a machine at home.
-        if (name.indexOf('.') < 0 || extension(name)) return "";
+        // home.json is a file, not a machine at home; box.duckdns.org.json is named after one.
+        if (extension(name)) return dynamic(name.substring(0, name.lastIndexOf('.'))) ? "dynamic" : "";
+        if (name.indexOf('.') < 0) return "";
         String where = where(name);
         return where.equals("lan") || where.equals("dynamic") ? where : "";
     }
