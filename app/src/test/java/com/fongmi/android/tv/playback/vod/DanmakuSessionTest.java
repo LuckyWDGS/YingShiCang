@@ -288,6 +288,34 @@ public class DanmakuSessionTest {
         assertEquals(0, spec.getDanmakus(Danmaku.PUSH).size());
     }
 
+    /** The case of #103: the source's own is the wrong one, at every episode. */
+    @Test
+    public void theSourcesOwnGivesWayToTheShowThatWasPicked() {
+        plays("片源自带错的", "第5集", "own5");
+        session.open(() -> {});
+        answers(last(), item("另一部 第5集", "right5"));
+        assertEquals("a list changes nothing on screen", "own5", onScreen());
+        session.pick(session.getResults().get(0));
+        session.close();
+        plays("片源自带错的", "第6集", "own6");
+        assertEquals("until the search has answered", "own6", onScreen());
+        answers(last(), item("另一部 第6集", "right6"));
+        assertEquals("right6", onScreen());
+        // That show has no such episode, or nothing answers: the source's own stays.
+        plays("片源自带错的", "第7集", "own7");
+        answers(last(), item("片源自带错的 第7集", "other7"));
+        assertEquals("own7", onScreen());
+        plays("片源自带错的", "第8集", "own8");
+        fails(last());
+        assertEquals("own8", onScreen());
+        // Back to automatic, it is the source's own again, and nothing is searched for.
+        session.restore();
+        int before = asked.size();
+        plays("片源自带错的", "第9集", "own9");
+        assertEquals("own9", onScreen());
+        assertEquals(before, asked.size());
+    }
+
     /** Some plugins push one at every episode, before the search has answered or after: the show it has wrong is corrected once. */
     @Test
     public void aPluginsOwnPushDoesNotTakeThePlaceOfTheShowThatWasPicked() {

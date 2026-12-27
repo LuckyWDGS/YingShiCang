@@ -106,7 +106,9 @@ public final class DanmakuSession {
             spec.keepDanmaku(before);
             if (shown != spec.getSelectedDanmaku()) player.sync(spec, false);
         }
-        if (automatic && !spec.isDanmakuByHand()) searchAuto(NOTHING);
+        // A source that brings a wrong one of its own does so at every episode: what the user put in its place is asked for.
+        boolean follow = allowed && isFollowing() && search.ready();
+        if ((automatic || follow) && !spec.isDanmakuByHand()) searchAuto(NOTHING);
         if (open) list();
         listener.run();
     }
@@ -160,9 +162,10 @@ public final class DanmakuSession {
         }
         found.origin(Danmaku.API);
         boolean pushed = before != null && Danmaku.PUSH.equals(before.getOrigin());
-        // A later answer does not take away what a plugin handed over, unless that came by itself, as some plugins do at
-        // every episode, and the user has picked another show before: it would have to be picked at every episode again.
-        if (pushed ? hint == null || pushedByUser : ownFirst) spec.addDanmaku(found);
+        // A later answer does not take away what a plugin handed over, nor the source's own when that goes first. What
+        // comes by itself at every episode gives way to the show the user picked before: it would have to be picked at
+        // every episode again.
+        if (pushed && pushedByUser || hint == null && (pushed || ownFirst)) spec.addDanmaku(found);
         else spec.selectDanmaku(found);
         if (before != spec.getSelectedDanmaku()) player.sync(spec, false);
         followed = hint != null && found.equals(spec.getSelectedDanmaku());
