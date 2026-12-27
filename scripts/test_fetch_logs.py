@@ -77,6 +77,12 @@ class MarkTest(unittest.TestCase):
         self.assertEqual(MARK, fetch_logs.mark(fetch_logs.configuration(CONFIG)))
         self.assertNotEqual(MARK, fetch_logs.mark(fetch_logs.configuration(CONFIG.replace("csp_WoGG", "csp_WoGo"))))
 
+    def test_only_what_the_app_trims_is_trimmed(self):
+        def of(api):
+            return fetch_logs.mark({"sites": [{"key": "a", "api": api}]})
+        self.assertEqual(of("csp_A"), of(" csp_A\t"))
+        self.assertNotEqual(of("csp_A"), of("csp_A\u3000"))
+
     def test_a_configuration_is_read_as_the_app_reads_it(self):
         loose = "\ufeff// a comment\n" + CONFIG.replace('"sites":[', '"note":"https://a, ]//x",/* two\nlines */"sites":[\n//{"key":"off","api":"csp_Off"},').replace("null]}", "],}")
         self.assertEqual(MARK, fetch_logs.mark(fetch_logs.configuration(loose)))
@@ -148,10 +154,13 @@ class ConfigCommandTest(unittest.TestCase):
             self.assertEqual([LOG.replace(ADDRESS, "[hidden]")], [path.read_bytes().decode("utf-8") for path in files])
 
     def test_the_devices_that_use_a_configuration(self):
-        facts = {1: {"cfg": MARK, "load": "ok"}, 2: {"cfg": "0" * 16}, 3: {"cfg": MARK}, 4: {"cfg": "0" * 16, "before": f"cut cfg={MARK} step=plugin"}, 5: {"cfg": "0" * 16}}
-        rows = [self.row("AAAA-AAAA", 1), self.row("BBBB-BBBB", 2), self.row("BBBB-BBBB", 3), self.row("CCCC-CCCC", 4), self.row("DDDD-DDDD", 5), self.row("EEEE-EEEE", 6)]
+        facts = {1: {"cfg": MARK, "load": "ok"}, 2: {"cfg": "0" * 16}, 3: {"cfg": MARK}, 4: {"cfg": "0" * 16, "before": f"cut cfg={MARK} step=plugin"}, 5: {"cfg": "0" * 16},
+                 7: {"paused": "yes", "before": f"cut cfg={MARK} step=plugin"}, 8: {"cfg": "0" * 16, "load": f"failed cfg={MARK} kind=dns stage=fetch"}}
+        rows = [self.row("AAAA-AAAA", 1), self.row("BBBB-BBBB", 2), self.row("BBBB-BBBB", 3), self.row("CCCC-CCCC", 4), self.row("DDDD-DDDD", 5), self.row("EEEE-EEEE", 6), self.row("FFFF-FFFF", 7), self.row("GGGG-GGGG", 8)]
         found = fetch_logs.users_of(rows, MARK, lambda r: self.info(facts[r["modified"]]) if r["modified"] in facts else None)
-        self.assertEqual({"AAAA-AAAA": True, "BBBB-BBBB": False, "CCCC-CCCC": True}, {device: entry["now"] for device, entry in found.items()})
+        # C went on to another one after the cut-off load, G tried this one and kept its own; F holds nothing, so this is its own still.
+        self.assertEqual({"AAAA-AAAA": True, "BBBB-BBBB": False, "CCCC-CCCC": False, "FFFF-FFFF": True, "GGGG-GGGG": False},
+                         {device: entry["now"] for device, entry in found.items()})
         self.assertEqual(3, found["BBBB-BBBB"]["row"]["modified"])
 
 

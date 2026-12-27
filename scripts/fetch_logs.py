@@ -327,6 +327,10 @@ def configuration(text):
     return found
 
 
+# What Java's trim() takes off; str.strip() takes more, a full-width space among them.
+TRIMMED = "".join(map(chr, range(0x21)))
+
+
 def mark(config):
     """The mark of a configuration's sources, as the app makes it (ConfigFacts): both tests hold the same example."""
     def text(value):
@@ -338,7 +342,7 @@ def mark(config):
     for site in config["sites"]:
         key = text(site.get("key")) if isinstance(site, dict) else ""
         if key and key not in lines:
-            path = re.sub(r"/+$", "", re.sub(r"[?#].*$", "", text(site.get("api")).strip(), flags=re.DOTALL))
+            path = re.sub(r"/+$", "", re.sub(r"[?#].*$", "", text(site.get("api")).strip(TRIMMED), flags=re.DOTALL))
             lines[key] = key + "\t" + path[path.rfind("/") + 1:]
     # Java orders strings by their UTF-16 units.
     ordered = sorted(lines.values(), key=lambda line: line.encode("utf-16-be", "surrogatepass"))
@@ -379,14 +383,18 @@ def users_of(rows, wanted, read):
     Per device that had the configuration `wanted` in an upload: the newest such upload, its facts, and whether its
     newest upload of all still has it. rows are newest first; read(row) gives an upload's device facts.
     """
+    def told(config, *names):
+        return f"cfg={wanted}" in " ".join(str(config.get(name)) for name in names)
+
     newest, found = {}, {}
     for row in rows:
         config = ((read(row) or {}).get("device") or {}).get("config")
         if not isinstance(config, dict):
             continue
-        uses = config.get("cfg") == wanted or f"cfg={wanted}" in f"{config.get('load')} {config.get('before')}"
-        newest.setdefault(row["device"], uses)
-        if uses and row["device"] not in found:
+        # What is held is what is in use; the loads before it only count while nothing is held (loading paused, or it failed).
+        held = config.get("cfg")
+        newest.setdefault(row["device"], held == wanted if held else told(config, "load", "before"))
+        if (held == wanted or told(config, "load", "before")) and row["device"] not in found:
             found[row["device"]] = {"row": row, "config": config, "now": newest[row["device"]]}
     return found
 
