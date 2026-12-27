@@ -374,15 +374,16 @@ public class DiagnosticsRunnerTest {
         assertEquals(done + "配置地址也一起发给作者了。\n" + find, uploaded(shown.attached(), true));
         assertEquals(done + find, uploaded(shown, true));
         assertEquals(done + "配置地址里可能带有个人口令，没有附上。\n" + find, uploaded(AddressChoice.of("http://www.example.com/tv?key=1"), true));
+        assertEquals(done + "配置已经换了，没有附上地址。\n" + find, uploaded(shown.attached().against("http://www.example.com/other.json"), true));
         assertEquals("已上传。本机这批日志没删掉，下次上传会再传一遍，不影响使用。\n配置地址也一起发给作者了。", uploaded(shown.attached(), false));
         // Nothing was sent, so nothing went along.
-        runner.upload(shown.attached(), uploader -> new LogUploader.Sent("", true));
+        runner.upload(uploader -> new LogUploader.Sent("", true));
         deliver();
         assertState(Job.UPLOAD, Step.NOTHING, "没有新日志", "没有新的日志要上传。");
     }
 
     private String uploaded(AddressChoice choice, boolean cleared) throws Exception {
-        runner.upload(choice, uploader -> new LogUploader.Sent(SENT.reportId(), cleared));
+        runner.upload(uploader -> new LogUploader.Sent(SENT.reportId(), cleared, choice.note()));
         deliver();
         return runner.state(Job.UPLOAD).text();
     }

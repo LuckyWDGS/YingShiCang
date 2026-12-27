@@ -55,6 +55,27 @@ public class AddressSafetyTest {
         kept("host", "https://vip1.example.com/tv", "https://usertoken.example.com/tv");
     }
 
+    /** What follows such a word is somebody's, however short and readable it is. */
+    @Test
+    public void theWordsForAKeyAreKnownInEnglishPinyinAndBothFormsOfChinese() {
+        for (String word : new String[]{"accesskey", "access", "bearer", "credential", "credentials", "jwt", "cdk", "cdkey", "license", "licence", "activation", "invite", "card",
+                "kami", "mima", "dingyue", "huiyuan", "yonghu", "accessKey", "kami88", "mydingyue", "密碼", "卡密", "秘钥", "私鑰", "验证码", "密匙", "令牌", "激活", "激活碼", "注册码", "邀请", "专属", "付费", "账户", "帐户",
+                "會員", "賬號", "帳號", "賬戶", "帳戶", "訂閱", "授權", "用戶", "個人", "專屬", "付費", "金鑰"})
+            kept("path", "https://example.com/" + word + "/rose/tv.json");
+        // The files a public configuration is made of.
+        offered("https://example.com/cards/tv.json", "https://example.com/影视/tv.json", "https://example.com/box/live.txt");
+    }
+
+    /** A day is a version anybody can read; the same digits under another name, or no day at all, are a number of somebody's. */
+    @Test
+    public void aCharsetAndADayAreNoKey() {
+        offered("https://example.com/tv.json?charset=utf-8", "https://example.com/tv.json?charset=UTF8", "https://example.com/tv.json?charset=gbk", "https://example.com/tv.json?charset=gb2312",
+                "https://example.com/tv.json?v=20261226", "https://example.com/tv.json?v=20320229&charset=utf-8", "https://example.com/20261226.json", "https://example.com/box8/20310101.txt");
+        kept("query", "https://example.com/tv.json?charset=rose", "https://example.com/tv.json?type=utf-8", "https://example.com/tv.json?type=20261226", "https://example.com/tv.json?ver=20261226",
+                "https://example.com/tv.json?v=20261301", "https://example.com/tv.json?v=20270229", "https://example.com/tv.json?v=20251226a", "https://example.com/tv.json?v=20411226", "https://example.com/tv.json?v=2026122");
+        kept("path", "https://example.com/20261226/tv.json", "https://example.com/20261226", "https://example.com/20261301.json", "https://example.com/a20261226.json", "https://example.com/20261226.tv");
+    }
+
     /** Letters alone can be a code too: too few vowels for a word, or longer than any name. */
     @Test
     public void aCodeOfLettersInThePathIsKept() {
@@ -76,17 +97,34 @@ public class AddressSafetyTest {
         kept("lan", "https://ghproxy.net/http://nas/tv.json");
         kept("ip", "https://ghproxy.net/https://ghproxy.net/http://10.0.0.8/tv.json");
         kept("path", "https://example.com/token/https://raw.githubusercontent.com/someone/tvbox/main/tv.json");
+        kept("path", "https://example.com/20261226.json/https://example.org/kqxzwvbnm");
         kept("nested", "https://example.com/tv?url=https://example.org/tv", "https://example.com/ftp://example.org/tv");
+    }
+
+    @Test
+    public void aHostWrittenIntoThePathIsJudgedToo() {
+        kept("dynamic", "https://proxy.example.com/box.duckdns.org/tv.json", "https://proxy.example.com/Box.DuckDNS.org./tv.json", "https://proxy.example.com/me.synology.me:5000/tv.json",
+                "https://proxy.example.com/raw/nas.example.com/tv.json", "https://example.com/box.duckdns.org.json");
+        kept("ip", "https://proxy.example.com/10.0.0.1/tv.json", "https://proxy.example.com/8.8.8.8/tv.json", "https://proxy.example.com/8.8.8.8:80/tv.json", "https://proxy.example.com/8%2E8.8.8/tv.json");
+        kept("lan", "https://proxy.example.com/fritz.box/tv.json", "https://proxy.example.com/box.local/tv.json");
+        offered("https://proxy.example.com/raw.example.org/tv.json", "https://example.com/home.json", "https://example.com/nas.txt", "https://example.com/tv.example.json", "https://example.com/v1.2.3/tv.json", "https://example.com/nas/tv.json");
     }
 
     @Test
     public void whatIsNotOnThePublicNetworkIsKept() {
         kept("scheme", "file:///storage/emulated/0/TV/a b.json", "assets://tv.json", "/sdcard/tv.json", "clan://localhost/tv.json");
-        kept("lan", "http://localhost:9978/tv", "http://nas:5000/tv", "http://box.local/tv", "http://tv.lan", "http://a.home.arpa/tv");
+        kept("lan", "http://localhost:9978/tv", "http://nas:5000/tv", "http://box.local/tv", "http://tv.lan", "http://a.home.arpa/tv",
+                "http://fritz.box/tv.json", "http://nas.fritz.box/tv.json", "http://tplogin.cn/tv", "http://www.routerlogin.net/tv", "http://router.asus.com/tv", "http://homerouter.cpe/tv");
         kept("ip", "http://192.168.1.8/tv", "http://8.8.8.8/tv", "http://127.1/tv", "http://0x7f000001/tv", "http://2130706433/tv", "http://[2001:db8::1]:80/tv", "http://192。168。1。8/tv");
         kept("dynamic", "http://me.ddns.net:8080/tv", "https://abc.synology.me/tv", "http://me.oicp.net/tv", "http://nas.example.com/tv", "http://home.example.com/tv",
                 "http://myddns.example.com/tv", "http://1-2-3-4.nip.io/tv", "https://quiet-fox.trycloudflare.com/tv",
                 "http://me.tplinkdns.com/tv", "http://me.x3322.net/tv", "http://me.myfritz.net/tv", "http://me.dns.army/tv");
+        for (String service : new String[]{"servebeer.com", "servegame.com", "serveblog.net", "hopto.me", "viewdns.net", "onthewifi.com", "ddnsking.com", "ddnsfree.com", "ddnsgeek.com", "giize.com",
+                "gleeze.com", "kozow.com", "ooguy.com", "theworkpc.com", "casacam.net", "accesscam.org", "camdvr.org", "webredirect.org", "chickenkiller.com", "crabdance.com", "ignorelist.com",
+                "jumpingcrab.com", "strangled.net", "twilightparadox.com", "us.to", "dyndns.biz", "dyndns.tv", "homeftp.net", "homeunix.org", "selfip.com", "selfip.info", "gotdns.com", "serveo.net",
+                "localhost.run", "pagekite.me", "playit.gg"})
+            kept("dynamic", "https://box." + service + "/tv.json");
+        offered("https://box.servebeers.com/tv.json");
     }
 
     /** The code of a customer can stand in the name of the host. */

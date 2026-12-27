@@ -632,10 +632,13 @@ public class SiteApi {
                 + " ms=" + (SystemClock.elapsedRealtime() - start) + " outcome=" + outcome);
     }
 
-    /** A source's name for the log: its plugin class, or only its kind; never an address. */
+    /**
+     * A source's name for the log and the crash trail: its plugin class, or only its kind; never an address. The class
+     * is what stands between one csp_ and the next (JarLoader), so whatever else a configuration writes there is no name.
+     */
     public static String apiLabel(String api) {
         if (api == null || api.isEmpty()) return "none";
-        if (api.startsWith("csp_")) return api;
+        if (api.startsWith("csp_")) return api.indexOf("csp_", 4) < 0 && api.matches("csp_[A-Za-z0-9_$.]+") ? api : "csp_unknown";
         if (api.contains(".js")) return "js";
         if (api.contains(".py")) return "py";
         return "http";

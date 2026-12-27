@@ -27,6 +27,7 @@ import base64
 import datetime
 import gzip
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
@@ -279,7 +280,9 @@ def show(rows):
               f"  {row['size'] / 1024:.0f} KB  报告 {row['batch']}{fell}")
 
 
-ADDRESS = re.compile(r"^(?P<time>[^\t\n]*)\tconfig_address\turl=(?P<url>[^\n]*)\n?\Z", re.MULTILINE)
+ADDRESS = re.compile(r"config_address[ \t]+url=")
+# In one word of a line: a path, a login, a name with a dot before letters (3.8.2 is none), a four-part number, a port.
+ADDRESS_LIKE = re.compile(r"[/\\@]|\w[.\u3002\uff0e\uff61]\w*[^\W\d_]|\d+\.\d+\.\d+\.\d+|:\d|::")
 
 
 def unpacked(data):
@@ -287,21 +290,29 @@ def unpacked(data):
     return gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
 
 
-def printable(value):
+def plain(value):
     """Of what an upload says, the characters that can be shown: a terminal obeys what it is sent."""
     return "".join(c for c in str(value) if c.isprintable())
 
 
+def printable(value):
+    """The same without an address: the facts have none, but anyone can write them (config and match print this)."""
+    return " ".join("[hidden]" if ADDRESS_LIKE.search(word) else word for word in plain(value).split(" "))
+
+
 def address_in(text):
-    """The configuration's address, the last line of a log whose user agreed to send it; None without one."""
-    found = ADDRESS.search(text)
-    return printable(found["url"]) if found else None
+    """The configuration's address: the app writes it at the end of a log whose user agreed to send it; None without one."""
+    parts = ADDRESS.split(text)
+    return plain(parts[-1].split("\n", 1)[0]) if len(parts) > 1 else None
 
 
 def without_address(data):
-    """The log as it is kept here: its address only on request (config --show-address), not in every search of the files."""
+    """
+    The log as it is kept here: its address only on request (config --show-address), not in every search of the files.
+    Wherever it stands: a log can have broken off inside the line before.
+    """
     text = data.decode("utf-8", errors="surrogateescape")
-    return ADDRESS.sub(lambda found: f"{found['time']}\tconfig_address\turl=[hidden]\n", text).encode("utf-8", errors="surrogateescape")
+    return re.sub(ADDRESS.pattern + r"[^\n]*", "config_address\turl=[hidden]", text).encode("utf-8", errors="surrogateescape")
 
 
 def configuration(text):
@@ -355,7 +366,7 @@ def report_facts(row, info, show_address=False):
     config, route = device.get("config"), device.get("upload") or {}
     when = datetime.datetime.fromtimestamp(row["modified"]).strftime("%Y-%m-%d %H:%M:%S")
     by = route.get("by", "manual")
-    lines = [f"{when}  App {row['version']}  {'手动' if by == 'manual' else '自动（' + printable(by).removeprefix('auto:') + '）'}  报告 {row['batch']}"]
+    lines = [f"{when}  App {printable(row['version'])}  {'手动' if by == 'manual' else '自动（' + printable(by).removeprefix('auto:') + '）'}  报告 {row['batch']}"]
     if not isinstance(config, dict):
         return lines + ["  这一版的日志还没有配置情况"]
     for name, title in (("cfg", "正在用的配置"), ("sites", "片源"), ("plugin", "插件包"), ("catalog", "来自目录"), ("paused", "加载已暂停"),
@@ -373,6 +384,8 @@ def report_facts(row, info, show_address=False):
             lines.append("  配置地址：用户附上了，加 --show-address 才显示")
     elif address == "declined":
         lines.append("  配置地址：用户选了不附")
+    elif address == "kept:changed":
+        lines.append("  配置地址：用户同意附上，但上传时配置已经换了，没有附")
     elif address.startswith("kept:"):
         lines.append(f"  配置地址：没有问，地址不适合外传（{printable(address).removeprefix('kept:')}）")
     return lines
@@ -380,31 +393,41 @@ def report_facts(row, info, show_address=False):
 
 def users_of(rows, wanted, read):
     """
-    Per device that had the configuration `wanted` in an upload: the newest such upload, its facts, and whether its
-    newest upload of all still has it. rows are newest first; read(row) gives an upload's device facts.
+    Per device that had the configuration `wanted` in an upload: the newest such upload, its facts, and what its newest
+    upload of all says of it (STATES). rows are newest first; read(row) gives an upload's device facts.
     """
     def told(config, *names):
         return f"cfg={wanted}" in " ".join(str(config.get(name)) for name in names)
+
+    def state(config):
+        if config.get("cfg"):
+            return "held" if config["cfg"] == wanted else "other"
+        # Nothing is held: the last load, of this start, or of the one before when this one has not tried any.
+        last = "load" if config.get("load") else "before"
+        return "tried" if told(config, last) and not str(config[last]).startswith("ok") else "other"
 
     newest, found = {}, {}
     for row in rows:
         config = ((read(row) or {}).get("device") or {}).get("config")
         if not isinstance(config, dict):
             continue
-        # What is held is what is in use; the loads before it only count while nothing is held (loading paused, or it failed).
-        held = config.get("cfg")
-        newest.setdefault(row["device"], held == wanted if held else told(config, "load", "before"))
-        if (held == wanted or told(config, "load", "before")) and row["device"] not in found:
+        newest.setdefault(row["device"], state(config))
+        if (config.get("cfg") == wanted or told(config, "load", "before")) and row["device"] not in found:
             found[row["device"]] = {"row": row, "config": config, "now": newest[row["device"]]}
     return found
+
+
+STATES = {"held": "最近一次上传还在用", "tried": "最近一次加载的是它，没有载入成功", "other": "最近一次上传没有在用"}
 
 
 def print_users(found, wanted):
     print(f"配置标记 {wanted}：{len(found)} 台设备用过")
     for device, entry in found.items():
         when = datetime.datetime.fromtimestamp(entry["row"]["modified"]).strftime("%Y-%m-%d %H:%M")
-        print(f"  {device}  {when}  App {entry['row']['version']}  {'最近一次上传还在用' if entry['now'] else '后来换了别的配置'}"
+        print(f"  {printable(device)}  {when}  App {printable(entry['row']['version'])}  {STATES[entry['now']]}"
               f"  加载 {printable(entry['config'].get('load', '?'))}  报告 {entry['row']['batch']}")
+    if found:
+        print("标记只看各片源的 key 和 api 的末段：标记相同，可能是同一份。")
 
 
 def configuration_text(source, fetch):
@@ -412,12 +435,18 @@ def configuration_text(source, fetch):
     if not re.match(r"(?i)https?://", source):
         path = pathlib.Path(source)
         if not path.is_file():
-            sys.exit(f"没有这个文件：{source}")
+            sys.exit("没有这个文件。要比的是地址的话，请写全 http:// 或 https://，并加 --fetch。")
         return path.read_text(encoding="utf-8-sig", errors="replace")
     if not fetch:
         sys.exit("这是一个地址。加 --fetch 才会去下载这份配置的文字（不会运行里面的东西）；也可以先自己存成文件再比。")
-    with urllib.request.urlopen(urllib.request.Request(source, headers={"User-Agent": "okhttp/4.12.0"}), timeout=30) as response:
-        return response.read(8 * 1024 * 1024).decode("utf-8", errors="replace")
+    try:
+        with urllib.request.urlopen(urllib.request.Request(source, headers={"User-Agent": "okhttp/4.12.0"}), timeout=30) as response:
+            return response.read(8 * 1024 * 1024).decode("utf-8", errors="replace")
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        # Its words can hold the address (InvalidURL's do): the class and the status say what is wrong.
+        status = f"（HTTP {error.code}）" if isinstance(error, urllib.error.HTTPError) else ""
+        cause = getattr(error, "reason", None)
+        sys.exit(f"没有下载到这份配置：{type(cause if isinstance(cause, Exception) else error).__name__}{status}")
 
 
 def download(row):

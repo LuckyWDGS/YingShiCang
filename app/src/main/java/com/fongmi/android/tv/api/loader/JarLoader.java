@@ -4,6 +4,7 @@ import android.content.Context;
 import android.util.Log;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.compat.PluginNoticeCompatibility;
 import com.fongmi.android.tv.api.compat.PythonPluginCompatibility;
 import com.fongmi.android.tv.utils.Download;
@@ -113,7 +114,7 @@ public class JarLoader {
     private static final Set<String> SKIPPED_LOGGED = ConcurrentHashMap.newKeySet();
 
     private static synchronized MissingClasses lethal() {
-        if (lethal == null) lethal = new MissingClasses(com.github.catvod.utils.Prefers.getString(LETHAL_SAVED), LETHAL_KEEP_MS);
+        if (lethal == null) lethal = MissingClasses.forEachPackage(com.github.catvod.utils.Prefers.getString(LETHAL_SAVED), LETHAL_KEEP_MS);
         return lethal;
     }
 
@@ -154,14 +155,8 @@ public class JarLoader {
     }
 
     private boolean lethal(String jaKey, String api, String pack) {
-        MissingClasses kept = lethal();
-        long now = System.currentTimeMillis();
-        LethalSuspects open = suspects();
-        if (open.take(api, pack, now) || open.take(api, addressKey(jaKey), now)) {
-            com.github.catvod.utils.Prefers.put(SUSPECTS_SAVED, open.save());
-            if (kept.remember(api, artifact(jaKey), now)) com.github.catvod.utils.Prefers.put(LETHAL_SAVED, kept.save());
-        }
-        return kept.tracks(api) && kept.known(api, artifact(jaKey), now);
+        return suspects().refuses(api, pack, addressKey(jaKey), artifact(jaKey), lethal(), System.currentTimeMillis(),
+                skipped -> com.github.catvod.utils.Prefers.put(LETHAL_SAVED, skipped), left -> com.github.catvod.utils.Prefers.put(SUSPECTS_SAVED, left));
     }
 
     /** Its creation ended the process last time, with this same package. */
@@ -251,7 +246,7 @@ public class JarLoader {
         load(key, file, null);
     }
 
-    /** sha: the file's SHA-256 when the caller already has it (the verified copy's marker). */
+    /** sha: the file's SHA-256 when the caller already has it (JarArtifact, which verified the file). */
     private void load(String key, File file, String sha) {
         checkCancellation();
         if (!Path.exists(file) || !file.setReadOnly()) throw new IllegalStateException("源插件文件不可用");
@@ -305,7 +300,7 @@ public class JarLoader {
      */
     private static void madeWithoutInner(String api, String pack, boolean made) {
         if (!NO_INNER.contains(pack) || !NO_INNER_LOGGED.add(pack + made)) return;
-        com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_null_loader", "sha=" + pack + " api=" + api + " outcome=" + (made ? "made" : "failed"));
+        com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_null_loader", "sha=" + pack + " api=" + SiteApi.apiLabel(api) + " outcome=" + (made ? "made" : "failed"));
     }
 
     /** The loader this process made for the package before: no second Init, notice hook or native start-up. */
@@ -419,7 +414,7 @@ public class JarLoader {
                 return;
             }
         }
-        fetch(key, jar, checksum(declared), file -> load(key, file));
+        fetch(key, jar, checksum(declared), (file, sha) -> load(key, file, sha));
     }
 
     /** The package could not be fetched (not cancelled, not a bad file): its sources take this answer for a while. */
@@ -491,17 +486,26 @@ public class JarLoader {
         if (file == null || before == null || !loaders.containsKey(key)) return;
         long started = android.os.SystemClock.elapsedRealtime();
         String outcome;
+        String[] now = {null};
         try {
             synchronized (locks.computeIfAbsent(key, k -> new Object())) {
-                fetch(key, address, checksum(declared), fetched -> { });
+                fetch(key, address, checksum(declared), (fetched, sha) -> now[0] = sha);
             }
-            outcome = before.equals(JarArtifact.hash(file, "SHA-256")) ? "same" : "changed";
+            outcome = before.equals(now[0]) ? "same" : "changed";
         } catch (Throwable e) {
             Throwable cause = e.getCause() == null ? e : e.getCause();
             outcome = "kept:" + cause.getClass().getSimpleName();
         }
         com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_refresh",
                 "ms=" + (android.os.SystemClock.elapsedRealtime() - started) + " outcome=" + outcome);
+    }
+
+    /**
+     * The SHA-256 of the package this process uses for the address, null when it has none: a packed one stays loaded
+     * when the file at the address becomes another (PackedLoaders).
+     */
+    public String loadedHash(String jar) {
+        return hashes.get(Crypto.md5(jar));
     }
 
     public DexClassLoader dex(String jar) {
@@ -544,8 +548,7 @@ public class JarLoader {
         String jaKey = Crypto.md5(jar);
         if (LETHAL_MESSAGE.equals(deterministicFailures.get(jaKey + key + Crypto.md5(api + "\0" + ext)))) return true;
         String artifact = hashes.get(jaKey);
-        MissingClasses kept = lethal();
-        return artifact != null && !artifact.isEmpty() && kept.tracks(api) && kept.known(api, artifact, System.currentTimeMillis());
+        return artifact != null && !artifact.isEmpty() && lethal().known(api, artifact, System.currentTimeMillis());
     }
 
     public Spider getSpider(String key, String api, String ext, String jar) {
@@ -572,7 +575,7 @@ public class JarLoader {
                 present(jaKey, api);
                 if (lethal(jaKey, api, pack)) throw new Lethal();
                 // In the crash trail: a packed plugin makes the class in its native library, which can end the process.
-                long making = com.fongmi.android.tv.diagnostics.CrashTrail.begin(api + com.fongmi.android.tv.diagnostics.CrashTrail.CREATING, pack);
+                long making = com.fongmi.android.tv.diagnostics.CrashTrail.begin(SiteApi.apiLabel(api) + com.fongmi.android.tv.diagnostics.CrashTrail.CREATING, pack);
                 try {
                     spider = (Spider) type.newInstance();
                 } finally {
@@ -586,7 +589,7 @@ public class JarLoader {
                     context = PythonPluginCompatibility.hostContext(context);
                 }
                 checkCancellation();
-                long trail = com.fongmi.android.tv.diagnostics.CrashTrail.begin(api + ".init", pack);
+                long trail = com.fongmi.android.tv.diagnostics.CrashTrail.begin(SiteApi.apiLabel(api) + ".init", pack);
                 try {
                     spider.init(context, ext);
                 } finally {
@@ -605,7 +608,7 @@ public class JarLoader {
                     deterministicFailures.putIfAbsent(spKey, LETHAL_MESSAGE);
                     // A search leaves it out from here on, as it does a class that is not there.
                     missingHere.add(spKey);
-                    if (SKIPPED_LOGGED.add(api)) com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_skipped", "api=" + api + " why=ended_process");
+                    if (SKIPPED_LOGGED.add(api)) com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_skipped", "api=" + SiteApi.apiLabel(api) + " why=ended_process");
                     throw new IllegalStateException(LETHAL_MESSAGE);
                 }
                 if (e instanceof AbsentSpider) { absent(jaKey, api); missingHere.add(spKey); }
@@ -624,7 +627,7 @@ public class JarLoader {
                 // remain retryable on a later search.
                 if (hasMissingClass(e)) deterministicFailures.putIfAbsent(spKey, message);
                 // A package that failed under a minute ago: plugin_jar_retry counts these when it is asked again.
-                if (!(e instanceof RecentJarFailure)) com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_load_failed", message + " " + cause.getClass().getSimpleName() + " api=" + api);
+                if (!(e instanceof RecentJarFailure)) com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_load_failed", message + " " + cause.getClass().getSimpleName() + " api=" + SiteApi.apiLabel(api));
                 throw failure;
             }
         });

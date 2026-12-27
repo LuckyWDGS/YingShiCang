@@ -57,9 +57,9 @@ public record ConfigFacts(String cfg, String sites, String plugin) {
         return new ConfigFacts(sha256(String.join("\n", marks)).substring(0, DIGITS), counts.toString(), "");
     }
 
-    /** @param sha the SHA-256 of the plugin package the configuration loaded, null when that is not known */
+    /** @param sha the SHA-256 of the plugin package the process uses, null when that is not known; named as in the log and the crash trail */
     public ConfigFacts plugin(String sha) {
-        return new ConfigFacts(cfg, sites, sha == null || !sha.matches("[0-9a-f]{64}") ? "" : sha.substring(0, DIGITS));
+        return new ConfigFacts(cfg, sites, sha == null || !sha.matches("[0-9a-f]{64}") ? "" : sha.substring(0, CrashTrail.FINGERPRINT));
     }
 
     /**

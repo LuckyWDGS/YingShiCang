@@ -113,13 +113,45 @@ public final class DiagnosticLog {
     static boolean abnormal(int reason) {
         return (reason >= 2 && reason <= 7) || reason == 9;
     }
-    /** Exception, top frames and a short cause chain, bounded so a crash cannot flood the log. */
+    /**
+     * Errors whose words the runtime writes, and which name code: a class, a method, an index. Any other text, an
+     * IOException's or a plugin's, can hold a title, a file or an address.
+     */
+    private static final java.util.List<Class<? extends Throwable>> TOLD = java.util.List.of(NullPointerException.class, ClassCastException.class, IndexOutOfBoundsException.class,
+            NegativeArraySizeException.class, ArithmeticException.class, OutOfMemoryError.class, StackOverflowError.class, LinkageError.class, ClassNotFoundException.class,
+            NoSuchMethodException.class, NoSuchFieldException.class,
+            IllegalStateException.class, SecurityException.class, android.os.RemoteException.class, android.view.WindowManager.BadTokenException.class);
+
+    /** The type's own words are the runtime's; one a plugin or a library made of it has words of theirs. */
+    private static boolean told(Throwable error) {
+        String name = error.getClass().getName();
+        // android.app: a foreground service that did not start in time, a broadcast or a service refused.
+        if (name.startsWith("android.app.")) return true;
+        return name.matches("(java|android|dalvik|libcore)\\..*") && TOLD.stream().anyMatch(type -> type.isInstance(error));
+    }
+
+    /** The message, when it names code; "" otherwise. One made from its cause (new IllegalStateException(error)) repeats that one's words. */
+    private static String words(Throwable error) {
+        String message = error.getMessage();
+        if (message == null || !told(error)) return "";
+        Throwable cause = error.getCause();
+        for (int depth = 0; cause != null && depth < 8; depth++, cause = cause.getCause()) {
+            String inner = cause.getMessage();
+            if (inner != null && !inner.isEmpty() && !told(cause) && message.contains(inner)) return "";
+        }
+        // Gson writes the value it was given behind its own words: IllegalStateException: Not a JSON Object: "…"
+        String text = message.replaceFirst("(?s)(Not a JSON \\w+):.*", "$1").replaceAll("[A-Za-z][A-Za-z0-9+.-]*://\\S+", "[url]");
+        // The runtime writes no Chinese: that is a title, or a sentence of the plugin's.
+        return text.codePoints().anyMatch(c -> Character.UnicodeScript.of(c) == Character.UnicodeScript.HAN) ? "" : ": " + text;
+    }
+
+    /** Exception, top frames and a short cause chain, bounded so a crash cannot flood the log; its message only when it names code. */
     static String crashSummary(Throwable error) {
         StringBuilder text = new StringBuilder();
         Throwable current = error;
         for (int depth = 0; current != null && depth < 3; depth++, current = current.getCause()) {
             if (depth > 0) text.append(" | caused by ");
-            text.append(current.getClass().getName()).append(": ").append(current.getMessage());
+            text.append(current.getClass().getName()).append(words(current));
             StackTraceElement[] frames = current.getStackTrace();
             int count = Math.min(frames.length, depth == 0 ? 12 : 4);
             for (int i = 0; i < count; i++) text.append(" at ").append(frames[i]);

@@ -47,7 +47,15 @@ public final class AddressChoice {
         return attached;
     }
 
-    /** Why it was not offered (AddressSafety's word), "" when it was, or when there is none. */
+    /**
+     * What goes along once the upload begins. The yes was to the address shown; when another configuration is in use by
+     * then, a phone can have changed it, the device facts sent with the log are of that one, and none goes along.
+     */
+    AddressChoice against(String inUse) {
+        return attached && !address.equals(inUse) ? new AddressChoice("", "changed", false) : this;
+    }
+
+    /** Why it was not offered (AddressSafety's word) or not sent after a yes (changed); "" when it was, or when there is none. */
     public String kept() {
         return kept;
     }
@@ -67,6 +75,7 @@ public final class AddressChoice {
         if (attached) return "配置地址也一起发给作者了。";
         return switch (kept) {
             case "" -> "";
+            case "changed" -> "配置已经换了，没有附上地址。";
             // Nothing secret in these: they lead nowhere from outside, or to somebody's home.
             case "scheme", "lan", "ip", "dynamic" -> "配置地址可能指向本机、局域网或家里的网络，没有附上。";
             default -> "配置地址里可能带有个人口令，没有附上。";

@@ -11,7 +11,6 @@ import com.fongmi.android.tv.diagnostics.StartupGuard;
 import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.api.Decoder;
 import com.fongmi.android.tv.api.loader.BaseLoader;
-import com.fongmi.android.tv.api.loader.JarArtifact;
 import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.bean.Rule;
@@ -28,7 +27,6 @@ import com.github.catvod.bean.Doh;
 import com.github.catvod.bean.Header;
 import com.github.catvod.bean.Proxy;
 import com.github.catvod.utils.Json;
-import com.github.catvod.utils.Path;
 import com.google.gson.JsonObject;
 
 import java.util.ArrayList;
@@ -490,8 +488,8 @@ public class VodConfig extends BaseConfig {
         try {
             BaseLoader.get().parseJar(spider, this::isCurrent, fromSaved);
             part("jar");
-            // Now, from the record its verification left: ten seconds on, the file can be a newer package.
-            facts = facts.plugin(JarArtifact.verifiedHash(Path.jar(spider.split(";md5;")[0])));
+            // Now: the loader's own word for what it uses, which the file at the address need not be.
+            facts = facts.plugin(BaseLoader.get().loadedHash(spider));
         } catch (RuntimeException e) {
             part("jar");
             if (Thread.currentThread().isInterrupted()) throw e;

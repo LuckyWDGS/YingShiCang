@@ -42,6 +42,24 @@ public class AddressChoiceTest {
         assertEquals("", home.attached().line("now"));
     }
 
+    /** A phone can change the configuration while the question is on the TV: the log would be of one, the address of another. */
+    @Test
+    public void anAddressNoLongerInUseWhenTheUploadBeginsStaysHere() {
+        AddressChoice yes = AddressChoice.of(ADDRESS).attached();
+        assertSame(yes, yes.against(ADDRESS));
+        for (String now : new String[]{"http://www.example.com/other.json", "", null}) {
+            AddressChoice changed = yes.against(now);
+            assertEquals("kept:changed", changed.fact());
+            assertEquals("", changed.line("now"));
+            assertEquals("配置已经换了，没有附上地址。", changed.note());
+        }
+        // Nothing was to go along, so nothing is said of it.
+        AddressChoice no = AddressChoice.of(ADDRESS), secret = AddressChoice.of("https://example.com/tv?token=abcdef");
+        assertSame(no, no.against(""));
+        assertSame(secret, secret.against(""));
+        assertSame(AddressChoice.NONE, AddressChoice.NONE.against(ADDRESS));
+    }
+
     @Test
     public void withoutAConfigurationThereIsNothingToSay() {
         assertSame(AddressChoice.NONE, AddressChoice.of(""));

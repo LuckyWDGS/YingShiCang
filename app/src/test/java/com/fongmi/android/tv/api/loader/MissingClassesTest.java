@@ -62,9 +62,9 @@ public class MissingClassesTest {
 
     @Test
     public void aClassWhoseCreationEndedTheProcessIsLeftOutForThreeDaysOrUntilThePackageChanges() {
-        MissingClasses lethal = new MissingClasses("", JarLoader.LETHAL_KEEP_MS);
+        MissingClasses lethal = MissingClasses.forEachPackage("", JarLoader.LETHAL_KEEP_MS);
         assertTrue(lethal.remember("csp_ZhaozyGuard", "aaa", 1_000));
-        MissingClasses next = new MissingClasses(lethal.save(), JarLoader.LETHAL_KEEP_MS);
+        MissingClasses next = MissingClasses.forEachPackage(lethal.save(), JarLoader.LETHAL_KEEP_MS);
         assertTrue(next.known("csp_ZhaozyGuard", "aaa", 1_000 + 2 * DAY));
         assertFalse(next.known("csp_ZhaozyGuard", "aaa", 1_000 + 3 * DAY));
         // The provider's next build is asked again.
@@ -74,6 +74,23 @@ public class MissingClassesTest {
         // The ordinary memory of missing classes keeps its month.
         MissingClasses missing = new MissingClasses(lethal.save());
         assertTrue(missing.known("csp_ZhaozyGuard", "aaa", 1_000 + 29 * DAY));
+    }
+
+    @Test
+    public void twoPackagesWithAClassOfOneNameAreBothKeptWhenItEndedTheProcess() {
+        // The first line as 3.8.1 wrote it.
+        MissingClasses lethal = MissingClasses.forEachPackage("csp_X\taaa\t1000", JarLoader.LETHAL_KEEP_MS);
+        assertTrue(lethal.known("csp_X", "aaa", 2_000));
+        assertTrue(lethal.remember("csp_X", "bbb", 2_000));
+        MissingClasses next = MissingClasses.forEachPackage(lethal.save(), JarLoader.LETHAL_KEEP_MS);
+        assertTrue(next.known("csp_X", "aaa", 3_000));
+        assertTrue(next.known("csp_X", "bbb", 3_000));
+        assertFalse(next.known("csp_X", "ccc", 3_000));
+        assertTrue(next.tracks("csp_X"));
+        assertFalse(next.tracks("csp_"));
+        // Each has its own three days.
+        assertFalse(next.known("csp_X", "aaa", 1_500 + 3 * DAY));
+        assertTrue(next.known("csp_X", "bbb", 1_500 + 3 * DAY));
     }
 
     @Test
