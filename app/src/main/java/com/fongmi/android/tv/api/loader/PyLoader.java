@@ -5,6 +5,7 @@ import com.fongmi.chaquo.Loader;
 import com.github.catvod.crawler.Spider;
 
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class PyLoader {
@@ -74,12 +75,23 @@ public class PyLoader {
                 // Only the kind: a script's own message can hold its address.
                 com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_load_failed", FAILED + " " + cause.getClass().getSimpleName());
                 RuntimeException failure = new IllegalStateException(FAILED, e);
-                // A search that was stopped or a load called off says nothing about the source.
-                if (cause instanceof InterruptedException) Thread.currentThread().interrupt();
+                if (calledOff(e)) Thread.currentThread().interrupt();
                 else failures.failed(identity, System.currentTimeMillis(), failure);
                 throw failure;
             }
         });
+    }
+
+    /**
+     * A search that was stopped or a load called off says nothing about the source. PythonRuntime ends such a start with
+     * a CancellationException, and the title could not be opened for a minute after the first Python start was left
+     * (2026-12-26, found in review).
+     */
+    static boolean calledOff(Throwable error) {
+        if (Thread.currentThread().isInterrupted()) return true;
+        for (int i = 0; error != null && i < 9; i++, error = error.getCause())
+            if (error instanceof InterruptedException || error instanceof CancellationException) return true;
+        return false;
     }
 
     public Object[] proxy(Map<String, String> params) throws Exception {
