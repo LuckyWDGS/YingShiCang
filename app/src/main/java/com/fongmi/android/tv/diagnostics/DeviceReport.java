@@ -5,7 +5,6 @@ import android.content.Context;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
 import android.os.Build;
-import android.util.Base64;
 import android.view.Display;
 import android.view.WindowManager;
 
@@ -13,9 +12,11 @@ import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.github.catvod.utils.Path;
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+
+import okio.ByteString;
 
 import java.io.File;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,33 +25,43 @@ import java.util.Map;
 
 /**
  * Device facts that explain playback bugs on real hardware: model, Android version, display and
- * the video decoders' declared limits. It holds no account, network, location or media data.
+ * the video decoders' declared limits. It holds no account, network, location or media data; of the configuration in
+ * use it says which one it is by a mark and how its load went, never the address (ConfigReport).
  */
 public final class DeviceReport {
     private static final String[] VIDEO_TYPES = {"video/avc", "video/hevc", "video/x-vnd.on2.vp9", "video/av01", "video/dolby-vision"};
     private static final int MAX_DECODERS_PER_TYPE = 4;
-    private static final int MAX_ENCODED_LENGTH = 8000;
+    /**
+     * The receivers take 8192 characters and LogUploader sends 8000 with "upload" added. Aliyun allows 8 KB for all of a
+     * request's headers together (its documentation, not tried), so some stays free. The longest seen by 2026-12-26: 3738.
+     */
+    static final int MAX_ENCODED_LENGTH = 7000;
+    /** As LogUploader writes it again: an "=" is one character, not six. */
+    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
     private DeviceReport() {}
 
     /** Base64url JSON for the X-Device-Info upload header; empty when it cannot be built. */
     public static String encode(Context context) {
         try {
-            Map<String, Object> report = collect(context);
-            String encoded = encode(report);
-            if (encoded.length() > MAX_ENCODED_LENGTH) {
-                report.remove("decoders");
-                encoded = encode(report);
-            }
-            return encoded.length() > MAX_ENCODED_LENGTH ? "" : encoded;
+            return encode(collect(context));
         } catch (RuntimeException ignored) {
             return "";
         }
     }
 
-    private static String encode(Map<String, Object> report) {
-        byte[] json = new Gson().toJson(report).getBytes(StandardCharsets.UTF_8);
-        return Base64.encodeToString(json, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+    /** Within the limit, without the decoders if need be; empty when that is still too long. */
+    static String encode(Map<String, Object> report) {
+        String encoded = base64(report);
+        if (encoded.length() <= MAX_ENCODED_LENGTH) return encoded;
+        Map<String, Object> shorter = new LinkedHashMap<>(report);
+        shorter.remove("decoders");
+        encoded = base64(shorter);
+        return encoded.length() > MAX_ENCODED_LENGTH ? "" : encoded;
+    }
+
+    private static String base64(Map<String, Object> report) {
+        return ByteString.encodeUtf8(GSON.toJson(report)).base64Url().replace("=", "");
     }
 
     private static Map<String, Object> collect(Context context) {
@@ -75,6 +86,7 @@ public final class DeviceReport {
         report.put("webview", webview());
         report.put("uptime", "boot=" + android.os.SystemClock.elapsedRealtime() / 60_000 + "m");
         report.put("storage", storage(context));
+        report.put("config", ConfigReport.collect());
         report.put("decoders", decoders());
         return report;
     }

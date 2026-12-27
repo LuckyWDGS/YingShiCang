@@ -4,11 +4,14 @@ import android.os.SystemClock;
 import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.diagnostics.ConfigFacts;
+import com.fongmi.android.tv.diagnostics.ConfigTrace;
 import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.diagnostics.StartupGuard;
 import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.api.Decoder;
 import com.fongmi.android.tv.api.loader.BaseLoader;
+import com.fongmi.android.tv.api.loader.JarArtifact;
 import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.bean.Rule;
@@ -25,6 +28,7 @@ import com.github.catvod.bean.Doh;
 import com.github.catvod.bean.Header;
 import com.github.catvod.bean.Proxy;
 import com.github.catvod.utils.Json;
+import com.github.catvod.utils.Path;
 import com.google.gson.JsonObject;
 
 import java.util.ArrayList;
@@ -61,6 +65,10 @@ public class VodConfig extends BaseConfig {
     private List<String> ads;
     private List<String> flags;
     private List<Parse> parses;
+    /** What an upload says about the configuration held here; null while there is none. */
+    private volatile ConfigFacts facts;
+    /** The mark of the configuration the load in hand has read, for its config_load line. */
+    private volatile String cfg = "";
 
     public static VodConfig get() {
         return Loader.INSTANCE;
@@ -136,6 +144,7 @@ public class VodConfig extends BaseConfig {
         sites = null;
         flags = null;
         rules = null;
+        facts = null;
         parses = null;
         BaseLoader.get().clear();
         RuleConfig.get().invalidate();
@@ -185,18 +194,25 @@ public class VodConfig extends BaseConfig {
     protected void load(Config config) throws Throwable {
         // Loads the app starts by itself stop after two launches in a row that did not survive one.
         boolean automatic = preferSaved;
+        // Asked for before anything loads: a last load that ended with its process is said here, paused or not.
+        ConfigTrace trace = ConfigTrace.get();
         if (automatic && StartupGuard.paused()) {
             preferSaved = false;
             throw new StartupGuard.Paused();
         }
-        if (!TextUtils.isEmpty(config.getUrl())) StartupGuard.loading(automatic);
+        if (!TextUtils.isEmpty(config.getUrl())) {
+            StartupGuard.loading(automatic);
+            trace.started(config.getUrl(), automatic);
+        }
         // A load the user asked for also fetches the JavaScript sources' scripts again.
         if (!automatic) BaseLoader.get().expireScripts();
         try {
             loadGuarded(config);
             StartupGuard.loaded();
+            trace.ended("ok", "from=" + (startedSaved ? "saved" : fetchFailure == null ? "network" : "kept"));
         } catch (Throwable e) {
             StartupGuard.failed();
+            trace.ended(Thread.currentThread().isInterrupted() ? "cancelled" : "failed", "kind=" + ConfigFailure.kind(e) + " stage=" + stage);
             throw e;
         }
     }
@@ -209,6 +225,7 @@ public class VodConfig extends BaseConfig {
         parts.setLength(0);
         mark = SystemClock.elapsedRealtime();
         fetchFailure = null;
+        cfg = "";
         step("copy");
         JsonObject saved = trySaved ? VodConfigFetch.saved(url, config.getJson(), System.currentTimeMillis()) : null;
         part("copy");
@@ -379,11 +396,17 @@ public class VodConfig extends BaseConfig {
 
     private void initSite(Config config, JsonObject object) {
         String spider = Json.safeString(object, "spider");
+        ConfigFacts facts = ConfigFacts.of(object);
+        cfg = facts.cfg();
+        // On disk before the package's own code runs: that can end the process.
+        ConfigTrace.get().known(cfg);
         part("lists");
         step("jar");
         try {
             BaseLoader.get().parseJar(spider, true, fromSaved);
             part("jar");
+            // Now, from the record its verification left: ten seconds on, the file can be a newer package.
+            facts = facts.plugin(JarArtifact.verifiedHash(Path.jar(spider.split(";md5;")[0])));
         } catch (RuntimeException e) {
             part("jar");
             if (Thread.currentThread().isInterrupted()) throw e;
@@ -397,6 +420,7 @@ public class VodConfig extends BaseConfig {
         }
         step("sites");
         setSites(Json.safeListElement(object, "sites").stream().map(e -> Site.objectFrom(e, spider)).distinct().collect(Collectors.toCollection(ArrayList::new)));
+        this.facts = facts;
         Map<String, Site> items = Site.findAll().stream().collect(Collectors.toMap(Site::getKey, Function.identity()));
         getSites().forEach(site -> site.sync(items.get(site.getKey())));
         setHome(config, getSites().isEmpty() ? new Site() : getSites().stream().filter(item -> item.getKey().equals(config.getHome())).findFirst().orElse(getSites().get(0)), false);
@@ -431,9 +455,13 @@ public class VodConfig extends BaseConfig {
         if (failed) {
             String name = stage.isEmpty() ? "none" : stage;
             trailing = name;
-            return " stage=" + name;
+            return " stage=" + name + cfg();
         }
-        return fetchFailure == null ? "" : " fetch=" + fetchFailure;
+        return (fetchFailure == null ? "" : " fetch=" + fetchFailure) + cfg();
+    }
+
+    private String cfg() {
+        return cfg.isEmpty() ? "" : " cfg=" + cfg;
     }
 
     private void part(String name) {
@@ -456,6 +484,10 @@ public class VodConfig extends BaseConfig {
     private void initParse(Config config, JsonObject object) {
         setParses(Json.safeListElement(object, "parses").stream().map(Parse::objectFrom).distinct().collect(Collectors.toCollection(ArrayList::new)));
         setParse(config, getParses().isEmpty() ? new Parse() : getParses().stream().filter(item -> item.getName().equals(config.getParse())).findFirst().orElse(getParses().get(0)), false);
+    }
+
+    public ConfigFacts getFacts() {
+        return facts;
     }
 
     public List<Site> getSites() {
