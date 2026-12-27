@@ -143,9 +143,9 @@ public class CrashTrailTest {
         state.begin("js.search", 7_500);
         assertEquals("idle=1000ms screen=CollectActivity calls=1 js.search:1500ms trim=15:2000ms avail=95MB threads=212:1800ms vm=3480MB",
                 CrashTrail.describe(CrashTrail.decode(stored(state.encode(8_000))), 9_000));
-        // Not readable at the last look: an older number would pass for a new one.
+        // Not readable at the last look (no open file or no memory left): the last numbers are what there is, with their age.
         state.load("", 8_100);
-        assertEquals("idle=0ms screen=CollectActivity calls=1 js.search:600ms trim=15:1100ms avail=95MB", CrashTrail.describe(state.encode(8_100), -1));
+        assertEquals("idle=0ms screen=CollectActivity calls=1 js.search:600ms trim=15:1100ms avail=95MB threads=212:900ms vm=3480MB", CrashTrail.describe(state.encode(8_100), -1));
         assertEquals("idle=0ms screen=A calls=0 trim=none", CrashTrail.describe("at=5 screen=A calls=0 mem=none load=bad", -1));
     }
 
@@ -190,6 +190,25 @@ public class CrashTrailTest {
         assertTrue(kept(file), kept(file).matches(".* calls=1 .*config\\.load@\\d+"));
         // A catalog loading its line, which fails: one load at a time, and none afterwards.
         StartupGuard.loading(true);
+        assertTrue(kept(file), kept(file).matches(".* calls=1 .*config\\.load@\\d+"));
+        StartupGuard.failed();
+        assertTrue(kept(file), kept(file).contains(" calls=0 "));
+        // A load that is replaced ends after the new one began: the new one stays on the trail.
+        java.util.concurrent.CountDownLatch began = new java.util.concurrent.CountDownLatch(1), replaced = new java.util.concurrent.CountDownLatch(1);
+        Thread older = new Thread(() -> {
+            StartupGuard.loading(true);
+            began.countDown();
+            try {
+                replaced.await();
+            } catch (InterruptedException ignored) {
+            }
+            StartupGuard.failed();
+        });
+        older.start();
+        began.await();
+        StartupGuard.loading(false);
+        replaced.countDown();
+        older.join();
         assertTrue(kept(file), kept(file).matches(".* calls=1 .*config\\.load@\\d+"));
         StartupGuard.failed();
         assertTrue(kept(file), kept(file).contains(" calls=0 "));

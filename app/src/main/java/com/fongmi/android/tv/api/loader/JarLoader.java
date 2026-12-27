@@ -64,7 +64,7 @@ public class JarLoader {
     private final ConcurrentHashMap<String, String> deterministicFailures;
     private final ConcurrentHashMap<String, Object> locks;
     private final JarFailures jarFailures = new JarFailures();
-    // The package behind each loader, its hash (worked out only when a missing class is in question),
+    // The package behind each loader, its hash (of the file as it was loaded),
     // the packages that have given at least one source class, and classes found missing before that.
     private final ConcurrentHashMap<String, File> files = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> hashes = new ConcurrentHashMap<>();

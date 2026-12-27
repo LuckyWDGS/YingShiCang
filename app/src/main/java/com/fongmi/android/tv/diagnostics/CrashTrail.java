@@ -279,9 +279,12 @@ public final class CrashTrail {
             memory = name(level) + "/" + availMb + "@" + now;
         }
 
-        /** Threads and MB of address space, "212/3480"; "" when they could not be read. */
+        /**
+         * Threads and MB of address space, "212/3480". "" when they could not be read, which is what happens when the
+         * open files or the memory have run out: the last ones stay then, and their age says how old they are.
+         */
         synchronized void load(String threadsAndMb, long now) {
-            load = threadsAndMb.isEmpty() ? "" : threadsAndMb + "@" + now;
+            if (!threadsAndMb.isEmpty()) load = threadsAndMb + "@" + now;
         }
 
         /**
