@@ -103,6 +103,22 @@ public class ViewModelSearchRunnerTest {
         @Override public void close() { closed.incrementAndGet(); release.countDown(); }
     }
 
+    /** One lane, so the order of the calls is the order they were asked in. */
+    @Test public void bilibiliIsAskedAfterAllTheOthers() throws Exception {
+        var workers = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(1));
+        var timer = Executors.newSingleThreadScheduledExecutor();
+        var runner = new ViewModelSearchRunner(workers, timer, 5000, 1);
+        var asked = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var done = new CountDownLatch(4);
+        try {
+            var sites = java.util.stream.Stream.of("哔哩┃合集", "甲", "B站", "乙").map(name -> Site.get(name, name)).toList();
+            runner.start(sites, site -> () -> { asked.add(site.getName()); done.countDown(); return null; }, result -> {}, status -> {});
+            assertTrue(done.await(5, TimeUnit.SECONDS));
+            assertEquals(java.util.List.of("甲", "乙", "哔哩┃合集", "B站"), asked);
+        } finally {
+            runner.stop(); workers.shutdownNow(); timer.shutdownNow();
+        }
+    }
     @Test public void timeoutClosesResourceAndReleasesLaneForNextSource() throws Exception {
         var workers = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(1));
         var timer = Executors.newSingleThreadScheduledExecutor();

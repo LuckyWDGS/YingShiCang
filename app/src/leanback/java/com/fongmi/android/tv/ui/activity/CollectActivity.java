@@ -38,6 +38,7 @@ import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.android.tv.resource.ResourceHealth;
 import com.fongmi.android.tv.search.SearchPaging;
+import com.fongmi.android.tv.search.LastSources;
 import com.fongmi.android.tv.search.SearchResultRanker;
 import com.fongmi.android.tv.search.SearchSourceGate;
 import com.fongmi.android.tv.setting.Setting;
@@ -384,7 +385,7 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
     // Above every candidate's score: from the fifth candidate on it passes SearchResultRanker's UNRELATED.
     private static final int TERM_STEP = 60_000, NOT_RELATED = 10_000_000;
 
-    /** By relevance alone, whatever the source (bilibili is no longer put last, user 2026-11-03). */
+    /** By relevance alone; which source it is from only counts for those that come last (LastSources). */
     private int rank(Vod item) {
         return letters != null ? letterScore(item.getName()) : queryRanker.score(item.getName());
     }
@@ -407,7 +408,7 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         }
         // Stable sorting lets slow exact hits rise above unrelated fast-source
         // rows while retaining arrival order for equally relevant resources.
-        items.sort(Comparator.comparingInt(ranks::get));
+        items.sort(LastSources.ORDER.thenComparingInt(ranks::get));
         if (sourceChanged) rebuildSources();
         // Paging compares the visible count right after appending, so it cannot wait.
         if (immediate) display(false);
@@ -443,21 +444,27 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         // Existing rows are retained while asynchronous sources arrive, preserving focus.
         // 全部来源 stays pinned above the list; only the individual sources scroll.
         if (sources.isEmpty()) binding.sources.removeAllViews();
-        if (binding.allSource.getChildCount() == 0) addSource(binding.allSource, "", "全部来源");
+        if (binding.allSource.getChildCount() == 0) addSource(binding.allSource, "", "全部来源", 0);
         for (var source : sources.entrySet()) {
             if (!listed.contains(source.getKey())) continue;
-            if (binding.sources.findViewWithTag(source.getKey()) == null) addSource(binding.sources, source.getKey(), source.getValue().getName());
+            if (binding.sources.findViewWithTag(source.getKey()) == null) addSource(binding.sources, source.getKey(), source.getValue().getName(), place(source.getValue()));
         }
         updateSourceSelection();
     }
-    private void addSource(ViewGroup parent, String key, String label) {
+    /** Where a new source goes in the column: under the others, but above those that come last (LastSources). */
+    private int place(Site site) {
+        int place = binding.sources.getChildCount();
+        while (!LastSources.isLast(site) && place > 0 && LastSources.isLast(sources.get(binding.sources.getChildAt(place - 1).getTag()))) place--;
+        return place;
+    }
+    private void addSource(ViewGroup parent, String key, String label, int place) {
         TextView button = new TextView(this);
         button.setText(label); button.setTag(key); button.setTextColor(ResUtil.getColor(R.color.tv_theme_text)); button.setTextSize(14);
         button.setGravity(Gravity.CENTER_VERTICAL); button.setPadding(ResUtil.dp2px(10), 0, ResUtil.dp2px(10), 0);
         button.setSingleLine(true); button.setEllipsize(TextUtils.TruncateAt.END);
         button.setFocusable(true); button.setFocusableInTouchMode(false); button.setBackgroundResource(R.drawable.source_sidebar_selector);
         var params = new LinearLayout.LayoutParams(-1, ResUtil.dp2px(40)); params.bottomMargin = ResUtil.dp2px(4);
-        parent.addView(button, params);
+        parent.addView(button, place, params);
         button.setOnClickListener(v -> {
             // Returning to a source starts a new user-driven paging attempt.
             boolean changed = !selected.equals(key);

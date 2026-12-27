@@ -8,6 +8,7 @@ import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.resource.ResourceHealth;
+import com.fongmi.android.tv.search.LastSources;
 import com.fongmi.android.tv.search.SearchResultRanker;
 
 import java.util.ArrayList;
@@ -68,7 +69,7 @@ class VodFallbackPolicy {
         items.removeIf(this::mismatch);
         state.getSources().removeIf(this::mismatch);
         state.appendSources(items);
-        if (state.isSelectFirstSource() && state.hasSources()) nextSource();
+        if (state.isSelectFirstSource() && hasReadySource()) nextSource();
         else host.renderSources(state.getSources());
         if (items.isEmpty()) return;
         host.onSearchResult();
@@ -99,7 +100,7 @@ class VodFallbackPolicy {
      * 正在查找其他片源 stayed for good (2026-12-23, found in review).
      */
     void searchFinished() {
-        boolean waiting = state.isSelectFirstSource() && !state.hasSources();
+        boolean waiting = state.isSelectFirstSource();
         if (state.isSearchOutdated()) {
             if (!waiting) return; // Made up for when another source is needed (fallbackToNextSource).
             DiagnosticLog.write(App.get(), "vod_config_changed", "for=search replaced=" + isSearchReplaced());
@@ -107,7 +108,14 @@ class VodFallbackPolicy {
             return;
         }
         state.setSearchFinished(true);
-        if (waiting) exhausted();
+        if (!waiting) return;
+        if (state.hasSources()) nextSource();
+        else exhausted();
+    }
+
+    /** Whether there is one to try now: a source that comes last (Bilibili) waits until all the others have answered. */
+    private boolean hasReadySource() {
+        return state.hasSources() && (state.isSearchFinished() || !LastSources.isLast(state.getSources().get(0).getSite()));
     }
 
     private boolean isSearchReplaced() {
@@ -155,7 +163,7 @@ class VodFallbackPolicy {
         if (!force) state.addFailedId(host.getVodKey(), host.getVodId());
         forgetOutdatedSearch();
         state.getSources().removeIf(this::mismatch);
-        if (state.hasSources()) nextSource();
+        if (hasReadySource() || force && state.hasSources()) nextSource();
         else if (!state.hasFallbackSearchStarted() || force) search(host.getVodName(), true);
         else if (state.isSearchFinished()) exhausted();
         else state.setSelectFirstSource(true); // Wait for later batches; never start a search loop.

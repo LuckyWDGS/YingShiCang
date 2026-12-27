@@ -1647,6 +1647,30 @@ public class VodLineFlowTest {
         assertTrue("nothing has been given up yet", controller.isAddressAwaited());
     }
 
+    /** Bilibili comes last (user 2026-12-26): it answered first, and the source that has the film came after it. */
+    @Test
+    public void bilibiliIsOnlyTriedWhenNoOtherSourceHasTheTitle() {
+        saved("线路", "第2集");
+        open(line("线路", 5));
+        addressFails();
+        assertEquals(List.of("QA"), searches);
+        otherSource("哔哩");
+        assertEquals("nothing is tried yet", KEY, key);
+        otherSource("other");
+        assertEquals("other", key);
+    }
+
+    @Test
+    public void bilibiliIsTriedOnceAllTheOthersHaveAnsweredWithoutIt() {
+        saved("线路", "第2集");
+        open(line("线路", 5));
+        addressFails();
+        assertEquals(List.of("QA"), searches);
+        otherSource("哔哩");
+        controller.onSearchFinished();
+        assertEquals("哔哩", key);
+    }
+
     /** The user picks another source of the same title from the list. */
     private void pickSource(String site) {
         Vod vod = new Vod() {

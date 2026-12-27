@@ -8,6 +8,7 @@ import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.resource.ResourceHealth;
 import com.fongmi.android.tv.resource.SourceBench;
 import com.fongmi.android.tv.resource.SourceIdentity;
+import com.fongmi.android.tv.search.LastSources;
 import com.fongmi.android.tv.utils.Task;
 import com.google.common.util.concurrent.FluentFuture;
 import com.google.common.util.concurrent.MoreExecutors;
@@ -145,7 +146,7 @@ final class ViewModelSearchRunner {
         for (Site site : sites) if (!leftOut(site)) usable.add(site);
         leftOut = sites.size() - usable.size();
         for (Site site : usable) sourceIds.put(site, SourceIdentity.of(scope, site));
-        List<Site> active = bench.active(usable, sourceIds::get);
+        List<Site> active = LastSources.behind(bench.active(usable, sourceIds::get));
         for (int query = 0; query < queries; query++) for (Site site : active) pending.add(new Attempt(site, 0, query));
         total = active.size() * queries; completed = failed = hits = 0; lastError = ""; status = progress;
         runFailures.clear(); answered = false;

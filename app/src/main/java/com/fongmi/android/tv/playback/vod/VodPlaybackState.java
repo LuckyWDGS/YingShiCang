@@ -8,6 +8,7 @@ import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Vod;
+import com.fongmi.android.tv.search.LastSources;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -128,6 +129,7 @@ public class VodPlaybackState {
     void appendSources(List<Vod> items) {
         for (Vod item : items) if (sources.stream().noneMatch(existing ->
                 existing.getSiteKey().equals(item.getSiteKey()) && existing.getId().equals(item.getId()))) sources.add(item);
+        sources.sort(LastSources.ORDER);
     }
 
     boolean hasFallbackSearchStarted() { return fallbackSearchStarted; }
