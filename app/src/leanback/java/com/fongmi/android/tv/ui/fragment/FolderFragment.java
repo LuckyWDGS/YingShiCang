@@ -6,7 +6,6 @@ import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentTransaction;
 import androidx.viewbinding.ViewBinding;
 
@@ -19,6 +18,7 @@ import com.fongmi.android.tv.ui.base.BaseFragment;
 import com.fongmi.android.tv.ui.source.SourcePage;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Optional;
 
 public class FolderFragment extends BaseFragment {
@@ -97,9 +97,28 @@ public class FolderFragment extends BaseFragment {
         Optional.ofNullable(getChild()).ifPresent(TypeFragment::onRefresh);
     }
 
-    /** The source's first cards as VodActivity has them now, also below a folder opened from them. */
+    /** The list in front and those below the folders opened from it. */
+    private List<TypeFragment> getLists() {
+        return getChildFragmentManager().getFragments().stream().filter(TypeFragment.class::isInstance).map(TypeFragment.class::cast).toList();
+    }
+
+    /** The source's first cards as VodActivity has them now. */
     public void showHomeCards() {
-        for (Fragment child : getChildFragmentManager().getFragments()) if (child instanceof TypeFragment list) list.showHomeCards();
+        getLists().forEach(TypeFragment::showHomeCards);
+    }
+
+    /** The category's filters as VodActivity has them now. */
+    public void updateFilters() {
+        getLists().forEach(TypeFragment::updateFilters);
+        if (mType != null && mType.getFilter() && !hasFilter()) mType.setFilter(false);
+    }
+
+    public void suspend() {
+        getLists().forEach(TypeFragment::suspend);
+    }
+
+    public void resume() {
+        getLists().forEach(TypeFragment::resume);
     }
 
     public boolean moveToTop() {

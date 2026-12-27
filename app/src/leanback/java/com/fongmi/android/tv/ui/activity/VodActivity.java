@@ -36,6 +36,7 @@ import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.model.SiteViewModel;
+import com.fongmi.android.tv.source.SourceManager;
 import com.fongmi.android.tv.ui.adapter.TypeAdapter;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.fragment.FolderFragment;
@@ -59,15 +60,19 @@ import java.util.Locale;
  */
 public class VodActivity extends BaseActivity implements TypeAdapter.OnClickListener {
 
+    // VOD_LOADING comes before the load itself; after this one has begun, or none does.
+    private static final long LOAD_BEGINS_MS = 2_000;
+
     private ActivityVodBinding mBinding;
     private SiteViewModel mViewModel;
     private TypeAdapter mAdapter;
     // What is on screen; null while there is nothing but a sentence.
     private SourcePage mPage;
     private View mOldView;
-    // The configuration the page belongs to (VodConfig.getDiscoveryRevision).
-    private long mRevision = -1;
+    // The source the page was made from (SourcePage.settled).
+    private Site mSite = new Site();
     private long mStarted;
+    // The configuration or the source is waited for.
     private boolean mAsked;
 
     public static void start(Activity activity, String key) {
@@ -91,8 +96,17 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
         return getIntent().getParcelableExtra("result");
     }
 
-    private Site getSite() {
+    private Site findSite() {
         return VodConfig.get().getSite(getKey());
+    }
+
+    public Site getSite() {
+        return mSite;
+    }
+
+    /** Whether the page's source can be asked: it is of the configuration in use, and no other is being loaded. */
+    public boolean isCurrent() {
+        return findSite() == mSite && VodConfig.get().isReady();
     }
 
     private Class getType() {
@@ -102,6 +116,10 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
 
     private FolderFragment getFragment() {
         return mBinding.pager.getAdapter() instanceof PageAdapter adapter ? adapter.mCurrent : null;
+    }
+
+    private List<FolderFragment> getFolders() {
+        return getSupportFragmentManager().getFragments().stream().filter(FolderFragment.class::isInstance).map(FolderFragment.class::cast).toList();
     }
 
     public List<Filter> getFilters(String typeId) {
@@ -169,45 +187,99 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
 
     /** From nothing: the configuration first, then the source. */
     private void load() {
-        clear();
+        forget();
+        // Begun again while it waited, it has waited since then (source_page's ms).
+        if (!mAsked) mStarted = SystemClock.elapsedRealtime();
         mAsked = true;
-        mStarted = SystemClock.elapsedRealtime();
         setStatus(getString(R.string.source_page_waiting), false);
         mViewModel.awaitConfig(() -> {
             if (isFinishing() || isDestroyed()) return;
-            mRevision = VodConfig.getDiscoveryRevision();
-            Outcome outcome = before();
+            Site site = findSite();
+            Outcome outcome = SourcePage.before(VodConfig.get().isReady(), !site.isEmpty());
             if (outcome != Outcome.OK) {
                 showProblem(outcome, null);
-            } else if (getResult() != null) {
+                return;
+            }
+            mSite = site;
+            if (getResult() != null) {
                 mAsked = false;
                 show(SourcePage.of(getResult()));
             } else {
-                setStatus(getString(R.string.source_page_opening, getSite().getName()), false);
-                mViewModel.homeContent(getKey());
+                ask();
             }
         });
     }
 
-    private Outcome before() {
-        return SourcePage.before(!VodConfig.get().getSites().isEmpty(), !getSite().isEmpty());
+    /** Nothing of a source is left, also of an answer that was not shown yet. */
+    private void forget() {
+        clear();
+        mSite = new Site();
+        mViewModel.cancelPage();
+    }
+
+    private void ask() {
+        if (mPage == null) setStatus(getString(R.string.source_page_opening, mSite.getName()), false);
+        mViewModel.homeContent(getKey());
     }
 
     /** 首页 again. The tabs come with the same answer: signing in or setting something up can change them. */
     public void refreshHome() {
         mAsked = true;
         mStarted = SystemClock.elapsedRealtime();
-        mViewModel.homeContent(getKey());
+        if (isCurrent()) ask();
+    }
+
+    /**
+     * Another configuration is being loaded: what this page has asked is void. The page itself stays, because this
+     * configuration may (VodConfig.switchWithRollback).
+     */
+    private void suspend() {
+        mViewModel.cancelPage();
+        getFolders().forEach(FolderFragment::suspend);
+        if (mPage == null && mAsked) setStatus(getString(R.string.source_page_waiting), false);
+        App.post(mAwait, LOAD_BEGINS_MS);
+    }
+
+    /**
+     * A load tells its end itself (onConfigEvent). Without one there is none to come: a Home that Android destroys behind
+     * this page takes the configuration with it (EntryActivity.close). Then this has it loaded.
+     */
+    private final Runnable mAwait = () -> mViewModel.awaitConfig(this::settle);
+
+    /** A load has ended, or has been waited for in vain. */
+    private void settle() {
+        if (isFinishing() || isDestroyed()) return;
+        App.removeCallbacks(mAwait);
+        switch (SourcePage.settled(!VodConfig.get().getSites().isEmpty(), SourceManager.busy(), mSite, findSite())) {
+            case CHANGED -> load();
+            case KEPT -> mViewModel.awaitConfig(this::resume);
+            case SWITCHING -> {
+                // The end of the switch says what becomes of the page.
+            }
+            case NO_CONFIG -> {
+                // Not load(): that would have the configuration that has just failed loaded once more.
+                forget();
+                showProblem(Outcome.NO_CONFIG, null);
+            }
+        }
+    }
+
+    /** The configuration is the one before: what waited for an answer is asked again, the rest is as it was. */
+    private void resume() {
+        if (isFinishing() || isDestroyed() || !isCurrent()) return;
+        if (mAsked && !mViewModel.isPageOpen()) ask();
+        getFolders().forEach(FolderFragment::resume);
+    }
+
+    /** Whether a card can be pressed; if not, that is said. */
+    public boolean canPress() {
+        if (isCurrent()) return true;
+        Notify.show(R.string.source_page_waiting);
+        return false;
     }
 
     private void setResult(Result result) {
-        Outcome before = before();
-        if (before != Outcome.OK) {
-            // The configuration was changed while the source was asked.
-            if (mPage == null) showProblem(before, null);
-            else showHomeCards();
-            return;
-        }
+        if (!mViewModel.isCurrentPage(result)) return;
         Site site = getSite();
         SourcePage page = SourcePage.of(result, getString(R.string.source_page_home));
         boolean skipped = page.isEmpty() && BaseLoader.get().knownLethal(site.getKey(), site.getApi(), site.getExt(), site.getJar());
@@ -223,6 +295,8 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
         if (refreshed != null) {
             mPage = refreshed;
             showHomeCards();
+            getFolders().forEach(FolderFragment::updateFilters);
+            for (Class tab : refreshed.getRefiltered()) mAdapter.notifyItemChanged(mAdapter.indexOf(tab));
             return;
         }
         clear();
@@ -243,9 +317,7 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
     }
 
     private void showHomeCards() {
-        for (Fragment fragment : getSupportFragmentManager().getFragments()) {
-            if (fragment instanceof FolderFragment folder) folder.showHomeCards();
-        }
+        getFolders().forEach(FolderFragment::showHomeCards);
     }
 
     private void showProblem(Outcome outcome, Result result) {
@@ -297,7 +369,7 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
         mBinding.recycler.setVisibility(View.GONE);
         mAdapter.addAll(Collections.emptyList());
         FragmentTransaction remove = getSupportFragmentManager().beginTransaction();
-        for (Fragment fragment : getSupportFragmentManager().getFragments()) if (fragment instanceof FolderFragment) remove.remove(fragment);
+        getFolders().forEach(remove::remove);
         remove.commitNowAllowingStateLoss();
     }
 
@@ -339,6 +411,13 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
         mAdapter.notifyItemRangeChanged(mAdapter.indexOf(item), 1);
     }
 
+    /** MENU is for the tab the remote is on, also when it has only just got there and the list before still shows. */
+    private void onMenu() {
+        int position = mBinding.recycler.getSelectedPosition();
+        if (position >= 0 && position < mAdapter.getItemCount()) open(mAdapter.get(position));
+        updateFilter();
+    }
+
     public void closeFilter() {
         if (isFilterVisible()) updateFilter();
     }
@@ -351,9 +430,9 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onConfigEvent(ConfigEvent event) {
-        // Another configuration, or the same loaded again: tabs and cards are of the one before. A load that failed left
-        // nothing to ask, and asking would load it once more.
-        if (event.isVod() && mRevision != VodConfig.getDiscoveryRevision() && !VodConfig.get().getSites().isEmpty()) load();
+        if (event.type() == ConfigEvent.Type.VOD_LOADING) suspend();
+        // Posted: a switch that failed puts the configuration before back in a message of its own, which this can overtake.
+        else if (event.isVod()) App.post(this::settle);
     }
 
     @Override
@@ -369,7 +448,7 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         com.fongmi.android.tv.diagnostics.ExternalControl.key(this, event);
-        if (KeyUtil.isMenuKey(event)) updateFilter();
+        if (KeyUtil.isMenuKey(event)) onMenu();
         return super.dispatchKeyEvent(event);
     }
 
@@ -399,7 +478,7 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
 
     @Override
     protected void onDestroy() {
-        App.removeCallbacks(mRunnable);
+        App.removeCallbacks(mRunnable, mAwait);
         if (mAsked && isFinishing()) log("left");
         super.onDestroy();
     }

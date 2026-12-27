@@ -475,22 +475,22 @@ public class SiteApi {
 
     @NonNull
     public static Result homeContent(@NonNull Site site) throws Exception {
-        return homeContent(site, false);
+        return homeContent(site, false, SystemClock.elapsedRealtime() + Constant.TIMEOUT_VOD);
     }
 
     /**
      * After a crash the first plugin asked is left out once, so that Home, which asks by itself, does not end the same way
      * again. A page the user opened ({@code opened}) is not Home: left out, it said that the source had nothing.
+     * {@code deadline} (SystemClock.elapsedRealtime) is when the caller stops waiting.
      */
     @NonNull
-    public static Result homeContent(@NonNull Site site, boolean opened) throws Exception {
+    public static Result homeContent(@NonNull Site site, boolean opened, long deadline) throws Exception {
         if (isSpider(site)) {
-            long started = SystemClock.elapsedRealtime();
             Spider spider = recentCrawler(site);
             boolean crash = !opened && Prefers.getBoolean("crash");
             String home = crash ? "" : spiderCall(spider, "home", Constant.TIMEOUT_VOD, () -> spider.homeContent(true));
             // On a thread of its own, so that one without an answer can be given up; not of the pool this call came from.
-            long left = HomeCards.videoMs(SystemClock.elapsedRealtime() - started);
+            long left = HomeCards.videoMs(deadline - SystemClock.elapsedRealtime());
             String video = crash ? "" : HomeCards.video(com.fongmi.android.tv.utils.Task.largeExecutor(), left,
                     () -> spiderCall(spider, "homeVideo", left, spider::homeVideoContent));
             Prefers.put("crash", false);

@@ -54,6 +54,17 @@ public class CustomScroller extends RecyclerView.OnScrollListener {
         page = 1;
     }
 
+    /** How far the list has got, for cards that are taken away and may come back. A page still on its way does not count. */
+    public Place getPlace() {
+        return new Place(loading ? page - 1 : page, enable);
+    }
+
+    public void setPlace(Place place) {
+        page = place.page();
+        enable = place.enable();
+        loading = false;
+    }
+
     public boolean first() {
         return page == 1;
     }
@@ -83,6 +94,9 @@ public class CustomScroller extends RecyclerView.OnScrollListener {
     public void endLoading(boolean hasMore) {
         enable = hasMore;
         setLoading(false);
+    }
+
+    public record Place(int page, boolean enable) {
     }
 
     public interface Callback {

@@ -20,7 +20,6 @@ import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.Product;
 import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Filter;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
@@ -38,6 +37,7 @@ import com.fongmi.android.tv.ui.custom.CustomScroller;
 import com.fongmi.android.tv.ui.custom.CustomSelector;
 import com.fongmi.android.tv.ui.presenter.FilterPresenter;
 import com.fongmi.android.tv.ui.presenter.VodPresenter;
+import com.fongmi.android.tv.ui.source.SourcePage;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.NoticeFilter;
 import com.fongmi.android.tv.utils.ResUtil;
@@ -62,12 +62,19 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
     private CustomScroller mScroller;
     private SiteViewModel mViewModel;
     private List<Filter> mFilters;
+    // The page asked for, until its answer is here.
+    private String mAsked;
+    // What a refresh has taken away.
+    private Cards mTaken;
     // What is said where cards would be; null while there are some.
     private String mStatus;
     // The remote was on a card, which is gone: it goes to the ones that come instead.
     private boolean mFocusCards;
     private boolean headerVisible;
     private boolean filterVisible;
+
+    private record Cards(List<Object> rows, ArrayObjectAdapter last, CustomScroller.Place place) {
+    }
 
     public static TypeFragment newInstance(String key, String typeId, Style style, HashMap<String, String> extend, boolean folder, int kind) {
         Bundle args = new Bundle();
@@ -115,7 +122,7 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
     }
 
     private Site getSite() {
-        return VodConfig.get().getSite(getKey());
+        return getPage().getSite();
     }
 
     private FolderFragment getParent() {
@@ -180,27 +187,54 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
         adapter.notifyArrayItemRangeChanged(0, adapter.size());
         if (item.isSelected()) mExtends.put(key, item.getV());
         else mExtends.remove(key);
-        onRefresh();
+        mTaken = null;
+        getVideo();
     }
 
     private void getVideo() {
         clearVideo();
         mScroller.reset();
-        getVideo(getTypeId(), "1");
+        getVideo("1");
     }
 
-    private void getVideo(String typeId, String page) {
+    private void getVideo(String page) {
+        mAsked = page;
+        // Not while another configuration is being loaded: resume() asks, should this one stay.
+        if (!getPage().isCurrent()) return;
         // A copy: the plugin reads it on another thread while the filters here can be changed again.
-        mViewModel.categoryContent(getKey(), typeId, page, true, new HashMap<>(mExtends));
+        mViewModel.categoryContent(getKey(), getTypeId(), page, true, new HashMap<>(mExtends));
+    }
+
+    /** What the list has at the source ends, as another configuration is being loaded. */
+    void suspend() {
+        if (mViewModel != null) mViewModel.cancelPage();
+    }
+
+    /** The configuration stayed after all: the list asks again for what it still waits for. */
+    void resume() {
+        if (mAsked != null && !mViewModel.isPageOpen()) getVideo(mAsked);
     }
 
     private void setAdapter(Result result) {
+        if (!mViewModel.isCurrentPage(result)) return;
+        mAsked = null;
         boolean first = mScroller.first();
         List<Vod> items = present(result.getList());
         mScroller.endLoading(result);
-        if (first) setVideo(items, getEmptyText(result));
+        if (first && items.isEmpty() && mTaken != null && (result == SiteViewModel.NO_ANSWER || result.hasMsg())) putBack(result);
+        else if (first) setVideo(items, getEmptyText(result));
         else if (!items.isEmpty()) addVideo(items);
+        mTaken = null;
         if (!items.isEmpty()) checkMore();
+    }
+
+    /** A refresh that failed: the cards from before are there again, and the reason is said, as on 首页 (VodActivity.keep). */
+    private void putBack(Result result) {
+        mAdapter.addAll(mAdapter.size(), mTaken.rows());
+        mLast = mTaken.last();
+        mScroller.setPlace(mTaken.place());
+        setShown(null);
+        Notify.show(hasReason(result) ? result.getMsg() : getString(R.string.source_list_no_answer));
     }
 
     /** The source's first cards as they came with its tabs; there is one page of them. */
@@ -211,10 +245,14 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
     }
 
     private void setVideo(List<Vod> items, String empty) {
-        mStatus = items.isEmpty() ? empty : null;
         if (!items.isEmpty()) addVideo(items);
+        setShown(items.isEmpty() ? empty : null);
+    }
+
+    private void setShown(String status) {
+        mStatus = status;
         setStatus();
-        if (mFocusCards && !items.isEmpty() && isShown() && !mBinding.recycler.hasFocus()) mBinding.recycler.requestFocus();
+        if (mFocusCards && mStatus == null && isShown() && !mBinding.recycler.hasFocus()) mBinding.recycler.requestFocus();
         mFocusCards = false;
     }
 
@@ -229,8 +267,12 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
 
     private String getEmptyText(Result result) {
         if (result == SiteViewModel.NO_ANSWER) return getString(R.string.source_list_no_answer);
-        if (result.hasMsg() && !NoticeFilter.unwanted(result.getMsg())) return result.getMsg();
+        if (hasReason(result)) return result.getMsg();
         return getString(mExtends.isEmpty() ? R.string.source_list_empty : R.string.source_list_no_match);
+    }
+
+    private static boolean hasReason(Result result) {
+        return result.hasMsg() && !NoticeFilter.unwanted(result.getMsg());
     }
 
     /**
@@ -320,11 +362,35 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
         setStatus();
     }
 
+    /**
+     * The filters of a later answer in place of these, with the choices that can still be made. The cards stay, unless that
+     * leaves the list with other choices than they came with.
+     */
+    void updateFilters() {
+        if (mAdapter == null || isKind(HOME)) return;
+        List<Filter> filters = getFilter();
+        if (SourcePage.same(mFilters, filters)) return;
+        HashMap<String, String> choices = SourcePage.choices(mExtends, mFilters, filters);
+        boolean other = !choices.equals(mExtends), visible = filterVisible;
+        toggleFilter(false);
+        mFilters = filters;
+        mExtends = choices;
+        setFilters();
+        toggleFilter(visible);
+        if (!other) return;
+        mTaken = null;
+        getVideo();
+    }
+
+    private int getFilterSize() {
+        return filterVisible ? mFilters.size() : 0;
+    }
+
     /** Takes the cards away and says that others are on their way; the filters stay. */
     private void clearVideo() {
         mLast = null;
         boolean focused = mBinding.recycler.hasFocus();
-        int filterSize = filterVisible ? mFilters.size() : 0;
+        int filterSize = getFilterSize();
         if (mAdapter.size() > filterSize) mAdapter.removeItems(filterSize, mAdapter.size() - filterSize);
         // With filters open the remote stays among them, or goes to the tabs because the user takes it there.
         mFocusCards |= focused && mAdapter.size() == 0;
@@ -338,12 +404,15 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
             clearVideo();
             getPage().refreshHome();
         } else {
+            // Without cards the list is still waiting for a refresh, whose cards stay the ones to put back, or has had none.
+            if (mStatus == null) mTaken = new Cards(new ArrayList<>(mAdapter.unmodifiableList().subList(getFilterSize(), mAdapter.size())), mLast, mScroller.getPlace());
             getVideo();
         }
     }
 
     @Override
     public void onItemClick(Vod item) {
+        if (!getPage().canPress()) return;
         if (item.isAction()) {
             mViewModel.action(getKey(), item.getAction());
         } else if (item.isFolder()) {
@@ -366,7 +435,7 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
     public boolean onLoadMore(String page) {
         // Without cards the filters alone can be scrolled to their end: asking for more would take the place of the first page.
         if (isKind(HOME) || mStatus != null) return false;
-        getVideo(getTypeId(), page);
+        getVideo(page);
         return true;
     }
 

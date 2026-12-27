@@ -3,12 +3,17 @@ package com.fongmi.android.tv.ui.source;
 import com.fongmi.android.tv.bean.Class;
 import com.fongmi.android.tv.bean.Filter;
 import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.bean.Site;
+import com.fongmi.android.tv.bean.Value;
 import com.fongmi.android.tv.bean.Vod;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Stream;
 
 /**
  * What VodActivity shows of a source: its tabs and the cards of the first one, 首页. Everything is held here, for one page:
@@ -22,11 +27,17 @@ public final class SourcePage {
     private final List<Vod> cards;
     // Known by the object: any id or name a tab could be marked with is one a source may use itself.
     private final Class home;
+    private final List<Class> refiltered;
 
     private SourcePage(List<Class> tabs, List<Vod> cards, Class home) {
+        this(tabs, cards, home, List.of());
+    }
+
+    private SourcePage(List<Class> tabs, List<Vod> cards, Class home, List<Class> refiltered) {
         this.tabs = tabs;
         this.cards = cards;
         this.home = home;
+        this.refiltered = refiltered;
     }
 
     /** The categories a link or a folder names, without anything else of the source. */
@@ -65,6 +76,21 @@ public final class SourcePage {
         return !configured ? Outcome.NO_CONFIG : !listed ? Outcome.NO_SITE : Outcome.OK;
     }
 
+    /** What the end of a load of the configuration means for a page. */
+    public enum Settled {NO_CONFIG, SWITCHING, KEPT, CHANGED}
+
+    /**
+     * {@code shown} is the source the page was made from, {@code now} the one under its key. They are compared as objects:
+     * another configuration, or the same loaded again, has another one there; the configuration that comes back when a switch
+     * fails still has this one. A page that gave up waiting was made from none, so a load that ends late still opens it.
+     * Without sources in use the user's switch can still be under way ({@code switching}), and the page be kept after all: it was
+     * an older load that ended, or the switch takes longer than the page waits.
+     */
+    public static Settled settled(boolean configured, boolean switching, Site shown, Site now) {
+        if (!configured) return switching ? Settled.SWITCHING : Settled.NO_CONFIG;
+        return shown == now ? Settled.KEPT : Settled.CHANGED;
+    }
+
     /** What to say of an answer: why a plugin has none counts more than that there is none. */
     public Outcome outcome(boolean answered, boolean skipped, boolean missing) {
         if (!isEmpty()) return Outcome.OK;
@@ -100,14 +126,67 @@ public final class SourcePage {
         return type.getFilters().stream().filter(item -> item != null && !item.check().getValue().isEmpty()).toList();
     }
 
-    /** This page with the first cards of a later answer, or null when that one has other tabs and is a page of its own. */
+    /** The tabs that got other filters with the refresh this page comes from. */
+    public List<Class> getRefiltered() {
+        return refiltered;
+    }
+
+    /**
+     * This page with the first cards and the filters of a later answer, or null when that one has other tabs and is a page of
+     * its own. The tabs stay the same objects, as the lists already made are of them.
+     */
     public SourcePage refreshed(SourcePage later) {
         if (tabs.size() != later.tabs.size()) return null;
         for (int i = 0; i < tabs.size(); i++) {
             Class tab = tabs.get(i), other = later.tabs.get(i);
-            if (isHome(tab) != later.isHome(other) || !tab.isSameItem(other) || !tab.isSameContent(other)
-                    || filters(tab).size() != filters(other).size()) return null;
+            if (isHome(tab) != later.isHome(other) || !tab.isSameItem(other) || !tab.isSameContent(other)) return null;
         }
-        return new SourcePage(tabs, later.cards, home);
+        List<Class> refiltered = new ArrayList<>();
+        for (int i = 0; i < tabs.size(); i++) {
+            Class tab = tabs.get(i), other = later.tabs.get(i);
+            if (same(filters(tab), filters(other))) continue;
+            tab.setFilters(other.getFilters());
+            refiltered.add(tab);
+        }
+        return new SourcePage(tabs, later.cards, home, refiltered);
+    }
+
+    /** Whether two lists of filters offer the same: the keys, what can be chosen, and what is chosen from the start. */
+    public static boolean same(List<Filter> filters, List<Filter> others) {
+        if (filters.size() != others.size()) return false;
+        for (int i = 0; i < filters.size(); i++) {
+            Filter filter = filters.get(i), other = others.get(i);
+            if (!Objects.equals(filter.getKey(), other.getKey()) || !Objects.equals(filter.getInit(), other.getInit())
+                    || !texts(filter).equals(texts(other))) return false;
+        }
+        return true;
+    }
+
+    private static List<String> texts(Filter filter) {
+        return filter.getValue().stream().flatMap(item -> Stream.of(item.getN(), item.getV())).toList();
+    }
+
+    /**
+     * What a list asks for once the filters {@code before} have given way to {@code now}. A choice stays while it can still
+     * be made. Where the user made none, or it is gone, the filter stands where it does in a new list: at its default.
+     * {@code chosen} can hold more than the filters here, handed down to a folder; that stays.
+     */
+    public static HashMap<String, String> choices(Map<String, String> chosen, List<Filter> before, List<Filter> now) {
+        HashMap<String, String> choices = new HashMap<>(chosen);
+        Map<String, String> defaults = new HashMap<>();
+        for (Filter filter : before) {
+            defaults.put(filter.getKey(), filter.getInit());
+            choices.remove(filter.getKey());
+        }
+        for (Filter filter : now) {
+            String key = filter.getKey(), value = chosen.get(key);
+            boolean own = !Objects.equals(value, defaults.get(key));
+            // The default, pressed again and so given up, stays given up.
+            if (own && value == null) continue;
+            if (own && filter.getValue().contains(Value.create(value))) choices.put(key, value);
+            else if (filter.getInit() != null) choices.put(key, filter.getInit());
+            else choices.remove(key);
+        }
+        return choices;
     }
 }

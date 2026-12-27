@@ -3,6 +3,7 @@
     <!-- Home's source list: what to do with the source picked. -->
     <string name="source_open">打开站源</string>
     <string name="source_set_home">设为主页源</string>
+    <string name="source_changed">站源已变更，请重新选择</string>
 
     <!-- A source's own page (VodActivity). -->
     <string name="source_page_home">首页</string>
