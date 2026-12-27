@@ -86,12 +86,19 @@ public final class LogUploader {
         return upload(store, java.util.List.of(new Receiver("main", endpoint)), deviceInfo, deviceId, "manual");
     }
 
+    public Sent upload(RingLog store, java.util.List<Receiver> receivers, String deviceInfo, String deviceId, String by) throws IOException {
+        return upload(store, receivers, deviceInfo, deviceId, by, AddressChoice.NONE);
+    }
+
     /**
      * @param deviceInfo base64url device facts for X-Device-Info, or empty to omit the header.
      * @param deviceId   anonymous {@link DeviceId} the server files this device's logs under, or empty.
      * @param by         what asked for the upload: manual, or auto:reason,… (told to the receiver in upload.by)
+     * @param address    what the user said about the configuration's address; without effect on an upload nobody asked for
      */
-    public Sent upload(RingLog store, java.util.List<Receiver> receivers, String deviceInfo, String deviceId, String by) throws IOException {
+    public Sent upload(RingLog store, java.util.List<Receiver> receivers, String deviceInfo, String deviceId, String by, AddressChoice address) throws IOException {
+        String asked = by == null || by.isEmpty() ? "manual" : by;
+        AddressChoice choice = asked.equals("manual") ? address : AddressChoice.NONE;
         if (receivers.isEmpty()) throw new IOException("此版本未内置日志服务地址，无法上传。");
         // An address that cannot be used is passed over; with none left the first one's problem is told.
         java.util.List<Receiver> usable = new java.util.ArrayList<>();
@@ -109,11 +116,11 @@ public final class LogUploader {
             RingLog.Batch batch = store.snapshot();
             if (batch.bytes() == 0) return new Sent("", true);
             packed = File.createTempFile("ysc-log-upload", ".gz");
-            Packed body = pack(store, batch, packed);
+            Packed body = pack(store, batch, choice, packed);
             String from = "", why = "";
             for (int i = 0; ; i++) {
                 Receiver receiver = receivers.get(i);
-                Route route = new Route(receiver.name(), from, why, by == null || by.isEmpty() ? "manual" : by);
+                Route route = new Route(receiver.name(), from, why, asked, choice.fact());
                 long started = System.nanoTime();
                 String reportId;
                 try {
@@ -223,8 +230,11 @@ public final class LogUploader {
         };
     }
 
-    /** What the receiver is told about this upload (the device facts' "upload"): to, from and why, and what asked. */
-    record Route(String to, String from, String why, String by) {}
+    /**
+     * What the receiver is told about this upload (the device facts' "upload"): to, from and why, what asked, and whether
+     * the log ends with the configuration's address (AddressChoice.fact; the address itself is never in the facts).
+     */
+    record Route(String to, String from, String why, String by, String address) {}
 
     /** The device facts with "upload" added (or alone when there are none); base64url JSON as sent. */
     static String withRoute(String deviceInfo, Route route) {
@@ -245,6 +255,7 @@ public final class LogUploader {
             upload.addProperty("why", route.why());
         }
         upload.addProperty("by", route.by());
+        if (!route.address().isEmpty()) upload.addProperty("address", route.address());
         facts.add("upload", upload);
         String encoded = okio.ByteString.encodeUtf8(facts.toString()).base64Url().replace("=", "");
         return encoded.length() <= 8000 ? encoded : deviceInfo;
@@ -254,21 +265,24 @@ public final class LogUploader {
     private record Packed(File file, String digest, long sent, long raw) {}
 
     /**
-     * Writes the summary (LogSummary) and the batch gzip-compressed into {@code target}. The batch is read twice: once
-     * for the summary, which comes first, once to send.
+     * Writes the summary (LogSummary), the batch and, when the user said yes to it, the configuration's address
+     * gzip-compressed into {@code target}. The batch is read twice: once for the summary, which comes first, once to send.
+     * The address is in this file alone, not in the log on the device: digest and size cover it, so a receipt does too.
      */
-    private static Packed pack(RingLog store, RingLog.Batch batch, File target) throws IOException {
+    private static Packed pack(RingLog store, RingLog.Batch batch, AddressChoice address, File target) throws IOException {
         byte[] lead = lead(store, batch, new com.fongmi.android.tv.diagnostics.LogSummary());
+        byte[] tail = address.line(java.time.Instant.now().toString()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
         java.security.MessageDigest hash;
         try { hash = java.security.MessageDigest.getInstance("SHA-256"); }
         catch (Exception e) { throw new IOException(e); }
         try (OutputStream out = new java.util.zip.GZIPOutputStream(new java.security.DigestOutputStream(new FileOutputStream(target), hash), 8192)) {
             out.write(lead);
             store.stream(batch, out);
+            out.write(tail);
         }
         StringBuilder digest = new StringBuilder();
         for (byte b : hash.digest()) digest.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
-        return new Packed(target, digest.toString(), target.length(), lead.length + batch.bytes());
+        return new Packed(target, digest.toString(), target.length(), lead.length + batch.bytes() + tail.length);
     }
 
     /**

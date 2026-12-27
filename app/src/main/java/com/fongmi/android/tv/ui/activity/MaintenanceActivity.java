@@ -33,11 +33,11 @@ public class MaintenanceActivity extends AppCompatActivity {
         label("影视仓+ " + BuildConfig.VERSION_NAME + " · " + BuildConfig.FLAVOR, 15);
         usage = label("", 16); refreshUsage();
         label("日志上传", 22);
-        label("遇到问题时上传诊断日志和设备信息（型号、系统、解码能力），不含账号、播放地址或片名。",14);
+        label("遇到问题时上传诊断日志和设备信息（型号、系统、解码能力、片源数量），不含账号、播放地址或片名。配置地址每次先问你，选了才附上。",14);
         label("本机设备 ID：" + DeviceId.get(this) + "（反馈问题时一并告诉开发者）",16);
         // The receiver is built into the release; users never type or change it.
         button("上传日志", v -> startUpload());
-        uploadStatus = label("仅在服务器确认保存后清除该批日志，上传期间的新日志保留；未配置服务时不会上传。应用崩溃后，下次启动会自动上传一次。",14);
+        uploadStatus = label("仅在服务器确认保存后清除该批日志，上传期间的新日志保留；未配置服务时不会上传。应用崩溃等情况下会自动上传一次，不带配置地址。",14);
         label("播放诊断", 22);
         Switch quality = new Switch(this);
         quality.setText("最高画质优先（默认开启，关闭后自动适应网速）");
@@ -91,6 +91,6 @@ public class MaintenanceActivity extends AppCompatActivity {
     }
     private void refreshUsage() { usage.setText(String.format(Locale.ROOT,"日志占用 %.3f MB / 10 MB · 满后自动淘汰最旧记录",DiagnosticLog.size(this)/1_000_000.0)); }
     private void startProbe(boolean previous) { runner.probe(previous, mediaUrl.getText().toString()); }
-    private void startUpload() { runner.upload(this); }
+    private void startUpload() { com.fongmi.android.tv.ui.dialog.UploadQuestion.upload(this, runner); }
     @Override protected void onDestroy() { runner.cancel(); super.onDestroy(); }
 }

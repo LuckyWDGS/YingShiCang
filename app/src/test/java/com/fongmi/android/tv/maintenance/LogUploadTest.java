@@ -130,6 +130,48 @@ public class LogUploadTest {
             assertEquals("kept\nx", out.toString("UTF-8"));
         }
     }
+    /** The user's yes: the address is the last line, the receipt covers it, and nothing but a word about it is in the facts. */
+    @Test public void theAddressTheUserAgreedToEndsTheUploadedLogAndNothingElse() throws Exception {
+        String address = "http://www.天天影视.com/tv.json";
+        AddressChoice yes = AddressChoice.of(address).attached();
+        try (OneShot r2 = new OneShot(502); OneShot aliyun = new OneShot(200)) {
+            RingLog ring = ring();
+            assertEquals("test-report", new LogUploader().upload(ring, List.of(new LogUploader.Receiver("r2", r2.url()), new LogUploader.Receiver("aliyun", aliyun.url())),
+                    "eyJtb2RlbCI6IlRWIn0", "K7Q2-9MZD", "manual", yes).reportId());
+            Map<String,String> headers = aliyun.headers.get(10, TimeUnit.SECONDS);
+            String log = unpacked(aliyun.body);
+            assertTrue(log, log.matches("(?s).*\nkept\n[^\t\n]+\tconfig_address\turl=" + java.util.regex.Pattern.quote(address) + "\n"));
+            assertEquals(1, log.split("config_address", -1).length - 1);
+            assertEquals(String.valueOf(log.getBytes(StandardCharsets.UTF_8).length), headers.get("X-Log-Bytes"));
+            // The same batch at both, with the address in it: the receipt that clears the log is for all of it.
+            assertArrayEquals(r2.body, aliyun.body);
+            assertEquals("attached", facts(headers.get("X-Device-Info")).getAsJsonObject("upload").get("address").getAsString());
+            headers.forEach((name, value) -> assertFalse(name, value.contains("天天影视")));
+            assertFalse(new String(Base64.getUrlDecoder().decode(headers.get("X-Device-Info")), StandardCharsets.UTF_8).contains("天天影视"));
+            assertEquals(0, ring.snapshot().bytes());
+        }
+    }
+    @Test public void withoutAYesOnlyAWordSaysWhyThereIsNoAddress() throws Exception {
+        assertEquals("declined", withoutAddress("manual", AddressChoice.of("http://www.example.com/tv.json")).get("address").getAsString());
+        assertEquals("kept:query", withoutAddress("manual", AddressChoice.of("http://www.example.com/tv.json?token=abc").attached()).get("address").getAsString());
+    }
+    /** An upload nobody asked for takes no address, whatever it is given. */
+    @Test public void anAutomaticUploadNeverTakesAnAddress() throws Exception {
+        assertNull(withoutAddress("auto:crash", AddressChoice.of("http://www.example.com/tv.json").attached()).get("address"));
+    }
+    private static com.google.gson.JsonObject withoutAddress(String by, AddressChoice choice) throws Exception {
+        try (OneShot server = new OneShot(200)) {
+            new LogUploader().upload(ring(), List.of(new LogUploader.Receiver("main", server.url())), "", "", by, choice);
+            Map<String,String> headers = server.headers.get(10, TimeUnit.SECONDS);
+            String log = unpacked(server.body);
+            assertTrue(log, log.endsWith("\nkept\n"));
+            assertFalse(log, log.contains("example"));
+            return facts(headers.get("X-Device-Info")).getAsJsonObject("upload");
+        }
+    }
+    private static String unpacked(byte[] body) throws IOException {
+        return new String(new java.util.zip.GZIPInputStream(new ByteArrayInputStream(body)).readAllBytes(), StandardCharsets.UTF_8);
+    }
     /** The automatic upload holds the lock: that is no failure of this one, and it can be tried again once the other is through. */
     @Test public void anUploadBesideAnotherIsBusyAndNothingElse() throws Exception {
         CountDownLatch asked = new CountDownLatch(1), answer = new CountDownLatch(1);
@@ -194,6 +236,8 @@ public class LogUploadTest {
         interface Step { void run() throws Exception; }
         final ServerSocket server;
         final CompletableFuture<Map<String,String>> headers = new CompletableFuture<>();
+        /** What came with the headers; there once they are. */
+        volatile byte[] body;
         OneShot(int status) throws IOException { this(status, () -> {}); }
         /** @param before what happens once the request is here and before it is answered. */
         OneShot(int status, Step before) throws IOException {
@@ -204,7 +248,9 @@ public class LogUploadTest {
                     Map<String,String> seen = new TreeMap<>(String.CASE_INSENSITIVE_ORDER); String header;
                     while (!(header = line(in)).isEmpty()) { int colon = header.indexOf(':'); seen.put(header.substring(0, colon), header.substring(colon + 1).trim()); }
                     int length = Integer.parseInt(seen.get("Content-Length"));
-                    for (int i = 0; i < length; i++) if (in.read() < 0) throw new EOFException();
+                    byte[] data = new byte[length];
+                    for (int i = 0; i < length; i++) { int b = in.read(); if (b < 0) throw new EOFException(); data[i] = (byte) b; }
+                    this.body = data;
                     before.run();
                     String json = status == 200 ? "{\"persisted\":true,\"batchId\":\"" + seen.get("X-Batch-Id") + "\",\"reportId\":\"test-report\",\"sha256\":\""
                             + seen.get("X-Content-SHA256") + "\",\"bytes\":" + length + "}" : "{\"error\": \"Daily limit reached\"}";

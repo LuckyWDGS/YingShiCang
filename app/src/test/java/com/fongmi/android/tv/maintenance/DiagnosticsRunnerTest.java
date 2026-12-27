@@ -366,6 +366,27 @@ public class DiagnosticsRunnerTest {
         assertEquals(new State(Step.DONE, "已上传", "已上传。本机这批日志没删掉，下次上传会再传一遍，不影响使用。", SENT.reportId()), runner.state(Job.UPLOAD));
     }
 
+    /** What became of the configuration's address stands above what a report is found by. */
+    @Test
+    public void theResultSaysWhetherTheAddressWentAlong() throws Exception {
+        String done = "已上传，本机这批日志已清理。\n", find = "反馈问题时，把下面的设备 ID 告诉我们，就能找到这份日志。";
+        AddressChoice shown = AddressChoice.of("http://www.example.com/tv.json");
+        assertEquals(done + "配置地址也一起发给作者了。\n" + find, uploaded(shown.attached(), true));
+        assertEquals(done + find, uploaded(shown, true));
+        assertEquals(done + "配置地址里可能带有个人口令，没有附上。\n" + find, uploaded(AddressChoice.of("http://www.example.com/tv?key=1"), true));
+        assertEquals("已上传。本机这批日志没删掉，下次上传会再传一遍，不影响使用。\n配置地址也一起发给作者了。", uploaded(shown.attached(), false));
+        // Nothing was sent, so nothing went along.
+        runner.upload(shown.attached(), uploader -> new LogUploader.Sent("", true));
+        deliver();
+        assertState(Job.UPLOAD, Step.NOTHING, "没有新日志", "没有新的日志要上传。");
+    }
+
+    private String uploaded(AddressChoice choice, boolean cleared) throws Exception {
+        runner.upload(choice, uploader -> new LogUploader.Sent(SENT.reportId(), cleared));
+        deliver();
+        return runner.state(Job.UPLOAD).text();
+    }
+
     @Test
     public void aRefusalKeepsItsBracketAndTheDaysLimitComesFirst() throws Exception {
         runner.upload(uploader -> {
