@@ -92,9 +92,11 @@ public class VodPlaybackState {
         failedLines.clear();
     }
 
-    /** True the first time this drive is refused for want of a login. */
+    /** True the first time this drive is refused for want of a login. The last one refused is the last here: its words are shown. */
     boolean addLoginNeeded(com.fongmi.android.tv.cloudlogin.DriveLogins.LoginNeeded login) {
-        return loginNeeded.put(login.family(), login) == null;
+        boolean first = loginNeeded.remove(login.family()) == null;
+        loginNeeded.put(login.family(), login);
+        return first;
     }
 
     /** A line of a drive the source already refused for want of a login; asking again cannot help. */

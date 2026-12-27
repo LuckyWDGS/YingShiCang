@@ -57,6 +57,7 @@ public class VodLineFlowTest {
     private boolean session;
     private int finished;
     private final List<String> reasons = new ArrayList<>();
+    private final List<String> switchReasons = new ArrayList<>();
     private boolean fromCollect;
     private String pickedYear = "";
     // The configuration's address, whether it is there, and what waits for it: one at a time, as SiteViewModel.awaitConfig has it.
@@ -381,16 +382,32 @@ public class VodLineFlowTest {
         saved("夸克1", "第5集");
         open(line("夸克1", 24), line("夸克2", 24), line("百度1", 24), line("百度2", 24), line("线路一", 24));
         sourceSays("[quark](auth) 还没有配置夸克 Cookie，请先去配置中心登录夸克");
-        assertEquals("夸克网盘还没有登录\n源提示：还没有配置夸克 Cookie，请先去配置中心登录夸克", shown());
+        assertEquals("夸克网盘还没有登录\n源提示：还没有配置夸克 Cookie，请先去配置中心登录夸克\n请在这个片源自己的配置中心登录", shown());
         assertEquals("百度1", last().getFlag());
+        assertEquals("the line it goes on to says why, for the notice above is gone at once", List.of("夸克网盘还没有登录"), switchReasons);
         sourceSays("[baidu](auth) 还没有配置百度网盘 Cookie，请先去配置中心登录百度网盘");
-        assertEquals("夸克网盘、百度网盘还没有登录\n源提示：还没有配置百度网盘 Cookie，请先去配置中心登录百度网盘", shown());
+        assertEquals("夸克网盘、百度网盘还没有登录\n源提示：还没有配置百度网盘 Cookie，请先去配置中心登录百度网盘\n请在这个片源自己的配置中心登录", shown());
         assertEquals("线路一", last().getFlag());
         assertEquals(3, requests.size());
         addressFails();
         assertEquals("此线路暂时无法连接\n其余线路需要先登录夸克网盘、百度网盘", shown());
         assertEquals(3, requests.size());
         assertEquals(List.of("QA"), searches);
+    }
+
+    /** The user's drive is full: only said. The lines go round as before, the drive's others too. */
+    @Test
+    public void aFullDriveIsSaidAndItsOtherLinesAreStillTried() {
+        DriveLogins.setScanned(Set.of("quark")::contains);
+        saved("夸克1", "第5集");
+        open(line("夸克1", 24), line("夸克2", 24), line("线路一", 24));
+        sourceSays("夸克盘容量不足,请购买会员扩容或清理空间");
+        assertEquals("夸克网盘容量不足，请清理空间或扩容后再试", shown());
+        assertEquals("夸克2", last().getFlag());
+        assertEquals(List.of("夸克网盘容量不足"), switchReasons);
+        addressFails();
+        assertEquals("此线路暂时无法连接", shown());
+        assertEquals("a failure without words has no reason to tell", "", switchReasons.get(1));
     }
 
     @Test
@@ -1585,7 +1602,7 @@ public class VodLineFlowTest {
     @Test
     public void theLoginNoticeOfAnOnlyLineHasNeitherSentenceAndCanBePressed() {
         DriveLogins.setScanned(family -> false);
-        String notice = "夸克网盘还没有登录\n源提示：还没有配置夸克 Cookie，请先去配置中心登录夸克";
+        String notice = "夸克网盘还没有登录\n源提示：还没有配置夸克 Cookie，请先去配置中心登录夸克\n请在这个片源自己的配置中心登录";
         saved("夸克1", "第5集");
         open(line("夸克1", 24));
         sourceSays("还没有配置夸克 Cookie，请先去配置中心登录夸克");
@@ -1616,7 +1633,7 @@ public class VodLineFlowTest {
         open(line("线路一", 24), line("夸克1", 24));
         controller.pickFlag(state.getFlags().get(1));
         sourceSays("还没有配置夸克 Cookie，请先去配置中心登录夸克");
-        assertEquals("夸克网盘还没有登录\n源提示：还没有配置夸克 Cookie，请先去配置中心登录夸克" + VodPlaybackController.PICKED_LINE_HINT, shown());
+        assertEquals("夸克网盘还没有登录\n源提示：还没有配置夸克 Cookie，请先去配置中心登录夸克\n请在这个片源自己的配置中心登录" + VodPlaybackController.PICKED_LINE_HINT, shown());
     }
 
     @Test
@@ -2738,8 +2755,8 @@ public class VodLineFlowTest {
         @Override public void onSearchStarted(String keyword) {}
         @Override public void onSearchResult() {}
         @Override public void showDetailMessage(String msg) { if (msg != null && !msg.isEmpty()) notices.add(msg); }
-        @Override public void showSwitchLine(Flag flag) { switched.add(flag.getFlag()); }
-        @Override public void showSwitchSource(Vod item) {}
+        @Override public void showSwitchLine(Flag flag, String reason) { switched.add(flag.getFlag()); switchReasons.add(reason); }
+        @Override public void showSwitchSource(Vod item, String reason) { switchReasons.add(reason); }
         @Override public void showNoNext(boolean reversed) {}
         @Override public void showNoPrev(boolean reversed) {}
         @Override public void finishVod(String reason) { finished++; reasons.add(reason); }

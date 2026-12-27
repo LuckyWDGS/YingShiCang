@@ -138,9 +138,14 @@ public interface VodPlaybackHost {
 
     void showDetailMessage(String msg);
 
-    void showSwitchLine(Flag flag);
+    /** reason: why the one before is left; empty when it only failed. */
+    void showSwitchLine(Flag flag, String reason);
 
-    void showSwitchSource(Vod item);
+    void showSwitchSource(Vod item, String reason);
+
+    static String withReason(String reason, String text) {
+        return reason.isEmpty() ? text : reason + "\n" + text;
+    }
 
     void showNoNext(boolean reversed);
 

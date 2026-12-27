@@ -755,13 +755,13 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     @Override
-    public void showSwitchLine(Flag flag) {
-        Notify.show(getString(R.string.play_switch_flag, flag.getFlag()));
+    public void showSwitchLine(Flag flag, String reason) {
+        Notify.show(VodPlaybackHost.withReason(reason, getString(R.string.play_switch_flag, flag.getFlag())));
     }
 
     @Override
-    public void showSwitchSource(Vod item) {
-        Notify.show(getString(R.string.play_switch_site, item.getSiteName()));
+    public void showSwitchSource(Vod item, String reason) {
+        Notify.show(VodPlaybackHost.withReason(reason, getString(R.string.play_switch_site, item.getSiteName())));
     }
 
     @Override

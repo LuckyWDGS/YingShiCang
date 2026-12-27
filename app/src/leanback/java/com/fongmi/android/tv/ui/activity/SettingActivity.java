@@ -122,6 +122,8 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     private String cache;
     private String driveStatus = "";
     private boolean driveOpening;
+    // The logins as they were when the plugin's window was opened from here; null before that.
+    private volatile DriveLogins.Stored driveStored;
     private Drawable updateArrow;
     private boolean resumed;
     /** The progress notice is up for a switch of the configuration. */
@@ -459,9 +461,13 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     }
 
     private String driveValue() {
-        int scanned = 0;
-        for (DriveLogins.Status status : DriveLogins.statuses()) if (status.scanned()) scanned++;
-        return scanned == 0 ? getString(R.string.setting_home_drive_none) : getString(R.string.setting_home_drive_count, scanned);
+        int good = 0, failing = 0;
+        for (DriveLogins.Status status : DriveLogins.statuses()) {
+            if (status.scanned() && status.failing()) failing++;
+            else if (status.scanned()) good++;
+        }
+        if (failing > 0) return good == 0 ? getString(R.string.setting_home_drive_failing_count, failing) : getString(R.string.setting_home_drive_both_count, good, failing);
+        return good == 0 ? getString(R.string.setting_home_drive_none) : getString(R.string.setting_home_drive_count, good);
     }
 
     private List<Fact> driveFacts() {
@@ -482,6 +488,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         driveOpening = true;
         driveStatus = getString(DriveLoginEntry.state() == DriveLoginEntry.State.LOADING ? R.string.setting_home_drive_waiting : R.string.setting_home_drive_opening);
         Task.executor().execute(() -> {
+            driveStored = DriveLogins.stored();
             DriveLoginEntry.Outcome outcome = DriveLoginEntry.open(() -> !isFinishing() && !isDestroyed());
             App.post(() -> {
                 driveOpening = false;
@@ -502,7 +509,15 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (!hasFocus || pages[0] == null) return;
-        Task.executor().execute(DriveLogins::note);
+        Task.executor().execute(() -> {
+            DriveLogins.note();
+            DriveLogins.Stored before = driveStored;
+            if (before == null) return;
+            driveStored = DriveLogins.stored();
+            if (DriveLogins.renewed(before, driveStored)) App.post(() -> {
+                if (!isFinishing() && !isDestroyed()) refresh();
+            });
+        });
         refresh();
     }
 

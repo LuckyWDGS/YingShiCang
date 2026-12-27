@@ -1080,13 +1080,13 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     @Override
-    public void showSwitchLine(Flag flag) {
-        Notify.show(getString(R.string.play_switch_flag, flag.getFlag()));
+    public void showSwitchLine(Flag flag, String reason) {
+        Notify.show(VodPlaybackHost.withReason(reason, getString(R.string.play_switch_flag, flag.getFlag())));
     }
 
     @Override
-    public void showSwitchSource(Vod item) {
-        Notify.show(getString(R.string.play_switch_site, item.getSiteName()));
+    public void showSwitchSource(Vod item, String reason) {
+        Notify.show(VodPlaybackHost.withReason(reason, getString(R.string.play_switch_site, item.getSiteName())));
     }
 
     @Override
@@ -1952,8 +1952,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.widget.error.setVisibility(View.VISIBLE);
         mBinding.widget.text.setText(notice.headline());
         part(mBinding.widget.loginSaid, notice.said());
-        part(mBinding.widget.loginPath, notice.settings() ? com.fongmi.android.tv.cloudlogin.DriveLogins.Notice.PATH + "  扫码" : "");
-        part(mBinding.widget.loginNote, notice.note());
+        part(mBinding.widget.loginPath, notice.way().path().isEmpty() ? "" : notice.way().path() + "  " + notice.way().verb());
+        part(mBinding.widget.loginNote, notice.notes());
         hideProgress();
     }
 

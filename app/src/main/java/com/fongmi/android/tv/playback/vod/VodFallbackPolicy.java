@@ -152,7 +152,7 @@ class VodFallbackPolicy {
         for (int i = 1; i < flags.size(); i++) {
             Flag flag = flags.get((position + i) % flags.size());
             if (state.hasFailedLine(flag) || state.needsLogin(flag) || flag.lacks(episode)) continue;
-            host.showSwitchLine(flag);
+            host.showSwitchLine(flag, controller.switchReason());
             controller.fallbackFlag(flag);
             return true;
         }
@@ -175,7 +175,7 @@ class VodFallbackPolicy {
         if (!state.hasSources()) return;
         Vod item = state.removeFirstSource();
         host.renderSources(state.getSources());
-        host.showSwitchSource(item);
+        host.showSwitchSource(item, controller.switchReason());
         state.setSelectFirstSource(false);
         controller.fallbackSource(item);
     }

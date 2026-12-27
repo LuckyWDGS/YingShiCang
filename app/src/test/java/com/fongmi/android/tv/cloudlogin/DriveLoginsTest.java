@@ -53,6 +53,7 @@ public class DriveLoginsTest {
         return new DriveLogins.Store() {
             @Override public String pref(String key) { return prefs.getOrDefault(key, ""); }
             @Override public long file(String name) { return files.getOrDefault(name, 0L); }
+            @Override public String content(String name) { return prefs.getOrDefault(name, ""); }
         };
     }
 
@@ -222,13 +223,40 @@ public class DriveLoginsTest {
     @Test
     public void theRefusalComesInPartsForAScreenThatLaysThemOut() {
         DriveLogins.LoginNeeded quark = DriveLogins.loginNeeded("夸父原1", new Exception("未扫码登录无法观看"));
-        DriveLogins.Notice notice = DriveLogins.loginNotice(List.of(quark), true, "已停在你选的线路，可重试或改选其他线路");
+        DriveLogins.Notice notice = DriveLogins.loginNotice(List.of(quark), LoginWay.SETTINGS, "已停在你选的线路，可重试或改选其他线路");
         assertEquals("夸克网盘还没有登录", notice.headline());
         assertEquals("源提示：未扫码登录无法观看", notice.said());
-        assertEquals(true, notice.settings());
+        assertEquals("设置 › 片源 › 网盘登录", notice.way().path());
+        assertEquals("已停在你选的线路，可重试或改选其他线路", notice.notes());
         // A screen with one text shows the same lines as before the parts were split.
         assertEquals("夸克网盘还没有登录\n源提示：未扫码登录无法观看\n可到 设置 › 片源 › 网盘登录 扫码\n已停在你选的线路，可重试或改选其他线路", notice.text());
-        assertEquals("夸克网盘还没有登录\n源提示：未扫码登录无法观看", DriveLogins.loginNotice(List.of(quark), false, "").text());
-        assertEquals("", DriveLogins.loginNotice(List.of(), true, "").headline());
+        assertEquals("夸克网盘还没有登录\n源提示：未扫码登录无法观看", DriveLogins.loginNotice(List.of(quark), LoginWay.NONE, "").text());
+        assertEquals("", DriveLogins.loginNotice(List.of(), LoginWay.SETTINGS, "").headline());
+        // No place to name: a sentence, above the note.
+        notice = DriveLogins.loginNotice(List.of(quark), LoginWay.NOWHERE, "已停在你选的线路");
+        assertEquals("当前配置里没找到登录的地方，请换线路或片源\n已停在你选的线路", notice.notes());
+        assertEquals("夸克网盘还没有登录\n源提示：未扫码登录无法观看\n当前配置里没找到登录的地方，请换线路或片源\n已停在你选的线路", notice.text());
+    }
+
+    /** The words of csp_WoGGGuard and the others of its package, 44 times on 7 devices: the screen said 暂时无法连接. */
+    @Test
+    public void aDriveWithoutRoomIsSaidSoAndIsNoWantOfALogin() {
+        Exception quark = new java.io.IOException("Source response unavailable", new Exception("夸克盘容量不足,请购买会员扩容或清理空间"));
+        assertEquals("夸克网盘容量不足", DriveLogins.full("线路一", quark));
+        org.junit.Assert.assertNull(DriveLogins.loginNeeded("夸父原1", quark));
+        assertEquals("UC 网盘容量不足", DriveLogins.full("优汐1", new Exception("UC盘容量不足,请购买会员扩容或清理空间")));
+        org.junit.Assert.assertNull(DriveLogins.full("夸父原1", new Exception("分享已失效")));
+        org.junit.Assert.assertNull(DriveLogins.full("夸父原1", null));
+    }
+
+    @Test
+    public void onlyADriveWhoseStoredLoginIsAnotherOneCountsAsLoggedInAnew() {
+        DriveLogins.setScanned(Set.of("quark", "baidu", "ali")::contains);
+        DriveLogins.Stored before = DriveLogins.stored(store(java.util.Map.of("quark_ck", "old", "uc_ck", "x", "mybd_cookie", "b"), java.util.Map.of()));
+        assertEquals(List.of(), DriveLogins.changed(before, DriveLogins.stored(store(java.util.Map.of("quark_ck", "old", "uc_ck", "x", "mybd_cookie", "b"), java.util.Map.of()))));
+        // UC was logged out of meanwhile: changed, and no login.
+        assertEquals(List.of("quark"), DriveLogins.changed(before, DriveLogins.stored(store(java.util.Map.of("quark_ck", "new", "mybd_cookie", "b"), java.util.Map.of()))));
+        assertEquals(List.of("ali"), DriveLogins.changed(before, DriveLogins.stored(store(java.util.Map.of("quark_ck", "old", "uc_ck", "x", "mybd_cookie", "b", "ali_user", "a"), java.util.Map.of()))));
+        DriveLogins.setScanned(null);
     }
 }

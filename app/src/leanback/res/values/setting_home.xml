@@ -47,6 +47,8 @@
     <string name="setting_home_drive_hint">按确认键打开片源插件自己的登录窗口，在那里选网盘扫码，不用边播边扫。下面的状态读自插件保存的登录，仅供参考。</string>
     <string name="setting_home_drive_hint_status">当前配置的插件没有自己的登录窗口，请在播放网盘影片时扫码。下面的状态读自插件保存的登录，仅供参考。</string>
     <string name="setting_home_drive_count">已登录 %d 个</string>
+    <string name="setting_home_drive_failing_count">%d 个可能已失效</string>
+    <string name="setting_home_drive_both_count">已登录 %1$d 个，%2$d 个可能已失效</string>
     <string name="setting_home_drive_none">未登录</string>
     <string name="setting_home_drive_scanned">已登录</string>
     <string name="setting_home_drive_failing">可能已失效</string>

@@ -14,6 +14,7 @@ import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.cloudlogin.DriveLogins;
+import com.fongmi.android.tv.cloudlogin.LoginWay;
 import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.playback.PlaybackResult;
 import com.fongmi.android.tv.resource.ResourceHealth;
@@ -472,14 +473,18 @@ public class VodPlaybackController {
             if (!ResourceHealth.isCancellation(playback.error())) recordPlaybackHealth(playback.request(), health);
             preloader.clear();
             shownFailure = playback.request();
-            boolean login = loginNeeded(playback);
+            DriveLogins.LoginNeeded login = loginNeeded(playback);
+            // No room left on the user's drive: said, and otherwise as any failure (its other lines may do with less).
+            String full = login != null ? null : DriveLogins.full(playback.request().getFlag(), playback.error());
             boolean kept = keepPickedLine("address");
             // A login refused says itself where to scan; asking again before that would only be refused again.
-            if (login) host.resetPlaybackForLogin(DriveLogins.loginNotice(state.getLoginNeeded(), com.fongmi.android.tv.cloudlogin.DriveLoginEntry.offered(), kept && !onlyLine() ? PICKED_LINE_HINT.trim() : ""));
-            else host.resetPlaybackForError(withLoginHint(health == ResourceHealth.Status.INVALID ? "此线路暂时没有可播放内容" : "此线路暂时无法连接") + retryHint(kept));
+            if (login != null) host.resetPlaybackForLogin(DriveLogins.loginNotice(state.getLoginNeeded(), loginWay(login), kept && !onlyLine() ? PICKED_LINE_HINT.trim() : ""));
+            else host.resetPlaybackForError(withLoginHint(full != null ? full + "，请清理空间或扩容后再试" : health == ResourceHealth.Status.INVALID ? "此线路暂时没有可播放内容" : "此线路暂时无法连接") + retryHint(kept));
             if (kept) return;
             quickHandOver = quick;
+            switchReason = login != null ? login.reason() : full != null ? full : "";
             fallbackPolicy.playbackError();
+            switchReason = "";
             quickHandOver = false;
             return;
         }
@@ -507,12 +512,26 @@ public class VodPlaybackController {
      * it was changing lines). The screen now says so in the source's words, and the other lines of that
      * drive are passed over, in this source and in the ones tried after it.
      */
-    private boolean loginNeeded(PlaybackResult<VodPlayRequest> playback) {
+    private DriveLogins.LoginNeeded loginNeeded(PlaybackResult<VodPlayRequest> playback) {
         DriveLogins.LoginNeeded login = DriveLogins.loginNeeded(playback.request().getFlag(), playback.error());
-        if (login == null) return false;
-        if (state.addLoginNeeded(login)) DiagnosticLog.write(App.get(), "drive_login_needed", "family=" + login.family() + " kind=" + (login.missing() ? "missing" : "expired") + " lines=" + DriveLogins.describe(state.getFlags()) + " center=" + hasLoginCenter() + " entry=" + com.fongmi.android.tv.cloudlogin.DriveLoginEntry.available());
-        return true;
+        if (login == null) return null;
+        if (state.addLoginNeeded(login)) DiagnosticLog.write(App.get(), "drive_login_needed", "family=" + login.family() + " kind=" + (login.missing() ? "missing" : "expired") + " lines=" + DriveLogins.describe(state.getFlags()) + " center=" + hasLoginCenter() + " entry=" + com.fongmi.android.tv.cloudlogin.DriveLoginEntry.available() + " way=" + loginWay(login).label());
+        return login;
     }
+
+    private LoginWay loginWay(DriveLogins.LoginNeeded login) {
+        return LoginWay.of(login, VodConfig.get().getSite(host.getVodKey()), VodConfig.get().getSites());
+    }
+
+    /**
+     * Why the line in hand is left, while the next one is chosen for it; empty when there is nothing to tell but that it
+     * failed. Said on its own it was on the screen for a moment only: the next line's spinner took its place.
+     */
+    String switchReason() {
+        return switchReason;
+    }
+
+    private String switchReason = "";
 
     /** Whether the configuration has a source named 配置中心, where such plugins take their logins. */
     private static boolean hasLoginCenter() {
