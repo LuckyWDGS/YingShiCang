@@ -124,7 +124,7 @@ final class ExoPlayerSession {
         }
 
         private void setDecode(int decode) {
-            if (this.decode == decode) return;
+            // Also with the same one: the setting for the sound may have changed.
             this.decode = decode;
             for (DecodeTrackSelector trackSelector : trackSelectors) ExoUtil.setDecodePreferences(trackSelector, decode);
         }

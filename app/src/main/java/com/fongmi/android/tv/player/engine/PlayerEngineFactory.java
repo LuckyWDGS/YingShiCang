@@ -13,24 +13,24 @@ import com.fongmi.android.tv.utils.UrlUtil;
 
 public final class PlayerEngineFactory {
 
-    public static PlayerEngine create(int decode, Player.Listener listener) {
+    public static PlayerEngine create(DecodeChoice decode, Player.Listener listener) {
         return create(decode, resolve(), listener);
     }
 
-    public static PlayerEngine create(int decode, PlaySpec spec, Player.Listener listener) {
+    public static PlayerEngine create(DecodeChoice decode, PlaySpec spec, Player.Listener listener) {
         return create(decode, resolve(spec), listener);
     }
 
-    public static PlayerEngine create(int decode, PlayerEngine.Type type, Player.Listener listener) {
+    public static PlayerEngine create(DecodeChoice decode, PlayerEngine.Type type, Player.Listener listener) {
         return switch (type) {
-            case EXO -> new ExoPlayerEngine(decode, listener);
-            case MPV -> new MpvPlayerEngine(decode, listener, PlayerSetting.isMpvGpuNext());
+            case EXO -> new ExoPlayerEngine(decode.of(EXO), listener);
+            case MPV -> new MpvPlayerEngine(decode.of(MPV), listener, PlayerSetting.isMpvGpuNext());
         };
     }
 
     /** MPV without gpu-next, for the rest of a session whose gpu-next output failed. */
-    public static PlayerEngine createMpvWithoutGpuNext(int decode, Player.Listener listener) {
-        return new MpvPlayerEngine(decode, listener, false);
+    public static PlayerEngine createMpvWithoutGpuNext(DecodeChoice decode, Player.Listener listener) {
+        return new MpvPlayerEngine(decode.of(MPV), listener, false);
     }
 
     public static boolean matches(PlayerEngine engine, PlaySpec spec) {

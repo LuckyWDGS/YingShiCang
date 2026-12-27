@@ -21,7 +21,7 @@ import java.util.List;
  * levels they decode (user's Xiaomi TV 2026-10-25: OMX.MS.HEVC.Decoder, 4K60-capable, was passed over
  * for 720p短剧, so FFmpeg decoded them in software on a 32-bit CPU at ~7 of 30 fps). A hardware
  * decoder that supports the profile and the picture size is preferred here as well; if it still
- * fails, MediaCodec decoder fallback and PlayerManager's software retry stay in place.
+ * fails, MediaCodec decoder fallback stays in place.
  */
 final class HardwareFirstTrackSelector extends DecodeTrackSelector {
 
@@ -37,6 +37,15 @@ final class HardwareFirstTrackSelector extends DecodeTrackSelector {
 
     void setHardwareVideo(boolean hardwareVideo) {
         this.hardwareVideo = hardwareVideo;
+    }
+
+    /**
+     * Software is preferred, not required: the base selector leaves the platform decoders out then, and a film FFmpeg cannot
+     * decode, an encrypted one above all, had no picture.
+     */
+    @Override
+    protected boolean isRendererAllowed(RendererCapabilities rendererCapability, TrackGroup group) {
+        return true;
     }
 
     @Override
