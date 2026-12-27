@@ -737,6 +737,8 @@ public class VodPlaybackController {
         state.setQualityPosition(result.getUrl().getPosition());
         preloader.clear();
         startPlayback(result, host.getPlayerPosition(), state.getEpisode());
+        // The new address knows nothing of the danmaku that was found or picked for this episode.
+        host.loadDanmaku(result, state.getHistory(), state.getEpisode());
         preloader.preloadNext();
     }
 

@@ -2,6 +2,7 @@ package com.fongmi.android.tv.player.media;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.fongmi.android.tv.bean.Danmaku;
@@ -59,5 +60,114 @@ public class PlaySpecDanmakuTest {
         // The same address again is not a second one.
         assertFalse(spec.addDanmaku(Danmaku.from("again", API.getUrl())));
         assertEquals(1, spec.getDanmakus().size());
+    }
+
+    private static Danmaku push(String url) {
+        return Danmaku.from(url).origin(Danmaku.PUSH);
+    }
+
+    private static PlaySpec own(Danmaku... items) {
+        PlaySpec spec = PlaySpec.from("key", "http://127.0.0.1/video", Map.of(), null);
+        for (Danmaku item : items) spec.addDanmaku(item);
+        return spec;
+    }
+
+    @Test
+    public void onePickedByHandStaysWhateverArrives() {
+        PlaySpec spec = spec();
+        Danmaku picked = Danmaku.from("picked", "https://a.example/picked").origin(Danmaku.API);
+        assertFalse(spec.pickDanmaku(picked));
+        spec.selectDanmaku(Danmaku.from("late", "https://a.example/late").origin(Danmaku.API));
+        assertFalse(spec.addDanmaku(push("https://a.example/push")));
+        assertEquals(picked, spec.getSelectedDanmaku());
+        assertTrue(spec.getSelectedDanmaku().isSelected());
+        assertEquals(1, spec.getDanmakus().stream().filter(Danmaku::isSelected).count());
+        assertEquals(1, spec.getDanmakus(Danmaku.PUSH).size());
+    }
+
+    @Test
+    public void anEmptyPickIsNotReplacedAndIsLoadedAnewWhenPickedAgain() {
+        PlaySpec spec = spec();
+        Danmaku picked = Danmaku.from("picked", "https://a.example/picked").origin(Danmaku.API);
+        spec.pickDanmaku(picked);
+        assertFalse(spec.replaceEmptyDanmaku());
+        assertEquals(picked, spec.getSelectedDanmaku());
+        assertTrue(spec.pickDanmaku(picked));
+        assertFalse(spec.pickDanmaku(picked));
+    }
+
+    @Test
+    public void automaticAgainIsNotTheOnePicked() {
+        PlaySpec spec = spec();
+        spec.pickDanmaku(Danmaku.from("picked", "https://a.example/picked").origin(Danmaku.API));
+        assertFalse(spec.resetDanmaku());
+        assertFalse(spec.isDanmakuByHand());
+        assertEquals(SOURCE.getUrl(), spec.getSelectedDanmaku().getUrl());
+        // Nothing but searched ones: to be searched for again.
+        PlaySpec searched = own(Danmaku.from("found", API.getUrl()).origin(Danmaku.API));
+        searched.pickDanmaku(Danmaku.from("picked", "https://a.example/picked").origin(Danmaku.API));
+        searched.resetDanmaku();
+        assertNull(searched.getSelectedDanmaku());
+    }
+
+    @Test
+    public void whatFailedGetsAnotherChanceWhenAutomaticBeginsAnew() {
+        PlaySpec spec = spec();
+        assertFalse(spec.replaceEmptyDanmaku());
+        assertTrue(spec.resetDanmaku());
+        assertEquals(SOURCE.getUrl(), spec.getSelectedDanmaku().getUrl());
+    }
+
+    @Test
+    public void theNextAddressOfTheEpisodeKeepsThePick() {
+        PlaySpec before = spec();
+        Danmaku picked = Danmaku.from("picked", "https://a.example/picked").origin(Danmaku.API);
+        before.pickDanmaku(picked);
+        before.addDanmaku(push("https://a.example/push"));
+        PlaySpec after = spec();
+        after.keepDanmaku(before);
+        assertTrue(after.isDanmakuByHand());
+        assertEquals(picked, after.getSelectedDanmaku());
+        assertEquals(1, after.getDanmakus(Danmaku.PUSH).size());
+        // And an episode later nothing of it is left.
+        assertFalse(spec().isDanmakuByHand());
+    }
+
+    @Test
+    public void aSourcesOwnIsKeptUnderTheAddressItHasNow() {
+        PlaySpec before = own(Danmaku.from("甲", "http://127.0.0.1/1?old"), Danmaku.from("乙", "http://127.0.0.1/2?old"));
+        before.pickDanmaku(before.getDanmakus().get(1));
+        PlaySpec after = own(Danmaku.from("乙", "http://127.0.0.1/2?new"), Danmaku.from("甲", "http://127.0.0.1/1?new"));
+        after.keepDanmaku(before);
+        assertEquals("http://127.0.0.1/2?new", after.getSelectedDanmaku().getUrl());
+        assertEquals(2, after.getDanmakus().size());
+        // Without names their order is all there is.
+        before = own(Danmaku.from(null, "http://127.0.0.1/1?old"), Danmaku.from(null, "http://127.0.0.1/2?old"));
+        before.pickDanmaku(before.getDanmakus().get(1));
+        after = own(Danmaku.from(null, "http://127.0.0.1/1?new"), Danmaku.from(null, "http://127.0.0.1/2?new"));
+        after.keepDanmaku(before);
+        assertEquals("http://127.0.0.1/2?new", after.getSelectedDanmaku().getUrl());
+    }
+
+    @Test
+    public void aPushedOneOnScreenStaysThroughARetry() {
+        PlaySpec before = spec();
+        before.selectDanmaku(push("https://a.example/push"));
+        PlaySpec after = spec();
+        after.keepDanmaku(before);
+        assertEquals("https://a.example/push", after.getSelectedDanmaku().getUrl());
+        assertFalse(after.isDanmakuByHand());
+    }
+
+    @Test
+    public void switchedOffByHandIsAChoiceToo() {
+        PlaySpec spec = spec();
+        spec.toggleDanmaku(spec.getSelectedDanmaku());
+        assertNull(spec.getSelectedDanmaku());
+        spec.selectDanmaku(Danmaku.from("late", API.getUrl()).origin(Danmaku.API));
+        assertNull(spec.getSelectedDanmaku());
+        assertFalse(spec.getDanmakus().stream().anyMatch(Danmaku::isSelected));
+        spec.toggleDanmaku(spec.getDanmakus().get(0));
+        assertEquals(API.getUrl(), spec.getSelectedDanmaku().getUrl());
     }
 }

@@ -176,6 +176,12 @@ public class PlayerManager implements ParseCallback {
         return spec != null ? spec.getDanmakus() : List.of();
     }
 
+    /** What plays, and holds its danmaku; null when nothing does. */
+    @Nullable
+    public PlaySpec getPlaySpec() {
+        return spec;
+    }
+
     private void notifyDanmakuSourceChanged() {
         callback.onDanmakuSourceChanged(getSelectedDanmakuUri());
     }
@@ -845,10 +851,9 @@ public class PlayerManager implements ParseCallback {
         return item == null ? null : item.getUri();
     }
 
-    public void setDanmaku(Danmaku item) {
-        if (spec == null) return;
-        spec.selectDanmaku(item);
-        notifyDanmakuSourceChanged();
+    /** By hand: nothing that arrives by itself takes its place. */
+    public void pickDanmaku(Danmaku item) {
+        if (spec != null) syncDanmaku(spec, spec.pickDanmaku(item));
     }
 
     public void toggleDanmaku(Danmaku item) {
@@ -857,11 +862,20 @@ public class PlayerManager implements ParseCallback {
         notifyDanmakuSourceChanged();
     }
 
-    public void addDanmaku(Danmaku item) {
-        if (spec != null && spec.addDanmaku(item)) notifyDanmakuSourceChanged();
+    /**
+     * What this play's danmaku is has changed; one that is no longer playing changes nothing on screen. anew: the
+     * same address is loaded again, which by itself would count as loaded.
+     */
+    public void syncDanmaku(PlaySpec changed, boolean anew) {
+        if (changed == null || changed != spec) return;
+        if (anew) callback.onDanmakuSourceChanged(null);
+        notifyDanmakuSourceChanged();
     }
 
-    /** The danmaku being shown came back empty or failed for good: this play's next one is shown. False when there is none. */
+    /**
+     * The danmaku being shown came back empty or failed for good: this play's next one is shown. False when there is
+     * none, and for one picked by hand.
+     */
     public boolean replaceEmptyDanmaku(Uri uri) {
         if (spec == null || uri == null || !uri.equals(getSelectedDanmakuUri())) return false;
         if (!spec.replaceEmptyDanmaku()) return false;
@@ -873,15 +887,6 @@ public class PlayerManager implements ParseCallback {
     public String getSelectedDanmakuOrigin() {
         Danmaku item = spec != null ? spec.getSelectedDanmaku() : null;
         return item == null ? "-" : item.getOrigin();
-    }
-
-    public java.util.function.Consumer<Danmaku> danmakuReceiver(boolean append) {
-        PlaySpec requested = spec;
-        return item -> {
-            if (requested == null || spec != requested) return;
-            if (append) addDanmaku(item);
-            else setDanmaku(item);
-        };
     }
 
     @Override

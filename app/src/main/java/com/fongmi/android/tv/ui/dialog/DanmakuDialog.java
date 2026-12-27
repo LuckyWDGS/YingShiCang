@@ -103,7 +103,7 @@ public final class DanmakuDialog extends BaseBottomSheetDialog implements Danmak
     private void setDanmaku(Uri uri) {
         if (!isAdded()) return;
         player.enableDanmaku(true);
-        player.setDanmaku(Danmaku.from(FileUtil.getDisplayName(uri), uri.toString()));
+        player.pickDanmaku(Danmaku.from(FileUtil.getDisplayName(uri), uri.toString()));
         dismiss();
     }
 }

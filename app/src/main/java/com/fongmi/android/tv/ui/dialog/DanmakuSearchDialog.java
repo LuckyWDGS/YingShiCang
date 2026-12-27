@@ -37,6 +37,7 @@ public final class DanmakuSearchDialog extends BaseBottomSheetDialog implements 
     private final DanmakuAdapter adapter;
     private DialogDanmakuSearchBinding binding;
     private PlayerManager player;
+    private Runnable stop = () -> {};
 
     public DanmakuSearchDialog() {
         this.adapter = new DanmakuAdapter(this);
@@ -88,7 +89,7 @@ public final class DanmakuSearchDialog extends BaseBottomSheetDialog implements 
     @Override
     public void onItemClick(Danmaku item) {
         player.enableDanmaku(true);
-        player.setDanmaku(item);
+        player.pickDanmaku(item.origin(Danmaku.API));
         dismiss();
     }
 
@@ -142,7 +143,8 @@ public final class DanmakuSearchDialog extends BaseBottomSheetDialog implements 
         showProgress();
         adapter.clear();
         Util.hideKeyboard(binding.keyword);
-        DanmakuApi.search(getKeyword(), getEpisode(), this::onSuccess, this::onError);
+        stop.run();
+        stop = DanmakuApi.search(getKeyword(), getEpisode(), this::onSuccess, this::onError);
     }
 
     @Override
@@ -168,7 +170,7 @@ public final class DanmakuSearchDialog extends BaseBottomSheetDialog implements 
     @Override
     public void onDestroyView() {
         binding = null;
-        DanmakuApi.cancel();
+        stop.run();
         super.onDestroyView();
     }
 }
