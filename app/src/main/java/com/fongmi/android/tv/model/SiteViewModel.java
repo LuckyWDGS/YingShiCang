@@ -1,5 +1,7 @@
 package com.fongmi.android.tv.model;
 
+import android.os.SystemClock;
+
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
@@ -143,12 +145,20 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void homeContent() {
-        execute(TaskType.RESULT, result, () -> SiteApi.homeContent(VodConfig.get().getHome()));
+        long deadline = deadline();
+        execute(TaskType.RESULT, result, () -> SiteApi.homeContent(VodConfig.get().getHome(), false, deadline));
     }
 
     /** What a source's own page shows, the home source or not. */
     public void homeContent(String key) {
-        page(() -> SiteApi.homeContent(VodConfig.get().getSite(key), true));
+        long deadline = deadline();
+        Site site = VodConfig.get().getSite(key);
+        page(() -> SiteApi.homeContent(site, true, deadline));
+    }
+
+    /** When a request made now is given up: counted from here, not from when a thread takes it up. */
+    private static long deadline() {
+        return SystemClock.elapsedRealtime() + Constant.TIMEOUT_VOD;
     }
 
     public void categoryContent(String key, String tid, String page, boolean filter, HashMap<String, String> extend) {

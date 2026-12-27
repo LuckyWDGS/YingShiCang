@@ -102,12 +102,19 @@ public class HomeCardsTest {
 
     @Test
     public void bothCallsFitIntoWhatThePageWaits() {
-        assertEquals(10_000, HomeCards.videoMs(500));
-        for (long spent : new long[]{0, 15_000, 19_000, 25_000, 29_000, 40_000}) {
-            assertTrue(HomeCards.videoMs(spent) >= 0);
-            assertTrue("Nothing left to hand the first answer over, " + spent, HomeCards.videoMs(spent) == 0 || spent + HomeCards.videoMs(spent) < Constant.TIMEOUT_VOD);
+        assertEquals(10_000, HomeCards.videoMs(Constant.TIMEOUT_VOD - 500));
+        for (long left : new long[]{Constant.TIMEOUT_VOD, 15_000, 11_000, 5_000, 1_000, 0, -10_000}) {
+            assertTrue(HomeCards.videoMs(left) >= 0);
+            assertTrue("Nothing left to hand the first answer over, " + left, HomeCards.videoMs(left) == 0 || HomeCards.videoMs(left) < left);
         }
-        assertEquals(0, HomeCards.videoMs(29_000));
+        assertEquals(0, HomeCards.videoMs(1_000));
+    }
+
+    /** Counted from the first call, the second one had its ten seconds however long both had waited for a thread before. */
+    @Test
+    public void aLongWaitForAThreadIsTakenFromTheSecondCall() {
+        long queued = 22_000, first = 1_000, left = Constant.TIMEOUT_VOD - queued - first;
+        assertEquals(5_000, HomeCards.videoMs(left));
     }
 
     @Test

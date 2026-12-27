@@ -1,6 +1,5 @@
 package com.fongmi.android.tv.api;
 
-import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.bean.Vod;
 import com.github.catvod.crawler.SpiderDebug;
 
@@ -30,11 +29,12 @@ final class HomeCards {
     }
 
     /**
-     * What the second call may take, {@code spent} milliseconds into the first. The page waits Constant.TIMEOUT_VOD for both,
-     * and a second call without an answer used that up: the first one's answer never came to the page.
+     * What the second call may take, with {@code left} milliseconds until the page stops waiting. The page waits once for
+     * both calls, and for the thread they run on before that: a second call without an answer used all of it up, and the
+     * first one's answer never came to the page.
      */
-    static long videoMs(long spent) {
-        return Math.max(0, Math.min(VIDEO_MS, Constant.TIMEOUT_VOD - SPARE_MS - spent));
+    static long videoMs(long left) {
+        return Math.max(0, Math.min(VIDEO_MS, left - SPARE_MS));
     }
 
     /** The answer of the second call, or nothing when it fails or takes longer than {@code millis}. */
