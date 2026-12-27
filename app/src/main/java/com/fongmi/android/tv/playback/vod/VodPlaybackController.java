@@ -403,7 +403,7 @@ public class VodPlaybackController {
         String oldKey = host.getHistoryKey();
         host.setVodId(id);
         String newKey = host.getHistoryKey();
-        history.replace(newKey);
+        historyPolicy.replaceKey(history, newKey);
         Keep.replace(getConfigId(), oldKey, newKey);
     }
 

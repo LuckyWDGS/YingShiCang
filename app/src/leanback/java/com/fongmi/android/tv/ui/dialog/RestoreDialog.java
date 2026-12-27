@@ -52,8 +52,12 @@ public class RestoreDialog extends BaseAlertDialog implements RestoreAdapter.OnC
 
     @Override
     public void onItemClick(File item) {
-        BackupManager.restore(item, callback);
-        dismiss();
+        new MaterialAlertDialogBuilder(requireContext()).setTitle("用这份备份覆盖现在的内容？")
+                .setMessage("现在的配置、收藏、观看历史和设置会换成备份里的，换了以后不能撤回。")
+                .setNegativeButton("取消", null).setPositiveButton("恢复", (d, w) -> {
+                    BackupManager.restore(item, callback);
+                    dismiss();
+                }).show().getButton(android.app.AlertDialog.BUTTON_NEGATIVE).requestFocus();
     }
 
     @Override

@@ -528,6 +528,14 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         mAdapter.notifyArrayItemRangeChanged(0, mAdapter.size());
     }
 
+    /** A second long press used to clear everything at once, where one held a little too long was enough. */
+    private void askClearHistory() {
+        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("清空全部观看历史？")
+                .setMessage("当前配置的观看记录和进度都会删除，不能撤回。只删一部的话，选中它按确认键。")
+                .setNegativeButton("取消", null).setPositiveButton("清空", (d, w) -> clearHistory())
+                .show().getButton(android.app.AlertDialog.BUTTON_NEGATIVE).requestFocus();
+    }
+
     private void clearHistory() {
         History.clear(VodConfig.getCid());
         mPresenter.setDelete(false);
@@ -690,7 +698,7 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
 
     @Override
     public boolean onLongClick() {
-        if (mPresenter.isDelete()) clearHistory();
+        if (mPresenter.isDelete()) askClearHistory();
         else setHistoryDelete(true);
         return true;
     }

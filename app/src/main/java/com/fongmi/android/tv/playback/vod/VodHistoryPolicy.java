@@ -36,9 +36,14 @@ public class VodHistoryPolicy {
         History history = History.find(cid, key);
         history = history == null ? create(key, cid, item) : history;
         if (!TextUtils.isEmpty(mark)) history.setVodRemarks(mark);
-        if (Setting.isIncognito()) history.delete();
         history.setVodName(item.getName());
         return history;
+    }
+
+    /** The title goes on under another id of its source; watched privately it leaves the record of the time before as it is. */
+    public void replaceKey(History history, String key) {
+        if (Setting.isIncognito()) history.setKey(key);
+        else history.replace(key);
     }
 
     /** The episode a title is opened for: the one asked for, its row's, or without a row here the one last watched on another source. */
