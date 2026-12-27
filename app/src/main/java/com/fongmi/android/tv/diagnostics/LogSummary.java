@@ -97,7 +97,7 @@ public class LogSummary {
                 + " kinds=" + top(configKinds, TOP_VALUES) + " stages=" + top(configStages, TOP_VALUES));
         out.add(now + "\tupload_summary\tplayback starts=" + events.getOrDefault("playback_start", 0)
                 + " first_frames=" + events.getOrDefault("playback_video_first_frame", 0)
-                + " errors=" + events.getOrDefault("playback_error", 0) + " retries=" + events.getOrDefault("playback_retry", 0)
+                + " errors=" + events.getOrDefault("playback_error", 0) + " gave_up=" + events.getOrDefault("playback_gave_up", 0) + " retries=" + events.getOrDefault("playback_retry", 0)
                 + " recovered=" + events.getOrDefault("playback_recovered", 0));
         out.add(now + "\tupload_summary\tsearch rounds=" + events.getOrDefault("search_round", 0)
                 + " source_failures=" + events.getOrDefault("source_search_failed", 0)

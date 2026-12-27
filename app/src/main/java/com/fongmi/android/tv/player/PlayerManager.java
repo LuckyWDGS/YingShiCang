@@ -606,6 +606,7 @@ public class PlayerManager implements ParseCallback {
         // dequeued; in that case the old player must not surface a timeout for
         // the new request.
         if (!currentMediaMatchesSpec()) return;
+        DiagnosticLog.write(App.get(), "playback_gave_up", "reason=limit ms=" + playbackTimeoutMs);
         observeResource(false);
         callback.onError(ResUtil.getString(R.string.error_play_timeout));
         stop();
@@ -907,6 +908,7 @@ public class PlayerManager implements ParseCallback {
     public void onParseError() {
         App.removeCallbacks(runnable);
         pendingStartPositionMs = C.TIME_UNSET;
+        DiagnosticLog.write(App.get(), "playback_gave_up", "reason=parse");
         observeResource(false);
         callback.onError(ResUtil.getString(R.string.error_play_parse));
     }
