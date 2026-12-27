@@ -35,13 +35,18 @@ public final class SameName {
     }
 
     /**
-     * The 短剧 a history is of: itself, and those of its name, one for each such source. Of a source that has two of them a
-     * key without an id stands: it is one of these, and not known which.
+     * The 短剧 a history is of: itself, and those of its name, one for each such source. For a source that has two of them a
+     * key without an id stands: it is one of these, and not known which. So for every source, when the history is of another
+     * kind: it can be of either, and what a second source of 短剧漫剧 has of the name can be of the other.
      */
     public static List<String> dramasOf(String key, List<String> rows, Predicate<String> drama) {
         Map<String, String> ids = new LinkedHashMap<>();
-        if (drama.test(site(key))) ids.put(site(key), key);
-        for (String row : rows) if (drama.test(site(row)) && !site(row).equals(site(key))) ids.merge(site(row), row, (held, other) -> held.equals(other) ? held : site(row) + AppDatabase.SYMBOL);
+        boolean itself = drama.test(site(key)), unknown = !itself && isShared(key, rows, drama);
+        if (itself) ids.put(site(key), key);
+        for (String row : rows) {
+            String either = site(row) + AppDatabase.SYMBOL;
+            if (drama.test(site(row)) && !site(row).equals(site(key))) ids.merge(site(row), unknown ? either : row, (held, other) -> held.equals(other) ? held : either);
+        }
         return List.copyOf(ids.values());
     }
 
@@ -51,9 +56,8 @@ public final class SameName {
         return watched.stream().noneMatch(item -> site(item).equals(site(key)));
     }
 
-    /** What is watched, now also as the 短剧 of that key; or as that one alone, when it does not go on there. */
-    public static List<String> with(List<String> watched, String key, Predicate<String> drama) {
-        if (!goesOn(watched, key, drama)) return List.of(key);
+    /** What is watched, now also as the 短剧 of that key. */
+    public static List<String> with(List<String> watched, String key) {
         return watched.contains(key) ? watched : Stream.concat(watched.stream(), Stream.of(key)).toList();
     }
 }

@@ -870,6 +870,76 @@ public class SameNameFlowTest {
         assertEquals("m", key);
     }
 
+    /** 倒序 was on when m was watched. It has no episode 30, and the page goes on to the next source at once. */
+    @Test
+    public void aSourceWithItsListTurnedRoundIsPassedOver() throws Exception {
+        duration = 25 * 60_000;
+        open("m", "1");
+        controller.setRevSort(true);
+        watch(2, 1_000);
+        leave();
+        duration = EPISODE_MS;
+        open("n", "1");
+        watch(30, 60_000);
+        fails();
+        found(title("m", "1", 0), title("n", "2", 0));
+        assertEquals("m", key);
+        controller.onDetailResult(new VodDetailResult(key, id, Result.vod(title(key, id, 10))));
+        assertEquals("n2", key + id);
+        opens();
+        assertEquals("30/60000", at());
+    }
+
+    /** Pressed on the first one's page, and its kept copy answers at once: that the first one exists is known by then. */
+    @Test
+    public void theOtherOneOpenedAtOnceTakesNothingEither() throws Exception {
+        open("m", "1");
+        play();
+        watch(45, 50_000);
+        leave();
+        open("ai", ONE);
+        assertEquals("as ever, by the name", "45/50000", at());
+        pick("ai", TWO);
+        opens();
+        assertEquals(START, at());
+    }
+
+    /** Another source's card may be of either, and so may that of a second source of 短剧漫剧: by itself it does not go there. */
+    @Test
+    public void ofTwoNoneIsGuessed() throws Exception {
+        sites(new ArrayList<>(List.of(site("ai", "csp_AiDj"), site("aj", "csp_AiDjGuard"), site("m", "csp_M"), site("n", "csp_N"))));
+        open("ai", ONE);
+        watch(40, 60_000);
+        goesOnWith("m", "1");
+        watch(41, 5_000);
+        leave();
+        open("ai", TWO);
+        watch(7, 30_000);
+        goesOnWith("aj", "5");
+        watch(8, 5_000);
+        leave();
+        open("m", "1");
+        play();
+        fails();
+        found(title("aj", "5", 0), title("n", "1", 0));
+        assertEquals("n", key);
+    }
+
+    /** The id the source gives it now is one that is only known to exist. */
+    @Test
+    public void aRecordTakesTheIdOfAMark() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        leave();
+        page("ai", TWO);
+        hasNothing();
+        pick("m", "1");
+        opens();
+        leave();
+        new VodHistoryPolicy().replaceKey(History.find(1, "ai@@@81@@@1"), "ai@@@93@@@1");
+        assertEquals("ai93=40", settledCards());
+    }
+
     /** A configuration being loaded anew, or another one in its place: nobody can tell which source is which. */
     @Test
     public void withoutTheSourcesAtHandNothingOfThatNameIsDeleted() throws Exception {

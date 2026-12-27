@@ -86,7 +86,10 @@ public class VodHistoryPolicy {
 
     /** A 短剧 is left for another source. Without a row of its own that one's history would pass for the other of its name. */
     public void mark(String key, int cid, String name) {
-        if (!Setting.isIncognito()) Task.executeSerial(() -> History.mark(cid, key, name));
+        if (Setting.isIncognito()) return;
+        // At once: the other one's kept copy can open in the same moment. What that one brings back has time.
+        History.mark(cid, key, name);
+        Task.executeSerial(() -> History.bringBack(cid, key, name));
     }
 
     /** The place a title is left at that had nothing to open; null: the next source finds it by the name. */

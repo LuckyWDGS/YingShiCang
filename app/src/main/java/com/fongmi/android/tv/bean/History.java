@@ -164,9 +164,13 @@ public class History implements Diffable<History> {
         row.setVodFlag("");
         row.setVodRemarks("1");
         row.setCreateTime(ASIDE);
-        if (!isDrama(cid, row.getSiteKey())) return;
-        AppDatabase.get().getHistoryDao().insert(row);
-        row.takeable();
+        if (isDrama(cid, row.getSiteKey())) AppDatabase.get().getHistoryDao().insert(row);
+    }
+
+    /** A second 短剧 of the name is known by now: the first one's row, put aside, gets its card back. */
+    public static void bringBack(int cid, String key, String name) {
+        List<History> rows = findByName(cid, name);
+        if (isShared(cid, key, rows)) rows.stream().filter(row -> row.isAside() && !row.isMark()).forEach(row -> row.back().save());
     }
 
     /**
@@ -465,9 +469,9 @@ public class History implements Diffable<History> {
     // What a row about to be written can take in: the others of its name. With two 短剧 of the name that is only another
     // source's the place was brought from, and those put aside while there was one get their cards back.
     private List<History> takeable() {
+        bringBack(getCid(), getKey(), getVodName());
         List<History> rows = findByName(getCid(), getVodName());
         if (!isShared(getCid(), getKey(), rows)) return rows.stream().filter(row -> !row.isAside()).toList();
-        rows.stream().filter(row -> row.isAside() && !row.isMark()).forEach(row -> row.back().save());
         return rows.stream().filter(row -> !row.isAside() && (row.getKey().equals(getKey()) || isFrom(row) && !isDrama(getCid(), row.getSiteKey()))).toList();
     }
 
@@ -535,11 +539,12 @@ public class History implements Diffable<History> {
     /** The title has another id from now on. Its row goes over as it is: this one may have come along and never play. */
     public void replace(String key) {
         History row = AppDatabase.get().getHistoryDao().find(getCid(), getKey());
+        History there = AppDatabase.get().getHistoryDao().find(getCid(), key);
         delete();
         setKey(key);
-        if (row == null) return;
+        if (row == null || there != null && !there.isMark()) return;
         row.setKey(key);
-        AppDatabase.get().getHistoryDao().insert(row);
+        row.save();
     }
 
     public History save() {

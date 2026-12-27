@@ -33,6 +33,7 @@ public class SameNameTest {
         assertEquals(List.of(ONE), SameName.dramasOf(FILM, List.of(FILM, ONE), DRAMA));
         assertEquals("one of each source", List.of(ONE, ELSEWHERE), SameName.dramasOf(FILM, List.of(ONE, ELSEWHERE), DRAMA));
         assertEquals("of which cannot be told", List.of(EITHER), SameName.dramasOf(FILM, List.of(TWO, ONE), DRAMA));
+        assertEquals("nor of which the second source's is", List.of(EITHER, "ai2@@@"), SameName.dramasOf(FILM, List.of(TWO, ONE, ELSEWHERE), DRAMA));
         assertEquals("nor for a second source of those", List.of(ELSEWHERE, EITHER), SameName.dramasOf(ELSEWHERE, List.of(TWO, ONE), DRAMA));
         assertEquals(List.of(ELSEWHERE, ONE), SameName.dramasOf(ELSEWHERE, List.of(ONE), DRAMA));
         assertEquals(List.of(), SameName.dramasOf(FILM, List.of(FILM), DRAMA));
@@ -52,10 +53,8 @@ public class SameNameTest {
 
     @Test
     public void whatIsWatchedIsKnownForEverySourceItWentTo() {
-        assertEquals(List.of(ONE), SameName.with(List.of(), ONE, DRAMA));
-        assertEquals(List.of(ONE), SameName.with(List.of(ONE), ONE, DRAMA));
-        assertEquals(List.of(ONE, ELSEWHERE), SameName.with(List.of(ONE), ELSEWHERE, DRAMA));
-        assertEquals("another title", List.of(TWO), SameName.with(List.of(ONE, ELSEWHERE), TWO, DRAMA));
-        assertEquals(List.of(TWO), SameName.with(List.of(EITHER), TWO, DRAMA));
+        assertEquals(List.of(ONE), SameName.with(List.of(), ONE));
+        assertEquals(List.of(ONE), SameName.with(List.of(ONE), ONE));
+        assertEquals(List.of(ONE, ELSEWHERE), SameName.with(List.of(ONE), ELSEWHERE));
     }
 }

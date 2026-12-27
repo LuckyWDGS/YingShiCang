@@ -955,7 +955,10 @@ public class VodPlaybackController {
         // Not in place yet, it is the title the page was opened for, which may have had nothing to open.
         if (state.getDramas() == null) state.setDramas(historyPolicy.dramasOf(host.getHistoryKey(), getConfigId(), host.getVodName()));
         boolean inHand = state.hasFlags() || !state.isInPlace();
-        return inHand && isDrama(host.getVodKey()) ? SameName.with(state.getDramas(), host.getHistoryKey(), this::isDrama) : state.getDramas();
+        if (!inHand || !isDrama(host.getVodKey())) return state.getDramas();
+        String key = host.getHistoryKey();
+        // The other one of the name, picked by hand: another title from here on.
+        return SameName.goesOn(state.getDramas(), key, this::isDrama) ? SameName.with(state.getDramas(), key) : historyPolicy.dramasOf(key, getConfigId(), host.getVodName());
     }
 
     private boolean isDrama(String site) {
@@ -1495,6 +1498,7 @@ public class VodPlaybackController {
         if (again) historyPolicy.startOver(history, item);
         if (!state.isInPlace()) state.setDramas(historyPolicy.dramasOf(host.getHistoryKey(), getConfigId(), history.getVodName()));
         carried = applyCarry(history);
+        if (state.isInPlace()) state.setDramas(dramas());
         state.setHistory(history);
         lastHistory = history;
         state.setDetail(item);
@@ -1511,8 +1515,11 @@ public class VodPlaybackController {
 
     private void restoreDetail(VodPlayRequest activeRequest, History history) {
         if (restorePlaybackSelection(activeRequest)) publishPlaybackMetadata(state.getEpisode());
-        else if (missingHere(history)) episodeMissing(history);
-        else {
+        else if (missingHere(history)) {
+            episodeMissing(history);
+            // Another source was at hand and is being asked: its lines are not there yet, and these are gone (2026-12-27, found in review).
+            if (!state.hasFlags()) return;
+        } else {
             selectFlag(entryFlag(history), true);
             // Only here: a source found lacking above may already have started the return to the first
             // one, and this detail is not the one it is waiting for.
