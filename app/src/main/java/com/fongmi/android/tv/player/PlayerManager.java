@@ -310,6 +310,11 @@ public class PlayerManager implements ParseCallback {
         return ResUtil.getStringArray(R.array.select_decode)[decode.of(engine.getType())];
     }
 
+    /** key: of the page the button is on, whose film may not have started yet: what it will start with (DecodeChoice). */
+    public String getDecodeText(String key) {
+        return ResUtil.getStringArray(R.array.select_decode)[decode.of(engine.getType(), key)];
+    }
+
     public boolean canSetAudioSetting() {
         return effects.canSetAudioSetting();
     }
@@ -600,7 +605,13 @@ public class PlayerManager implements ParseCallback {
         applyDecode();
     }
 
-    /** The title in hand goes on under another key (DecodeChoice). */
+    /** The source gave the title in hand another id: its film stays the page's, and what was pressed for it holds. */
+    public void renameTitle(String from, String to) {
+        followTitle(from, to);
+        if (spec != null && from.equals(spec.getKey())) spec.setKey(to);
+    }
+
+    /** The title in hand goes on under another key, with another film (DecodeChoice). */
     public void followTitle(String from, String to) {
         decode.follow(from, to);
     }

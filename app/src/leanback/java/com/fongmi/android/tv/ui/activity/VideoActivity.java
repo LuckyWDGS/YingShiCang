@@ -587,7 +587,9 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     public void setVodId(String id) {
         String from = getHistoryKey();
         getIntent().putExtra("id", id);
-        followTitle(from);
+        // The film in the player is of the same title: under the old key it was no page's any more, and neither its end nor
+        // a failure nor its time got here.
+        if (service() != null) player().renameTitle(from, getHistoryKey());
     }
 
     /** The key the title in hand had until now: what was chosen for it (硬解/软解) stays. */
@@ -810,6 +812,15 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void renderEmptyDetail() {
         showEmpty();
+    }
+
+    @Override
+    public void renderUnopened(History history) {
+        App.removeCallbacks(mR4);
+        mBinding.progressLayout.showContent();
+        if (mBinding.name.getText().length() == 0) mBinding.name.setText(getVodName());
+        if (mHistory == null) mHistory = history;
+        if (!isFullscreen() && getCurrentFocus() == null) mBinding.video.requestFocus();
     }
 
     @Override
@@ -1315,6 +1326,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private void onRevSort() {
+        if (mHistory == null) return;
         mVod.setRevSort(!mHistory.isRevSort());
         mVod.reverseEpisode(false);
     }
@@ -1377,9 +1389,9 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     private void onKeep() {
         Keep keep = findKeep();
-        // The page still shows the title, but the source in hand has just been said not to open.
-        if (keep == null && mVod.isUnopened()) {
-            Notify.show(R.string.keep_unopened);
+        // The page still shows the title, but the source in hand has just been said not to open, or may yet turn out so.
+        if (keep == null && !mVod.isOpened()) {
+            Notify.show(mVod.isUnopened() || isVisible(mBinding.widget.error) ? R.string.keep_unopened : R.string.keep_opening);
             return;
         }
         Notify.show(keep != null ? R.string.keep_del : R.string.keep_add);
@@ -1482,10 +1494,12 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private void onOpeningAdd() {
+        if (mHistory == null) return;
         setOpening(Math.max(0, Math.max(0, mHistory.getLineOpening()) + 1000));
     }
 
     private void onOpeningSub() {
+        if (mHistory == null) return;
         setOpening(Math.max(0, Math.max(0, mHistory.getLineOpening()) - 1000));
     }
 
@@ -1507,10 +1521,12 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     // 片尾 shows where the ending starts, so Up moves that time later (a shorter ending) and Down earlier.
     private void onEndingAdd() {
+        if (mHistory == null) return;
         setEnding(Math.max(0, Math.max(0, mHistory.getLineEnding()) - 1000));
     }
 
     private void onEndingSub() {
+        if (mHistory == null) return;
         setEnding(Math.max(0, Math.max(0, mHistory.getLineEnding()) + 1000));
     }
 
@@ -1653,6 +1669,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.control.action.netSpeed.setText(isNetSpeedEnabled() ? R.string.vod_speed_on : R.string.vod_speed_off);
         mBinding.control.action.dayTime.setText(isDayTimeEnabled() ? R.string.vod_time_on : R.string.vod_time_off);
         if (service() != null) mBinding.control.action.player.setText(PlaybackAction.getEngineText(player()).split("[/·]")[0].trim());
+        // Of the title of this page: before its film has an address the button said 硬解 with 视频软解 on, and a press took hardware.
+        if (service() != null) mBinding.control.action.decode.setText(player().getDecodeText(getPlaybackKey()));
         compactMoreGrid();
     }
 
@@ -1983,6 +2001,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         part(mBinding.widget.loginSaid, notice.said());
         part(mBinding.widget.loginPath, notice.way().path().isEmpty() ? "" : notice.way().path() + "  " + notice.way().verb());
         part(mBinding.widget.loginNote, notice.notes());
+        // The preview has no room for the picture as well: the last line, that the app stays on the line picked, was pushed out.
+        if (isVisible(mBinding.widget.loginPath) && isVisible(mBinding.widget.loginNote)) mBinding.widget.errorIcon.setVisibility(View.GONE);
         hideProgress();
     }
 
@@ -1993,6 +2013,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     /** The error box as it always was, or with the login design's icon and headline. */
     private void errorLook(boolean login, int length) {
+        mBinding.widget.errorIcon.setVisibility(View.VISIBLE);
         mBinding.widget.errorIcon.setImageResource(login ? R.drawable.ic_drive_login : R.drawable.ic_widget_error);
         // One drive's name fits large; two or more are set smaller so the line stays whole in the preview.
         mBinding.widget.text.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, !login ? 16 : length > 11 ? 19 : 24);
@@ -2121,8 +2142,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         Keep keep = new Keep();
         keep.setKey(getHistoryKey());
         keep.setCid(getConfigId());
-        // Until the next season's detail is there, mHistory is still the one before's.
-        keep.setVodPic(getHistoryKey().equals(mHistory.getKey()) ? mHistory.getVodPic() : getPic());
+        keep.setVodPic(mHistory.getVodPic());
         keep.setVodName(getVodName());
         keep.setSiteName(getSite().getName());
         keep.setCreateTime(System.currentTimeMillis());

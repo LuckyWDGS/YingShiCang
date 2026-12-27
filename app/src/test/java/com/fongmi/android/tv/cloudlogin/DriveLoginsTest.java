@@ -209,6 +209,9 @@ public class DriveLoginsTest {
 
     @Test public void theSourcesWordsLoseTagsAndAddresses() {
         assertEquals("请先登录 …", DriveLogins.readable("[quark] (auth)\n请先登录   https://example.com/login?x=1"));
+        Throwable script = new Exception("登录已过期，请先登录\n    at play (http://127.0.0.1/a.js:12)\n");
+        Throwable wrapped = new java.util.concurrent.ExecutionException(script);
+        assertEquals("a script's own words, without the class they were thrown in", "登录已过期，请先登录", DriveLogins.loginNeeded("夸克1", wrapped).said());
         assertEquals(61, DriveLogins.readable("请先登录" + "啊".repeat(80)).length());
     }
 
@@ -280,7 +283,10 @@ public class DriveLoginsTest {
         assertEquals("可到 设置 › 片源 › 网盘登录 扫码", DriveLogins.loginWay(List.of(quark), ways).text());
         assertEquals("可到 设置 › 片源 › 网盘登录 扫码登录夸克网盘", DriveLogins.loginWay(List.of(quark, baidu), ways).text());
         assertEquals("可到 设置 › 片源 › 网盘登录 扫码登录夸克网盘", DriveLogins.loginWay(List.of(quark, other), ways).text());
-        assertEquals("the last one's own place goes before", "可到 设置 › 片源 › 网盘登录 扫码", DriveLogins.loginWay(List.of(baidu, quark), ways).text());
+        assertEquals("the last one's own place goes before, and says whose it is", "可到 设置 › 片源 › 网盘登录 扫码登录夸克网盘", DriveLogins.loginWay(List.of(baidu, quark), ways).text());
+        ways.put("baidu", LoginWay.SETTINGS);
+        assertEquals("the place of both", "可到 设置 › 片源 › 网盘登录 扫码", DriveLogins.loginWay(List.of(baidu, quark), ways).text());
+        ways.put("baidu", LoginWay.NOWHERE);
         assertEquals("当前配置里没找到登录的地方，请换线路或片源", DriveLogins.loginWay(List.of(baidu), ways).text());
         ways.put("baidu", LoginWay.OWN_CENTER);
         assertEquals("请在这个片源自己的配置中心登录", DriveLogins.loginWay(List.of(quark, baidu), ways).text());

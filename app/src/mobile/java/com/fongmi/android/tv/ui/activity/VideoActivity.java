@@ -468,7 +468,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     public void setVodId(String id) {
         String from = getHistoryKey();
         getIntent().putExtra("id", id);
-        followTitle(from);
+        // The film in the player is of the same title (TV page).
+        if (service() != null) player().renameTitle(from, getHistoryKey());
     }
 
     /** The key the title in hand had until now: what was chosen for it (硬解/软解) stays. */
@@ -586,7 +587,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void resetPlaybackForError(String msg) {
-        mBinding.swipeLayout.setEnabled(true);
+        endRefresh();
         PlaybackReset.afterError(player(), () -> mClock.setCallback(null));
         showError(msg);
     }
@@ -663,6 +664,14 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     @Override
     public void renderEmptyDetail() {
         showEmpty();
+    }
+
+    @Override
+    public void renderUnopened(History history) {
+        App.removeCallbacks(mR4);
+        mBinding.progressLayout.showContent();
+        if (mBinding.name.getText().length() == 0) mBinding.name.setText(getVodName());
+        if (mHistory == null) mHistory = history;
     }
 
     @Override
@@ -811,8 +820,14 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     private void showEmpty() {
         showError(getString(R.string.error_detail));
-        mBinding.swipeLayout.setEnabled(true);
+        endRefresh();
         mBinding.progressLayout.showEmpty();
+    }
+
+    /** The page can be pulled down again. While it counts as refreshing no pull is taken, enabled or not. */
+    private void endRefresh() {
+        mBinding.swipeLayout.setRefreshing(false);
+        mBinding.swipeLayout.setEnabled(true);
     }
 
     private void setText(Vod item) {
@@ -918,6 +933,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private void onReverse() {
+        if (mHistory == null) return;
         mVod.setRevSort(!mHistory.isRevSort());
         mVod.reverseEpisode(false);
     }
@@ -947,9 +963,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     private void onKeep() {
         Keep keep = findKeep();
-        // The page still shows the title, but the source in hand has just been said not to open.
-        if (keep == null && mVod.isUnopened()) {
-            Notify.show(R.string.keep_unopened);
+        if (keep == null && !mVod.isOpened()) {
+            Notify.show(mVod.isUnopened() ? R.string.keep_unopened : R.string.keep_opening);
             return;
         }
         Notify.show(keep != null ? R.string.keep_del : R.string.keep_add);
@@ -1227,6 +1242,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     private void showControl() {
         if (service() == null || isInPictureInPictureMode()) return;
         checkDanmakuImg();
+        mBinding.control.action.decode.setText(player().getDecodeText(getPlaybackKey()));
         mBinding.control.danmaku.setVisibility(isLock() || !player().haveDanmaku() ? View.GONE : View.VISIBLE);
         mBinding.control.setting.setVisibility(mHistory == null || isFullscreen() ? View.GONE : View.VISIBLE);
         mBinding.control.right.rotate.setVisibility(isFullscreen() && !isLock() ? View.VISIBLE : View.GONE);

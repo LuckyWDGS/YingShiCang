@@ -585,6 +585,9 @@ public class SiteApi {
         long start = SystemClock.elapsedRealtime();
         NetTrace.Recording net = NetTrace.begin();
         SPIDER_MS.set(-1L);
+        // As they are now: another configuration can be in place when the call fails, and its sources under the same key.
+        Site asked = VodConfig.get().getSite(key);
+        List<Site> sites = VodConfig.get().getSites();
         // Cloud-drive plugins show their login chooser while resolving the address.
         CloudLoginChooser.watch(true);
         try {
@@ -594,7 +597,7 @@ public class SiteApi {
             return result;
         } catch (Exception error) {
             timing("source_player", key, start, failure(error) + " drive=" + drive(flag) + spiderMs() + " " + net.end());
-            com.fongmi.android.tv.cloudlogin.DriveLogins.failed(flag, error, VodConfig.get().getSite(key), VodConfig.get().getSites());
+            com.fongmi.android.tv.cloudlogin.DriveLogins.failed(flag, error, asked, sites);
             throw error;
         } finally {
             net.end();

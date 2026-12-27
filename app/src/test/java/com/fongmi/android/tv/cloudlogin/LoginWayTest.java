@@ -73,6 +73,7 @@ public class LoginWayTest {
         assertFalse(LoginWay.isKept(expired, OTHER, sites));
         assertTrue(LoginWay.isKept(expired, GUARD, sites));
         assertTrue(LoginWay.isKept(code, GUARD, sites));
+        assertFalse("a script keeps none there", LoginWay.isKept(expired, site("脚本", "https://example.com/a.js", ""), List.of(OTHER)));
         assertTrue("without 我的云盘 nothing speaks against it", LoginWay.isKept(expired, OTHER, List.of(OTHER)));
     }
 

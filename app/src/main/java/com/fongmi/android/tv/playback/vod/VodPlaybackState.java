@@ -53,11 +53,20 @@ public class VodPlaybackState {
     private boolean unopened;
     private Vod left;
     private Vod leftPlain;
-    // What the card that now says 刚才的片源 was before.
+    // The card that now says 刚才的片源, and what it was before. By the object: a source can call its own card anything.
+    private Vod offered;
     private Vod marked;
     private String leftConfig;
     private VodPlayRequest pausedRetry;
     private String switchReason = "";
+    private boolean pickedSource;
+    // The line the user picked by hand, by name. It is retried in place and its failure is shown; the app
+    // does not move on to another line or source from it (user 2026-11-28: picking a line and watching the
+    // app go through the others was the worst part). Kept until another line, another source or another title.
+    private String pickedLine;
+    // A failing line is retried in place (address fetched again, position kept) before the next line;
+    // a short stall used to switch lines at once (user 2026-10-31).
+    private final VodRetryBudget retries = new VodRetryBudget();
 
     /** The episode being watched when the source was changed, and the history it came from (key; empty: for any). */
     record Carry(String key, String flag, String remarks, long position, long duration) {
@@ -100,10 +109,13 @@ public class VodPlaybackState {
         searchFinished = false;
         carry = null;
         inPlace = unopened = false;
-        left = leftPlain = marked = null;
+        left = leftPlain = offered = marked = null;
         leftConfig = null;
         pausedRetry = null;
         switchReason = "";
+        pickedSource = false;
+        pickedLine = null;
+        retries.reset();
     }
 
     Carry getCarry() { return carry; }
@@ -130,20 +142,37 @@ public class VodPlaybackState {
 
     /** It stands first and says what it is, unless it is the one in hand. The card that did so before says again what it said. */
     void offerLeft(String config, boolean inHand) {
+        unmarkLeft();
         // Of another configuration its key can stand for another source.
-        boolean offered = left != null && !inHand && Objects.equals(leftConfig, config);
-        Vod known = null;
-        for (int i = 0; i < sources.size(); i++) {
-            Vod item = sources.get(i);
-            // Another object each time: the list tells a changed card by that.
-            if (LEFT_REMARK.equals(item.getRemarks())) sources.set(i, item = marked);
-            if (offered && isSame(item, left)) known = item;
-        }
-        if (!offered) return;
-        marked = known != null ? known : leftPlain;
+        if (left == null || inHand || !Objects.equals(leftConfig, config)) return;
+        marked = sources.stream().filter(item -> isSame(item, left)).findFirst().orElse(leftPlain);
         sources.removeIf(item -> isSame(item, left));
-        sources.add(0, left);
+        sources.add(0, offered = left);
     }
+
+    /** The card says again what it said. Another object: the list tells a changed card by that. Returns whether there was one. */
+    boolean unmarkLeft() {
+        Vod card = offered;
+        offered = null;
+        for (int i = 0; card != null && i < sources.size(); i++) {
+            if (sources.get(i) != card) continue;
+            sources.set(i, marked);
+            return true;
+        }
+        return false;
+    }
+
+    /** The one just left: no way on from a source that did not open while there is any other. */
+    boolean isOffered(Vod item) { return item == offered; }
+
+    boolean isPickedSource() { return pickedSource; }
+    void setPickedSource(boolean value) { pickedSource = value; }
+
+    @Nullable
+    String getPickedLine() { return pickedLine; }
+    void setPickedLine(@Nullable String value) { pickedLine = value; }
+
+    VodRetryBudget getRetries() { return retries; }
 
     static boolean isSame(Vod one, Vod other) {
         return one.getSiteKey().equals(other.getSiteKey()) && one.getId().equals(other.getId());
@@ -234,8 +263,18 @@ public class VodPlaybackState {
     /** A configuration was loaded since the search began: under way then, it was cut short, and no later batch comes. */
     boolean isSearchOutdated() { return searchRevision != com.fongmi.android.tv.api.config.VodConfig.getDiscoveryRevision(); }
 
-    Vod removeFirstSource() {
-        return sources.remove(0);
+    /** The first one, but the one just left only when there is no other. */
+    Vod getNextSource() {
+        return sources.get(nextSource());
+    }
+
+    // By its place: two cards are equal once their ids are, whatever their sources.
+    Vod takeNextSource() {
+        return sources.remove(nextSource());
+    }
+
+    private int nextSource() {
+        return sources.size() > 1 && isOffered(sources.get(0)) ? 1 : 0;
     }
 
     boolean hasSources() {

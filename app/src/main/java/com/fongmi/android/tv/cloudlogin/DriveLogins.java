@@ -282,11 +282,13 @@ public final class DriveLogins {
 
     private static String said(Throwable error, Predicate<String> match) {
         if (com.fongmi.android.tv.resource.ResourceHealth.isCancellation(error)) return null;
+        String said = null;
+        // The innermost one: what wraps it puts the name of its class before the source's words.
         for (int depth = 0; error != null && depth < 8; depth++, error = error.getCause()) {
             String message = error.getMessage();
-            if (message != null && match.test(message.toLowerCase(Locale.ROOT).replace(" ", ""))) return message;
+            if (message != null && match.test(message.toLowerCase(Locale.ROOT).replace(" ", ""))) said = message;
         }
-        return null;
+        return said;
     }
 
     /** What the source tells the user to do: go to its 配置中心, scan the code it has shown, or only to log in. */
@@ -352,9 +354,9 @@ public final class DriveLogins {
         return new LoginNeeded(family, false, "", Asks.LOGIN).drive() + "容量不足";
     }
 
-    /** The source's sentence without its tags ([quark](auth)), addresses or line breaks. */
+    /** The source's sentence without its tags ([quark](auth)), addresses or line breaks, nor where in its script it was thrown. */
     static String readable(String said) {
-        String text = said.replaceAll("https?://\\S+", "…").replaceAll("\\s+", " ").trim();
+        String text = said.replaceFirst("(?s)\\n\\s*at\\s.*", "").replaceAll("https?://\\S+", "…").replaceAll("\\s+", " ").trim();
         text = text.replaceFirst("^(\\[[^\\]]*\\]|\\([^)]*\\)|\\s)+", "");
         return text.length() > 60 ? text.substring(0, 60) + "…" : text;
     }
@@ -389,14 +391,17 @@ public final class DriveLogins {
 
     /**
      * Where to log in, of all that were refused, the last one last. The place told is that one's; when the app knows none for
-     * it, the place of the drive refused before it is told with its name. The headline names them all, and 没找到登录的地方
-     * stood below a drive that Settings logs in to.
+     * it, that of the drive refused before it. The headline names them all: a place that is not all of theirs is told with
+     * the name of its drive.
      */
     public static LoginWay loginWay(java.util.Collection<LoginNeeded> needed, java.util.Map<String, LoginWay> ways) {
         List<LoginNeeded> all = new ArrayList<>(needed);
         if (all.isEmpty()) return LoginWay.NONE;
         LoginWay last = ways.getOrDefault(all.get(all.size() - 1).family(), LoginWay.NONE);
-        if (last != LoginWay.NONE && last != LoginWay.NOWHERE) return last;
+        if (last != LoginWay.NONE && last != LoginWay.NOWHERE) {
+            boolean shared = last.path().isEmpty() || all.stream().allMatch(login -> ways.getOrDefault(login.family(), LoginWay.NONE).path().equals(last.path()));
+            return shared ? last : last.naming(all.get(all.size() - 1).drive());
+        }
         for (int i = all.size() - 2; i >= 0; i--) {
             LoginWay way = ways.getOrDefault(all.get(i).family(), LoginWay.NONE);
             if (!way.path().isEmpty()) return way.naming(all.get(i).drive());

@@ -811,11 +811,12 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     @Override
     protected void onStop() {
         super.onStop();
-        if (isOwner() && (isFinishing() || PlayerSetting.isBackgroundOff())) {
+        // A page without a key has started nothing (a live page whose list is still loading): the film would be another page's,
+        // opened over it.
+        if (getPlaybackKey() != null && isOwner() && (isFinishing() || PlayerSetting.isBackgroundOff())) {
             pausePlayback();
-            // Its address is still being looked for on a web page, and would start the film by itself. A page without a key has
-            // asked for none (a live page whose list is still loading): the film would be another page's, opened over it.
-            if (mService != null && getPlaybackKey() != null && player().isParsing()) holdBack("parse");
+            // Its address is still being looked for on a web page, and would start the film by itself.
+            if (mService != null && player().isParsing()) holdBack("parse");
         }
         if (!isInPictureInPictureMode()) detachPlayerView();
     }

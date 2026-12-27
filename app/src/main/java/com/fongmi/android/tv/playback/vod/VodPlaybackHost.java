@@ -100,6 +100,12 @@ public interface VodPlaybackHost {
 
     void renderEmptyDetail();
 
+    /**
+     * The source in hand has nothing to play: what the page has of the title is shown, also on one made anew that is still
+     * covered by the wait for its detail. history: of the source before, or null when none has opened.
+     */
+    void renderUnopened(History history);
+
     void renderFallbackName(String name);
 
     void renderFlags(List<Flag> items);

@@ -36,6 +36,7 @@ public class Notify {
     public static final String DEFAULT = "default";
     public static final int ID = 9527;
     private static final long NOTICE_MS = 3500;
+    private static final long TOAST_MS = 3500;
     // A reason to be read on a page the user did not expect to see, and how long one waits for that page.
     private static final long REASON_MS = 6000;
     private static final long BEHIND_WITHIN_MS = 10_000;
@@ -43,6 +44,7 @@ public class Notify {
     private final Runnable mHide = this::hideNotice;
     private AlertDialog mDialog;
     private Toast mToast;
+    private long mToastAt;
     private View mNotice;
     private View mOffered;
     private WindowManager mNoticeManager;
@@ -118,7 +120,9 @@ public class Notify {
 
     /** A line is on the screen. Main thread. */
     public static boolean isShowing() {
-        return get().mNotice != null;
+        Notify notify = get();
+        // A system toast says nothing of its end: it stands for three and a half seconds.
+        return notify.mNotice != null || notify.mToast != null && SystemClock.elapsedRealtime() - notify.mToastAt < TOAST_MS;
     }
 
     /** Takes the offered line away before its time, if it is still up. Main thread. */
@@ -156,6 +160,7 @@ public class Notify {
         if (showNotice(App.activity(), text, ms)) return;
         mToast = Toast.makeText(App.get(), text, Toast.LENGTH_LONG);
         mToast.show();
+        mToastAt = SystemClock.elapsedRealtime();
     }
 
     /**

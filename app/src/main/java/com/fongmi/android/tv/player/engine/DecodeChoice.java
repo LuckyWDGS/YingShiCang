@@ -47,6 +47,12 @@ public final class DecodeChoice {
         return picked != null ? picked : softwareFirst.getAsBoolean() ? PlayerEngine.SOFT : PlayerEngine.HARD;
     }
 
+    /** What the film of that key starts with, or has, whichever title was played last. */
+    public int of(PlayerEngine.Type type, String key) {
+        if (type == PlayerEngine.Type.MPV || title(key).equals(title)) return of(type);
+        return softwareFirst.getAsBoolean() ? PlayerEngine.SOFT : PlayerEngine.HARD;
+    }
+
     /** key: of the page the button is on. Pressed before its film has an address, the press is for that film. */
     public void toggle(PlayerEngine.Type type, String key) {
         onStart(key);

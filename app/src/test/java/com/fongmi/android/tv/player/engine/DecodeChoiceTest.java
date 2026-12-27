@@ -40,6 +40,21 @@ public class DecodeChoiceTest {
         assertEquals(HARD, choice.of(EXO));
     }
 
+    /** On a page whose film has no address yet. */
+    @Test
+    public void theButtonSaysWhatTheFilmWillStartWith() {
+        setting = true;
+        assertEquals(SOFT, choice.of(EXO, "s@@@a@@@1"));
+        choice.onStart(key = "s@@@a@@@1");
+        choice.toggle(EXO, key);
+        assertEquals(HARD, choice.of(EXO, key));
+        assertEquals("the press was for the title before", SOFT, choice.of(EXO, "s@@@b@@@1"));
+        choice.toggle(EXO, "s@@@b@@@1");
+        assertEquals("the press changes what the button says", HARD, choice.of(EXO, "s@@@b@@@1"));
+        assertEquals("a live channel without an address", SOFT, choice.of(EXO, null));
+        assertEquals("MPV has its own", HARD, choice.of(MPV, "s@@@c@@@1"));
+    }
+
     @Test
     public void amongLiveChannelsThePressHolds() {
         choice.onStart(key = "http://a.example/1.m3u8");

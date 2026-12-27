@@ -147,6 +147,8 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
 
     @Override
     protected void onServiceConnected() {
+        // Before the first channel has an address the button said 硬解 with 视频软解 on, and a press took hardware.
+        mBinding.control.action.decode.setText(player().getDecodeText(getPlaybackKey()));
         mLive.onPlaybackServiceReady();
     }
 

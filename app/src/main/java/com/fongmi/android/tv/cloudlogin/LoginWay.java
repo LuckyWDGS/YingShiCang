@@ -50,6 +50,8 @@ public record LoginWay(String path, String verb, String hint, String label) {
     public static boolean isKept(DriveLogins.LoginNeeded login, Site refuser, List<Site> sites) {
         if (login.asks() == DriveLogins.Asks.CENTER) return false;
         if (login.asks() == DriveLogins.Asks.SCAN) return true;
+        // A script or a plain address keeps no login there, with 我的云盘 in the configuration or without.
+        if (!refuser.getApi().startsWith("csp_")) return false;
         for (Site site : sites) if (DriveLoginEntry.API.equals(site.getApi())) return samePackage(refuser, site);
         return true;
     }
