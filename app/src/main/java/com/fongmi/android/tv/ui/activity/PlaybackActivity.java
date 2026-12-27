@@ -521,6 +521,10 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         SubtitleSetting.applyStyle(this, playerView.getSubtitleView());
     }
 
+    /** Danmaku was switched on or off, or another one is shown. */
+    protected void onDanmakuChanged() {
+    }
+
     protected void onDanmakuLoading() {
     }
 
@@ -556,9 +560,10 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     private void setDanmakuSource(Uri uri) {
         if (uri == null) App.removeCallbacks(mDanmakuRetry, mDanmakuExpired);
         PlaySpec spec = playSpec();
-        // Loaded for the address before and found empty: the view would keep it without a word, and the new address
-        // would never hear that it has none.
-        if (uri != null && mDanmakuEmpty && spec != mDanmakuSpec) getPlayerView().setDanmakuSource(null);
+        // The view keeps what it has loaded, or is still loading, for the same danmaku address. That is right for the
+        // same episode at another play address, but not for the next one: a plugin may give one address of its own for all
+        // of them. Nor for one found empty: the new address would never hear that it has none.
+        if (uri != null && spec != mDanmakuSpec && (mDanmakuEmpty || mDanmakuSpec == null || !mDanmakuSpec.isSameEpisode(spec))) getPlayerView().setDanmakuSource(null);
         mDanmakuSpec = spec;
         getPlayerView().setDanmakuSource(uri);
     }
@@ -671,7 +676,9 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         public void onDanmakuSourceChanged(Uri uri) {
             mDanmakuRetries = 0;
             App.removeCallbacks(mDanmakuRetry);
-            if (isOwner()) setDanmakuSource(uri);
+            if (!isOwner()) return;
+            setDanmakuSource(uri);
+            PlaybackActivity.this.onDanmakuChanged();
         }
 
         @Override

@@ -20,6 +20,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 public class PlaySpec {
@@ -136,6 +137,13 @@ public class PlaySpec {
 
     public void setMetadata(MediaMetadata metadata) {
         this.metadata = metadata;
+    }
+
+    /** The same film or episode, at another address or the same: a retry, another quality. */
+    public boolean isSameEpisode(@Nullable PlaySpec other) {
+        if (this == other) return true;
+        if (other == null || metadata == null || other.metadata == null || !Objects.equals(key, other.key)) return false;
+        return Objects.toString(metadata.title, "").equals(Objects.toString(other.metadata.title, "")) && Objects.toString(metadata.artist, "").equals(Objects.toString(other.metadata.artist, ""));
     }
 
     public PlaySpec checkUa() {
