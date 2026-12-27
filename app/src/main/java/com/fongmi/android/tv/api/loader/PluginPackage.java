@@ -70,9 +70,9 @@ final class PluginPackage {
         }
     }
 
-    /** main: the configuration's own package, not one that a source names for itself. ms: opening it and its entry. */
-    static String line(String fingerprint, long bytes, String shell, Inner inner, boolean main, long ms) {
+    /** main: the configuration's own package, not one that a source names for itself. open, init: ms the system took to open it, and its entry to return. */
+    static String line(String fingerprint, long bytes, String shell, Inner inner, boolean main, long open, long init) {
         return "sha=" + (fingerprint.isEmpty() ? "?" : fingerprint) + " kb=" + bytes / 1024 + " shell=" + shell
-                + " loader=" + inner.state() + " main=" + (main ? "yes" : "no") + " ms=" + ms;
+                + " loader=" + inner.state() + " main=" + (main ? "yes" : "no") + " ms=" + (open + init) + " open=" + open + " init=" + init;
     }
 }

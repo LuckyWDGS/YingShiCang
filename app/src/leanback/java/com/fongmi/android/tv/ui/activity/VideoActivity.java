@@ -774,6 +774,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void renderVodUpdate(Vod item) {
         if (!item.getId().isEmpty()) updateNavigationKey();
+        // The kept copy opened the title: what came out since is on screen now, and no news for the reminder.
+        FollowChecker.seen(getHistoryKey(), item.getFlags());
         renderVodMetadata(item.getName(), item.getPic());
         setText(item);
     }

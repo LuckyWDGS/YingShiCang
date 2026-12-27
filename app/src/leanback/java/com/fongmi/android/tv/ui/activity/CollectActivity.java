@@ -34,6 +34,7 @@ import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.databinding.ActivityCollectBinding;
 import com.fongmi.android.tv.discovery.AiDramaRunner;
 import com.fongmi.android.tv.discovery.ShortDramaTitles;
+import com.fongmi.android.tv.discovery.SourceEmptyNotice;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.android.tv.resource.ResourceHealth;
@@ -589,7 +590,7 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
     private void updateEmpty() {
         binding.empty.setVisibility(cards.size() == 0 ? View.VISIBLE : View.GONE);
         if (searchSources.isWaitingForConfig()) binding.empty.setText("正在加载搜索源…");
-        else if (eligible != null && eligible.isEmpty()) binding.empty.setText("没有启用的搜索源，请先选择搜索源");
+        else if (eligible != null && eligible.isEmpty()) binding.empty.setText(SourceEmptyNotice.text(!TextUtils.isEmpty(VodConfig.getUrl()), !VodConfig.get().getSites().isEmpty(), "没有启用的搜索源，请先选择搜索源"));
         else if (target != null && !selected.isEmpty() && paging.emptyScans() >= 3 && !paging.isExhausted(selected))
             binding.empty.setText("此来源暂未找到匹配内容，可点击来源继续查找");
         else if (target != null && searchComplete) binding.empty.setText("未找到与所选影片匹配的内容，可切换来源继续查找");

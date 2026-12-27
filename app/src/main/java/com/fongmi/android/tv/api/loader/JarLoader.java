@@ -267,10 +267,11 @@ public class JarLoader {
         long started = android.os.SystemClock.elapsedRealtime();
         DexClassLoader loader = new DexClassLoader(path, cachePath, cachePath, App.get().getClassLoader());
         boolean isPacked = isPacked(loader);
+        long opened = android.os.SystemClock.elapsedRealtime();
         invokeInit(loader, pack);
-        long ms = android.os.SystemClock.elapsedRealtime() - started;
+        long ready = android.os.SystemClock.elapsedRealtime();
         PluginPackage.Inner inner = PluginPackage.inner(loader, DexClassLoader.class);
-        describe(key, file, pack, isPacked, inner, ms);
+        describe(key, file, pack, isPacked, inner, opened - started, ready - opened);
         Log.d("PluginNotice", PluginNoticeCompatibility.install(inner.loader()).name());
         // Its native side has started, whatever becomes of this load: called off here it would be started twice.
         if (isPacked) packed.add(path, sha, loader);
@@ -285,12 +286,12 @@ public class JarLoader {
     }
 
     /** One line for each package file this process loads, whatever its address. */
-    private void describe(String key, File file, String pack, boolean isPacked, PluginPackage.Inner inner, long ms) {
+    private void describe(String key, File file, String pack, boolean isPacked, PluginPackage.Inner inner, long open, long init) {
         if (isPacked && "null".equals(inner.state())) NO_INNER.add(pack);
         if (DESCRIBED.size() >= DESCRIBED_MAX || !DESCRIBED.add(pack)) return;
         String shell = isPacked ? PluginPackage.shell(file) : "none";
         com.fongmi.android.tv.diagnostics.DiagnosticLog.write(App.get(), "plugin_package",
-                PluginPackage.line(pack, file.length(), shell, inner, key.equals(main), ms));
+                PluginPackage.line(pack, file.length(), shell, inner, key.equals(main), open, init));
     }
 
     /**

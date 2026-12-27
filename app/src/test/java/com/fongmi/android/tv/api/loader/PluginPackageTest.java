@@ -50,9 +50,9 @@ public class PluginPackageTest {
     @Test
     public void theLineHoldsNoAddressAndNoName() {
         PluginPackage.Inner none = new PluginPackage.Inner("none", null);
-        assertEquals("sha=1a2b3c4d5e6f kb=1415 shell=fty loader=null main=yes ms=83",
-                PluginPackage.line("1a2b3c4d5e6f", 1_449_796, "fty", new PluginPackage.Inner("null", null), true, 83));
-        assertEquals("sha=? kb=0 shell=none loader=none main=no ms=5", PluginPackage.line("", 12, "none", none, false, 5));
+        assertEquals("sha=1a2b3c4d5e6f kb=1415 shell=fty loader=null main=yes ms=83 open=31 init=52",
+                PluginPackage.line("1a2b3c4d5e6f", 1_449_796, "fty", new PluginPackage.Inner("null", null), true, 31, 52));
+        assertEquals("sha=? kb=0 shell=none loader=none main=no ms=5 open=5 init=0", PluginPackage.line("", 12, "none", none, false, 5, 0));
     }
 
     @Test

@@ -1506,10 +1506,12 @@ public final class HomeDiscovery {
             if (AiDramaRunner.NO_SITE.equals(cause)) {
                 // Not a failure to retry: this configuration has no such source. A phone opened the tab on one
                 // and got 短剧漫剧加载失败 with automatic retries 52 times (2026-11-21).
-                logRound(before, AiDramaRunner.NO_SITE);
+                // Nor is it said of one that is not there yet, or not loaded.
+                boolean configured = !android.text.TextUtils.isEmpty(VodConfig.getUrl()), sites = !VodConfig.get().getSites().isEmpty();
+                logRound(before, sites ? AiDramaRunner.NO_SITE : SourceEmptyNotice.outcome(configured, sites));
                 busy = false; failed = false; more = false;
                 cancelAutoRetry();
-                status("当前配置没有短剧漫剧片源");
+                status(SourceEmptyNotice.text(configured, sites, "当前配置没有短剧漫剧片源"));
                 return;
             }
             logRound(before, batch.failed() ? "failed" + (cause.isEmpty() ? "" : ":" + cause) + (aiDramaRunner.network().isEmpty() ? "" : " " + aiDramaRunner.network())
