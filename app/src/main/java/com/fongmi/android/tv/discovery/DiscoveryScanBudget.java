@@ -14,4 +14,10 @@ public final class DiscoveryScanBudget {
     }
 
     public boolean paused() { return paused; }
+
+    /**
+     * The looking has come to its end: no page is left, or it paused, and no page that failed is about to be asked again.
+     * One source that fails does not end it while others have more.
+     */
+    public boolean over(boolean more, boolean retrying) { return !retrying && (!more || paused); }
 }

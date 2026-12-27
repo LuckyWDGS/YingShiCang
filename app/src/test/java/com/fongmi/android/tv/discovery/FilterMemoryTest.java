@@ -22,7 +22,7 @@ public class FilterMemoryTest {
     }
 
     private void keep(String choice) {
-        memory.picked(SLOT, choice);
+        memory.picked(SLOT, choice, choice);
         assertEquals(Shown.SAVED, memory.shown(SLOT, choice));
     }
 
@@ -30,13 +30,13 @@ public class FilterMemoryTest {
     private Shown emptyStart(boolean complete) {
         start();
         assertTrue(memory.onTrial(SLOT, true));
-        memory.aside(SLOT, ALL, complete, false);
+        memory.aside(SLOT, ALL, "comedy", complete, false);
         return memory.shown(SLOT, ALL);
     }
 
     @Test public void aPickIsKeptOnceItsCardsAreThereAndOpensTheNextStart() {
         assertEquals("", memory.open(SLOT));
-        memory.picked(SLOT, "comedy");
+        memory.picked(SLOT, "comedy", "comedy");
         assertTrue(disk.isEmpty());
         assertEquals("comedy", memory.open(SLOT));
         assertEquals(Shown.SAVED, memory.shown(SLOT, "comedy"));
@@ -48,12 +48,41 @@ public class FilterMemoryTest {
 
     @Test public void aPickWithoutCardsIsForgottenWithTheProcess() {
         keep("comedy");
-        memory.picked(SLOT, "western 1960");
+        memory.picked(SLOT, "western 1960", "1960");
         assertEquals("western 1960", memory.open(SLOT));
         assertEquals("comedy", start().open(SLOT));
-        memory.picked(SLOT, "western 1960");
-        memory.unpicked(SLOT, "comedy");
+    }
+
+    @Test public void aPickWhoseCardsHaveNotComeIsStillOneWhenTheTabIsOpenedAgainAndGoesBack() {
+        keep("comedy");
+        assertNull(memory.pick(SLOT));
+        memory.picked(SLOT, "western 1960", "1960");
+        // The page is gone and another opens: all of it stands here.
+        assertEquals("western 1960", memory.open(SLOT));
+        assertEquals("1960", memory.pick(SLOT));
+        memory.unpicked(SLOT);
+        assertNull(memory.pick(SLOT));
         assertEquals("comedy", memory.open(SLOT));
+        assertFalse(memory.onTrial(SLOT, true));
+        // Loaded again meanwhile, what it goes back to has yet to show that it still has cards.
+        memory.picked(SLOT, "western 1960", "1960");
+        memory.loaded(2);
+        assertEquals("1960", memory.pick(SLOT));
+        memory.unpicked(SLOT);
+        assertEquals("comedy", memory.open(SLOT));
+        assertTrue(memory.onTrial(SLOT, true));
+    }
+
+    @Test public void anEarlyPickWithoutCardsLeavesTheOrderToBeRemembered() {
+        // Nothing narrower is kept: the tab was on everything, which stands in for nothing.
+        memory.picked(SLOT, "western", "western");
+        memory.unpicked(SLOT);
+        assertFalse(memory.onTrial(SLOT, false));
+        assertEquals("", memory.open(SLOT));
+        assertEquals(Shown.USED, memory.shown(SLOT, ALL));
+        memory.sorted(SLOT, "all newest");
+        assertEquals(Shown.SAVED, memory.shown(SLOT, "all newest"));
+        assertEquals("all newest", start().open(SLOT));
     }
 
     @Test public void everythingShownInItsPlaceLeavesWhatWasKeptAlone() {
@@ -82,7 +111,7 @@ public class FilterMemoryTest {
         keep("comedy");
         emptyStart(true);
         memory.loaded(2);
-        memory.aside(SLOT, ALL, true, false);
+        memory.aside(SLOT, ALL, "comedy", true, false);
         memory.shown(SLOT, ALL);
         assertEquals(1, memory.misses(SLOT));
         start();
@@ -93,7 +122,7 @@ public class FilterMemoryTest {
     @Test public void withoutCardsUnderEverythingTheChoiceIsBackAndNothingCounts() {
         keep("comedy");
         start();
-        memory.aside(SLOT, ALL, true, false);
+        memory.aside(SLOT, ALL, "comedy", true, false);
         memory.back(SLOT);
         assertFalse(memory.isAside(SLOT));
         assertTrue(memory.onTrial(SLOT, true));
@@ -103,31 +132,82 @@ public class FilterMemoryTest {
 
     @Test public void everythingChosenByTheUserIsKept() {
         keep("comedy");
-        assertFalse(memory.confirmed(SLOT, "comedy"));
+        assertFalse(memory.confirmed(SLOT, "comedy", true));
         emptyStart(false);
-        assertTrue(memory.confirmed(SLOT, ALL));
-        assertFalse(memory.confirmed(SLOT, ALL));
+        assertTrue(memory.confirmed(SLOT, ALL, true));
+        assertFalse(memory.confirmed(SLOT, ALL, true));
         assertEquals(ALL, start().open(SLOT));
+    }
+
+    @Test public void everythingChosenBeforeItHasCardsIsKeptWithTheFirstOfThem() {
+        keep("comedy");
+        start();
+        memory.aside(SLOT, ALL, "comedy", false, false);
+        assertFalse(memory.confirmed(SLOT, ALL, false));
+        assertTrue(memory.isAside(SLOT));
+        assertEquals("comedy", start().open(SLOT));
+        // It has none either: what was kept is in its place again.
+        memory.aside(SLOT, ALL, "comedy", false, false);
+        memory.confirmed(SLOT, ALL, false);
+        memory.back(SLOT);
+        assertEquals("comedy", memory.open(SLOT));
+        memory.aside(SLOT, ALL, "comedy", false, false);
+        memory.confirmed(SLOT, ALL, false);
+        memory.sorted(SLOT, "all newest");
+        assertEquals("all newest", memory.open(SLOT));
+        assertEquals(Shown.SAVED, memory.shown(SLOT, "all newest"));
+        assertEquals("all newest", start().open(SLOT));
     }
 
     @Test public void anotherOrderOfEverythingDoesNotForgetTheChoice() {
         keep("comedy");
-        assertFalse(memory.sorted(SLOT, "comedy newest"));
         emptyStart(false);
-        assertTrue(memory.sorted(SLOT, "all newest"));
+        memory.sorted(SLOT, "all newest");
+        assertTrue(memory.isAside(SLOT));
         assertEquals("all newest", memory.open(SLOT));
         assertEquals(Shown.NOTHING_NEW, memory.shown(SLOT, "all newest"));
         assertEquals("comedy", start().open(SLOT));
     }
 
+    @Test public void anotherOrderOfWhatIsOnTrialLeavesItOnTrialAndIsKeptWithItsCards() {
+        keep("comedy");
+        start();
+        memory.sorted(SLOT, "comedy newest");
+        assertTrue(memory.onTrial(SLOT, true));
+        assertEquals("comedy newest", memory.open(SLOT));
+        assertNull(memory.pick(SLOT));
+        assertEquals(Shown.SAVED, memory.shown(SLOT, "comedy newest"));
+        assertFalse(memory.onTrial(SLOT, true));
+        assertEquals("comedy newest", start().open(SLOT));
+        // Without cards everything stands in for it as before, and the order it had is the one that stays kept.
+        memory.sorted(SLOT, "comedy best");
+        memory.loaded(2);
+        assertTrue(memory.onTrial(SLOT, true));
+        assertEquals("comedy best", memory.open(SLOT));
+        memory.aside(SLOT, "all best", "comedy", true, false);
+        assertEquals("all best", memory.open(SLOT));
+        assertEquals(Shown.ASIDE, memory.shown(SLOT, "all best"));
+        assertEquals("comedy newest", start().open(SLOT));
+    }
+
+    @Test public void anotherOrderOfAPickLeavesItThePickThatWasMade() {
+        keep("comedy");
+        memory.picked(SLOT, "western 1960", "1960");
+        memory.sorted(SLOT, "western 1960 newest");
+        assertEquals("western 1960 newest", memory.open(SLOT));
+        assertEquals("1960", memory.pick(SLOT));
+        memory.unpicked(SLOT);
+        assertEquals("comedy", memory.open(SLOT));
+    }
+
     @Test public void aPickUnderEverythingIsAPickLikeAnyOther() {
         keep("comedy");
         emptyStart(false);
-        memory.picked(SLOT, "war");
+        memory.picked(SLOT, "war", "war");
         assertFalse(memory.isAside(SLOT));
-        assertFalse(memory.confirmed(SLOT, "war"));
+        assertFalse(memory.confirmed(SLOT, "war", true));
         assertEquals("war", memory.open(SLOT));
-        memory.unpicked(SLOT, ALL);
+        memory.unpicked(SLOT);
         assertTrue(memory.isAside(SLOT));
         assertEquals(ALL, memory.open(SLOT));
         keep("war");
@@ -137,7 +217,7 @@ public class FilterMemoryTest {
     @Test public void aConfigurationWithoutAChoiceTakesTheLastOneOfAnother() {
         keep("comedy");
         assertEquals("comedy", memory.open(OTHER));
-        memory.picked(OTHER, "war");
+        memory.picked(OTHER, "war", "war");
         memory.shown(OTHER, "war");
         start();
         assertEquals("comedy", memory.open(SLOT));
@@ -146,13 +226,77 @@ public class FilterMemoryTest {
         assertEquals("", memory.open(FilterMemory.slot("tab_5", "a")));
     }
 
+    @Test public void missesCountForTheChoiceTheyWereCountedFor() {
+        keep("comedy");
+        for (int i = 0; i < 2; i++) {
+            start();
+            memory.aside(OTHER, ALL, "comedy", true, false);
+            assertEquals(Shown.ASIDE, memory.shown(OTHER, ALL));
+        }
+        assertEquals(2, memory.misses(OTHER));
+        // The other configuration takes over what was picked last, and that is another choice now.
+        keep("action");
+        start();
+        assertEquals("action", memory.open(OTHER));
+        assertEquals(0, memory.misses(OTHER));
+        memory.aside(OTHER, ALL, "action", true, false);
+        assertEquals(Shown.ASIDE, memory.shown(OTHER, ALL));
+        assertEquals(1, memory.misses(OTHER));
+        assertEquals("action", start().open(OTHER));
+        // Its cards end that count, whichever choice it was for.
+        assertEquals(Shown.USED, memory.shown(OTHER, "action"));
+        keep("comedy");
+        assertEquals(0, memory.misses(OTHER));
+    }
+
+    @Test public void aCountWithoutItsChoiceIsNone() {
+        keep("comedy");
+        for (String saved : new String[]{"2", "0", "", "two 1", "x " + Integer.toHexString("comedy".hashCode())}) {
+            disk.put(SLOT + "_misses", saved);
+            assertEquals(saved, 0, memory.misses(SLOT));
+        }
+        assertEquals(Shown.ASIDE, emptyStart(true));
+        assertEquals(1, memory.misses(SLOT));
+    }
+
+    @Test public void theNamesOfWhatGaveWayAreThoseOfItsOwnTab() {
+        String series = FilterMemory.slot("tab_5", "a");
+        keep("comedy");
+        start();
+        memory.aside(SLOT, ALL, "喜剧", false, false);
+        memory.aside(series, ALL, "电视剧 · 韩国", false, false);
+        assertEquals(Shown.ASIDE, memory.shown(SLOT, ALL));
+        assertEquals("上次选的「喜剧」暂时没有内容，先显示全部", memory.notice(SLOT, Shown.ASIDE));
+        assertEquals("上次选的「电视剧 · 韩国」暂时没有内容，先显示全部", memory.notice(series, Shown.ASIDE));
+    }
+
+    @Test public void aChoiceWithoutNamesIsSpokenOfWithoutThem() {
+        memory.aside(SLOT, ALL, "", false, false);
+        assertEquals("上次选的筛选暂时没有内容，先显示全部", memory.notice(SLOT, Shown.ASIDE));
+        assertEquals("上次选的筛选一直没有内容，已改回全部", memory.notice(SLOT, Shown.DROPPED));
+        keep("comedy");
+        emptyStart(true); emptyStart(true);
+        assertEquals(Shown.DROPPED, emptyStart(true));
+        assertEquals("上次选的「comedy」一直没有内容，已改回全部", memory.notice(SLOT, Shown.DROPPED));
+    }
+
+    @Test public void aPickThatIsGoneIsNoMissOfWhatWasKept() {
+        keep("comedy");
+        start();
+        memory.picked(SLOT, "war", "war");
+        memory.aside(SLOT, ALL, "war", true, false);
+        assertEquals(Shown.ASIDE, memory.shown(SLOT, ALL));
+        assertEquals(0, memory.misses(SLOT));
+        assertEquals("comedy", start().open(SLOT));
+    }
+
     @Test public void aNewLoadTriesTheKeptChoiceAgainButLeavesAPick() {
         keep("comedy");
         emptyStart(false);
         memory.loaded(5);
         assertTrue(memory.onTrial(SLOT, true));
         assertEquals("comedy", memory.open(SLOT));
-        memory.picked(SLOT, "war");
+        memory.picked(SLOT, "war", "war");
         memory.loaded(5);
         memory.loaded(6);
         assertEquals("war", memory.open(SLOT));

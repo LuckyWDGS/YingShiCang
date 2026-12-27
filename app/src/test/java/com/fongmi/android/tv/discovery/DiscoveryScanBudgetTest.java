@@ -37,6 +37,19 @@ public class DiscoveryScanBudgetTest {
         assertFalse(budget.paused());
     }
 
+    @Test public void theLookingEndsWithThePagesOrAPauseButNotBeforeARetry() {
+        DiscoveryScanBudget budget = new DiscoveryScanBudget();
+        budget.accept(0, 0, true);
+        // Others have more pages, whatever became of the one source that failed.
+        assertFalse(budget.over(true, false));
+        assertFalse(budget.over(true, true));
+        assertFalse(budget.over(false, true));
+        assertTrue(budget.over(false, false));
+        budget.accept(0, 0, true); budget.accept(0, 0, true);
+        assertFalse(budget.over(true, true));
+        assertTrue(budget.over(true, false));
+    }
+
     @Test public void exhaustedCatalogDoesNotOfferContinuation() {
         DiscoveryScanBudget budget = new DiscoveryScanBudget();
         for (int i = 0; i < 3; i++) budget.accept(0, 0, true);

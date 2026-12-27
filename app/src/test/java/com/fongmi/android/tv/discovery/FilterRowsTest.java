@@ -72,9 +72,9 @@ public class FilterRowsTest {
         good.select("tv_form", "悬疑");
         now.select(FilterRows.TYPE, "综艺");
         assertEquals("show_form", FilterRows.formOf(now.value(FilterRows.TYPE)));
-        now.set(good);
+        now.restore(good.serialize());
         assertEquals("tv_form", FilterRows.formOf(now.value(FilterRows.TYPE)));
-        now.set(new DiscoveryCatalog.State(5));
+        now.restore(new DiscoveryCatalog.State(5).serialize());
         assertNull(FilterRows.formOf(now.value(FilterRows.TYPE)));
     }
 
