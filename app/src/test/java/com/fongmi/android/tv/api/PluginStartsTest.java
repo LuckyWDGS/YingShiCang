@@ -13,6 +13,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -209,12 +210,35 @@ public class PluginStartsTest {
         Semaphore permits = new Semaphore(1, true);
         PluginStarts starts = new PluginStarts(workers, timer, permits, 1, 500);
         CountDownLatch interrupted = new CountDownLatch(1);
-        outOfTime(starts, "a", () -> {
+        outOfTime(starts, "a", 300, () -> {
             try { Thread.sleep(60_000); } catch (InterruptedException cut) { interrupted.countDown(); throw cut; }
             return "";
         });
         assertTrue(interrupted.await(2, TimeUnit.SECONDS));
         assertAllBack(1, permits);
+    }
+
+    /** The limit of the start before it on that thread came late, and it was cut short while it waited for its turn. */
+    @Test
+    public void oneCutShortInTheQueueIsStartedWhenAskedForAgain() throws Exception {
+        Semaphore permits = new Semaphore(1, true);
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        ExecutorService single = Executors.newSingleThreadExecutor(task -> { worker.set(new Thread(task)); return worker.get(); });
+        try {
+            PluginStarts starts = new PluginStarts(single, timer, permits, 1, 10_000);
+            permits.acquire();
+            Future<String> search = searches.submit(() -> starts.start("a", 10_000, () -> "a"));
+            for (int i = 0; i < 100 && !permits.hasQueuedThreads(); i++) Thread.sleep(20);
+            assertTrue(permits.hasQueuedThreads());
+            worker.get().interrupt();
+            try {
+                search.get(2, TimeUnit.SECONDS);
+                fail("it was cut short");
+            } catch (java.util.concurrent.ExecutionException expected) { }
+            permits.release();
+            assertEquals("a", starts.start("a", 2_000, () -> "a"));
+            assertAllBack(1, permits);
+        } finally { single.shutdownNow(); }
     }
 
     @Test

@@ -75,7 +75,9 @@ final class PluginStarts {
     @SuppressWarnings("unchecked")
     private synchronized <T> Start<T> ask(Object plugin, Callable<T> start) {
         Start<T> asked = (Start<T>) starts.get(plugin);
-        if (asked == null) {
+        // Over and still here: it was cut short in the queue without having been left (the limit of the start before it on
+        // that thread came late). Kept, it would answer for its plugin until the next load of the configuration.
+        if (asked == null || asked.running.isDone()) {
             Start<T> fresh = new Start<>();
             fresh.running = workers.submit(() -> run(plugin, fresh, start));
             starts.put(plugin, fresh);
