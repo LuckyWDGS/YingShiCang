@@ -214,19 +214,23 @@ public final class SearchResultRanker {
         return 3;
     }
 
-    static String normalizeTitle(String value) {
-        if (value == null || value.isEmpty()) return "";
-        String source;
+    /** One spelling for comparing: simplified characters, full-width forms as plain ones; punctuation and case stay. */
+    static String simplified(String value) {
         try {
             // Matching is locale-independent; unlike the network query helper,
             // this must also normalize traditional titles on a simplified-
             // Chinese device (where Trans.t2s() intentionally passes through).
             // The existing conversion table maps 餘 to 馀; both written forms
             // must identify the same title as the commonly used simplified 余.
-            source = Trans.t2s(false, Normalizer.normalize(value, Normalizer.Form.NFKC)).replace('馀', '余');
+            return Trans.t2s(false, Normalizer.normalize(value, Normalizer.Form.NFKC)).replace('馀', '余');
         } catch (RuntimeException ignored) {
-            source = value;
+            return value;
         }
+    }
+
+    static String normalizeTitle(String value) {
+        if (value == null || value.isEmpty()) return "";
+        String source = simplified(value);
         Matcher seasons = SEASON.matcher(source);
         StringBuffer normalized = new StringBuffer();
         while (seasons.find()) {
@@ -247,7 +251,7 @@ public final class SearchResultRanker {
         return match.find() ? match.group() : "";
     }
 
-    private static int seasonNumber(String value) {
+    static int seasonNumber(String value) {
         if (value.matches("[0-9]+")) {
             try { return Integer.parseInt(value); }
             catch (NumberFormatException ignored) { return -1; }

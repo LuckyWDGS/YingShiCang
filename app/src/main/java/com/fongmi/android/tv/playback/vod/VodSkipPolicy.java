@@ -4,6 +4,8 @@ package com.fongmi.android.tv.playback.vod;
 public final class VodSkipPolicy {
 
     private static final long MIN_PLAYABLE_GAP_MS = 1_000;
+    // This near its end an episode has been watched: players stop a little short of the length they gave.
+    private static final long WATCHED_GAP_MS = 5_000;
 
     private VodSkipPolicy() {
     }
@@ -42,5 +44,10 @@ public final class VodSkipPolicy {
         if (durationMs <= 0 || positionMs < 0) return false;
         Window window = normalize(openingMs, endingMs, durationMs);
         return window.endingMs() > 0 && positionMs >= durationMs - window.endingMs();
+    }
+
+    /** Whether nothing of an episode is left to watch but its ending. */
+    public static boolean isOver(long positionMs, long durationMs, long endingMs) {
+        return durationMs > 0 && positionMs > 0 && positionMs >= durationMs - Math.max(0, endingMs) - Math.min(WATCHED_GAP_MS, durationMs / 10);
     }
 }

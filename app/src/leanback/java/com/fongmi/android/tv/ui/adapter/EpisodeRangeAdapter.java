@@ -13,7 +13,7 @@ import com.fongmi.android.tv.databinding.AdapterEpisodeRangeBinding;
 import java.util.ArrayList;
 import java.util.List;
 
-/** The row of ranges above the episode grid of a long line: 1-30, 31-60 … */
+/** The row of ranges above the episode grid of a long line: 1-30, 31-60 … The row of seasons is drawn by it too. */
 public class EpisodeRangeAdapter extends RecyclerView.Adapter<EpisodeRangeAdapter.ViewHolder> {
 
     // A state change rebinds the same view, so the range keeps the remote's focus.

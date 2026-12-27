@@ -287,6 +287,17 @@
         android:orientation="vertical"
         android:paddingBottom="12dp">
 
+        <!-- The seasons of a 短剧漫剧 (第1季, 第2季 …), chips as the ranges have; gone when there is no other. -->
+        <androidx.leanback.widget.HorizontalGridView
+            android:id="@+id/season"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginBottom="6dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:visibility="gone"
+            tools:visibility="visible" />
+
         <androidx.appcompat.widget.LinearLayoutCompat
             android:id="@+id/flagSection"
             android:layout_width="match_parent"

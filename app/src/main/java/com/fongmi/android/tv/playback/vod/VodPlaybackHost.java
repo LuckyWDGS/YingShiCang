@@ -146,4 +146,25 @@ public interface VodPlaybackHost {
     void showNoPrev(boolean reversed);
 
     void finishVod();
+
+    /** Whether the source of this title lists every season as a title of its own, and the page links them (短剧漫剧 on the TV). */
+    default boolean linksSeasons() {
+        return false;
+    }
+
+    /** The numbers of the title's seasons and the place of the open one; empty when there is no other. */
+    default void renderSeasons(List<Integer> numbers, int open) {
+    }
+
+    /** Opens another season in place of this one, as a title of its own; in full screen it goes on there. */
+    default void openSeason(String id, String name, String pic) {
+    }
+
+    /** The next season follows. */
+    default void showNextSeason(int from, int to) {
+    }
+
+    /** The season is over or 下集 was pressed on its last episode, and the source is asked for the next one. */
+    default void awaitSeason(boolean waiting) {
+    }
 }

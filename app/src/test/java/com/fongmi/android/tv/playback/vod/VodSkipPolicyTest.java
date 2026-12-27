@@ -32,4 +32,15 @@ public class VodSkipPolicyTest {
         assertEquals(21_000, VodSkipPolicy.startPosition(21_000, -1, -2, 0));
         assertFalse(VodSkipPolicy.shouldAdvance(21_000, 0, 0, 0));
     }
+
+    @Test
+    public void anEpisodeIsOverWhenOnlyItsEndingIsLeft() {
+        assertTrue(VodSkipPolicy.isOver(180_000, 180_000, 0));
+        assertTrue(VodSkipPolicy.isOver(176_000, 180_000, -1));
+        assertFalse(VodSkipPolicy.isOver(170_000, 180_000, 0));
+        assertTrue(VodSkipPolicy.isOver(170_000, 180_000, 10_000));
+        assertFalse("a clip of twenty seconds is not over after fifteen", VodSkipPolicy.isOver(15_000, 20_000, 0));
+        assertFalse(VodSkipPolicy.isOver(Long.MIN_VALUE + 1, 180_000, 0));
+        assertFalse(VodSkipPolicy.isOver(180_000, Long.MIN_VALUE + 1, 0));
+    }
 }
