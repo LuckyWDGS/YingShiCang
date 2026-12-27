@@ -90,6 +90,15 @@ public final class JarArtifact {
         }
     }
 
+    /** The SHA-256 written down when this copy was last verified, whatever its age; null when it never was. The file is not read. */
+    public static String verifiedHash(File target) {
+        try {
+            return Files.readString(new File(target + ".verified").toPath()).split("\n", 3)[1];
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
     private static void validate(File file, String md5) throws IOException {
         boolean dex;
         try (var input = Files.newInputStream(file.toPath())) {

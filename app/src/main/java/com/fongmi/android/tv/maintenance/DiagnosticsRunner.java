@@ -122,22 +122,28 @@ public final class DiagnosticsRunner {
         start(job, abort, () -> sampled(sample.call()));
     }
 
-    public void upload(Context context) {
+    /** @param address what the user said about the configuration's address; the page asks each time (UploadQuestion) */
+    public void upload(Context context, AddressChoice address) {
         List<LogUploader.Receiver> receivers = LogUploader.receivers();
         if (receivers.isEmpty()) {
             put(Job.UPLOAD, new State(Step.FAILED, "上传失败", "此版本未内置日志服务地址，无法上传。"));
             return;
         }
         Context app = context.getApplicationContext();
-        upload(uploader -> uploader.upload(DiagnosticLog.store(), receivers, DeviceReport.encode(app), DeviceId.get(app), "manual"));
+        if (!address.kept().isEmpty()) DiagnosticLog.write(app, "config_address_kept", "why=" + address.kept());
+        upload(address, uploader -> uploader.upload(DiagnosticLog.store(), receivers, DeviceReport.encode(app), DeviceId.get(app), "manual", address));
     }
 
     void upload(Sender sender) {
+        upload(AddressChoice.NONE, sender);
+    }
+
+    void upload(AddressChoice address, Sender sender) {
         // The log is on its way: another press changes nothing (user 2026-12-23: a second tap broke the first upload off).
         if (running == Job.UPLOAD) return;
         waiting.clear();
         LogUploader uploader = new LogUploader();
-        start(Job.UPLOAD, uploader::cancel, () -> uploaded(sender.send(uploader)));
+        start(Job.UPLOAD, uploader::cancel, () -> uploaded(sender.send(uploader), address.note()));
         lastUpload = operation;
     }
 
@@ -207,11 +213,13 @@ public final class DiagnosticsRunner {
         return new State(Step.DONE, speed, String.format(Locale.ROOT, "%s：%s（%.2f MB/s）\n读取 %.2f MB，用时 %d ms，响应 %d ms\n仅短时吞吐样本，解码与长期稳定性未验证", data.kind(), speed, data.mbps() / 8, data.bytes() / 1_000_000.0, data.elapsedMs(), data.firstResponseMs()));
     }
 
-    private static State uploaded(LogUploader.Sent sent) {
+    /** note: what became of the configuration's address, "" when there is nothing to tell. */
+    private static State uploaded(LogUploader.Sent sent, String note) {
         if (sent.nothing()) return new State(Step.NOTHING, "没有新日志", "没有新的日志要上传。");
+        String more = note.isEmpty() ? "" : "\n" + note;
         return new State(Step.DONE, "已上传", sent.cleared()
-                ? "已上传，本机这批日志已清理。\n反馈问题时，把下面的设备 ID 告诉我们，就能找到这份日志。"
-                : "已上传。本机这批日志没删掉，下次上传会再传一遍，不影响使用。", sent.reportId());
+                ? "已上传，本机这批日志已清理。" + more + "\n反馈问题时，把下面的设备 ID 告诉我们，就能找到这份日志。"
+                : "已上传。本机这批日志没删掉，下次上传会再传一遍，不影响使用。" + more, sent.reportId());
     }
 
     private static State failed(Job job, Throwable error) {

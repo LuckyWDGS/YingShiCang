@@ -27,6 +27,15 @@ public class JarArtifactTest {
     private JarArtifact.Fetcher offline(){return f->{Files.writeString(f.toPath(),"partial");throw new IOException("connection closed");};}
     private void seed(File target)throws Exception{JarArtifact.load(target,"identity","",100,this::jar,f->{});}
 
+    /** For an upload's facts: which package was loaded, without reading it again and however long ago it was verified. */
+    @Test public void theHashWrittenAtTheVerificationIsKeptWithTheCopy()throws Exception{
+        File target=target();
+        assertNull(JarArtifact.verifiedHash(target));
+        seed(target);
+        assertEquals(JarArtifact.hash(target,"SHA-256"),JarArtifact.verifiedHash(target));
+        Files.writeString(new File(target+".verified").toPath(),"broken");
+        assertNull(JarArtifact.verifiedHash(target));
+    }
     @Test public void aStartFromTheSavedConfigurationLoadsTheVerifiedCopyWithoutFetching()throws Exception{
         File target=target();
         assertNull("nothing downloaded yet",JarArtifact.cachedHash(target,"identity",100));
