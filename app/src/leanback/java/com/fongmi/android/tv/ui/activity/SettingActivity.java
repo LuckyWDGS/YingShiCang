@@ -909,7 +909,8 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     private void load(Config config) {
         switch (config.getType()) {
             case 0:
-                VodConfig.load(config, getCallback());
+                // An address typed wrong leaves the configuration in use as it was.
+                com.fongmi.android.tv.source.SourceManager.activate(config, getCallback());
                 break;
             case 1:
                 LiveConfig.load(config, getLiveCallback(config, LiveConfig.get().getConfig()));
