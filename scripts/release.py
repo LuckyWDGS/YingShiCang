@@ -197,6 +197,12 @@ def missing_addresses(apk, addresses):
             if not address or not any(address.encode("ascii", "ignore") in dex for dex in code)]
 
 
+def has_signal_library(apk, abi):
+    """The library the crash lines ask for a signal's handler (scripts/build_signals.py): without it they say kernel=? only."""
+    with zipfile.ZipFile(apk) as archive:
+        return f"lib/{abi}/libyscsignals.so" in archive.namelist()
+
+
 def release_names(version):
     return {abi: f"YingShiCang-{version}-tv-{abi}.apk" for abi in ABIS}
 
@@ -307,6 +313,8 @@ def build(arguments):
                                           "R2 日志接收地址": values["log_r2_url"]})
         if missing:
             problems.append(f"{apk.name} 里没有{'、'.join(missing)}")
+        if not has_signal_library(apk, abi):
+            problems.append(f"{apk.name} 里没有 libyscsignals.so（崩溃日志靠它说明信号由谁处理）")
     mapping = ROOT / MAPPING
     if not mapping.is_file():
         problems.append("没有 mapping.txt（还原崩溃堆栈要用）")

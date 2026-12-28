@@ -171,6 +171,8 @@ public class App extends Application implements Application.ActivityLifecycleCal
     @Override
     public void onActivityStopped(@NonNull Activity activity) {
         // No screen left in front: whatever ends the process now is not a start-up crash.
-        if (--started <= 0) StartupGuard.background();
+        if (--started > 0) return;
+        StartupGuard.background();
+        com.fongmi.android.tv.diagnostics.CrashTrail.away();
     }
 }

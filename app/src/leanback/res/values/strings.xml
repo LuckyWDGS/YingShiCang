@@ -21,5 +21,8 @@
     <string name="push_clip">Push clipboard content</string>
     <string name="push_info">Scan QR Code or enter the URL in browser\n<xliff:g name="name">%s</xliff:g></string>
     <string name="push_no_browser">This device has no browser: scan the code with a phone</string>
+    <string name="search_stopped">Search stopped</string>
+    <string name="search_stopped_after_crash">The app ended unexpectedly, so “%1$s” was not searched again by itself.</string>
+    <string name="search_again">Search again</string>
 
 </resources>

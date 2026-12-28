@@ -25,6 +25,10 @@ cores=8 ./buildall.sh --arch arm64 mpv
 MPV_ANDROID_NATIVE_ONLY=1 cores=8 ./buildall.sh -n
 ```
 
+`signals/signals.c` is not part of that: `python scripts/build_signals.py` compiles it on Windows or Linux with the
+NDK the lock names, straight into `app/src/main/jniLibs` (two files of 2 to 3 KB, kept in Git; `--check` compares
+them with a new build, as `scripts/check.py` does where that NDK is installed).
+
 Prepare Media3 from its verified archive and overlay, then import both ABIs. On this project's machine the
 Media3 tree lives in WSL beside the producer (`bash scripts/media3/wsl-setup.sh <producer>` prepares
 `~/ysc/media3/tree` with its own JDK and the producer's SDK and NDK, and prints the `--readelf` path):

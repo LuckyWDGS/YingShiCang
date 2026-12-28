@@ -49,4 +49,22 @@ public class PluginDeathsTest {
         assertFalse(PluginDeaths.ended(true, 100_000, 100_001 + PluginDeaths.SAME_DEATH_MS));
         assertFalse(PluginDeaths.ended(true, -1, 100_000));
     }
+
+    /** For a results page Android brings back: does it search again by itself (RestoredSearch). */
+    @Test
+    public void theLastProcessCrashedInJavaOrInNativeCode() {
+        String front = "at=100000 screen=VideoActivity calls=0 mem=none", away = front + " away=90000";
+        for (String trail : new String[]{front, away}) {
+            assertTrue(PluginDeaths.crashed(2, 11, 100_100, trail));
+            assertTrue(PluginDeaths.crashed(5, 6, 100_100, trail));
+            assertTrue(PluginDeaths.crashed(4, 0, 100_100, trail));
+            // Ended for want of memory, by SIGKILL, by the user, as not responding, or by an update.
+            for (int reason : new int[]{3, 6, 10, 11, 13, 16}) assertFalse(PluginDeaths.crashed(reason, 0, 100_100, trail));
+            assertFalse(PluginDeaths.crashed(2, 9, 100_100, trail));
+        }
+        // The record is an earlier process's: this one's is missing, and the page in front decides.
+        assertTrue(PluginDeaths.crashed(3, 0, 50_000, front));
+        assertFalse(PluginDeaths.crashed(2, 11, 50_000, away));
+        assertTrue(PluginDeaths.crashed(2, 11, 50_000, ""));
+    }
 }

@@ -21,5 +21,8 @@
     <string name="push_clip">推送剪贴板内容</string>
     <string name="push_info">使用手机扫描二维码，或于浏览器访问地址\n<xliff:g name="name">%s</xliff:g></string>
     <string name="push_no_browser">本机没有浏览器，请用手机扫描二维码</string>
+    <string name="search_stopped">搜索已停止</string>
+    <string name="search_stopped_after_crash">应用刚才意外退出，没有自动重新搜索“%1$s”。</string>
+    <string name="search_again">重新搜索</string>
 
 </resources>
