@@ -940,6 +940,89 @@ public class SameNameFlowTest {
         assertEquals("ai93=40", settledCards());
     }
 
+    /** m has the card of the first one's episode 45. Tried for the second one and never played, it keeps it. */
+    @Test
+    public void aSourceTriedAndNeverPlayedKeepsItsCard() throws Exception {
+        open("ai", ONE);
+        watch(40, 60_000);
+        goesOnWith("m", "1");
+        watch(45, 50_000);
+        leave();
+        page("ai", TWO);
+        hasNothing();
+        found(title("m", "1", 0), title("n", "1", 0));
+        assertEquals("m", key);
+        opens();
+        fails();
+        assertEquals("n", key);
+        opens();
+        play();
+        watch(2, 1_000);
+        leave();
+        assertEquals("ai81=40 m1=45 n1=2", cards());
+    }
+
+    /** Any title: picked with fewer episodes than the one in hand, and left again before it played. */
+    @Test
+    public void soDoesOneWithFewerEpisodesOnTheWayThereAndBack() throws Exception {
+        duration = 25 * 60_000;
+        open("m", "1");
+        play();
+        watch(3, 9_000);
+        leave();
+        duration = 45 * 60_000;
+        open("n", "1");
+        watch(30, 60_000);
+        pick("m", "1");
+        controller.onDetailResult(new VodDetailResult(key, id, Result.vod(title(key, id, 10))));
+        goesOnWith("n", "1");
+        watch(31, 1_000);
+        leave();
+        assertEquals("m1=3 n1=31", cards());
+    }
+
+    /** Two sources of 短剧漫剧: what the second has of the name is the first one's title. The other one, picked by hand, leaves it alone. */
+    @Test
+    public void theOtherOneDoesNotTakeTheSecondSourcesPlace() throws Exception {
+        sites(new ArrayList<>(List.of(site("ai", "csp_AiDj"), site("aj", "csp_AiDjGuard"), site("m", "csp_M"))));
+        open("aj", "5");
+        play();
+        watch(38, 60_000);
+        leave();
+        open("ai", ONE);
+        assertEquals("38/60000", at());
+        pick("ai", TWO);
+        opens();
+        watch(14, 3_000);
+        fails();
+        found(title("aj", "5", 0), title("m", "1", 0));
+        assertEquals("m", key);
+        opens();
+        play();
+        watch(15, 1_000);
+        leave();
+        assertTrue(cards(), cards().contains("aj5=38"));
+    }
+
+    /** m's card can be of either, and the second source has not been to the history yet: not that one by itself. */
+    @Test
+    public void ofTwoNoneIsGuessedWithoutARowEither() throws Exception {
+        sites(new ArrayList<>(List.of(site("ai", "csp_AiDj"), site("aj", "csp_AiDjGuard"), site("m", "csp_M"), site("n", "csp_N"))));
+        open("ai", ONE);
+        watch(40, 60_000);
+        leave();
+        open("ai", TWO);
+        watch(7, 30_000);
+        goesOnWith("m", "1");
+        watch(8, 5_000);
+        leave();
+        open("m", "1");
+        play();
+        fails();
+        found(title("aj", "5", 0), title("n", "1", 0));
+        assertEquals("n", key);
+    }
+
     /** A configuration being loaded anew, or another one in its place: nobody can tell which source is which. */
     @Test
     public void withoutTheSourcesAtHandNothingOfThatNameIsDeleted() throws Exception {

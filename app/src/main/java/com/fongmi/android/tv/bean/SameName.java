@@ -3,9 +3,10 @@ package com.fongmi.android.tv.bean;
 import com.fongmi.android.tv.db.AppDatabase;
 
 import java.util.HashMap;
-import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
@@ -35,25 +36,23 @@ public final class SameName {
     }
 
     /**
-     * The 短剧 a history is of: itself, and those of its name, one for each such source. For a source that has two of them a
-     * key without an id stands: it is one of these, and not known which. So for every source, when the history is of another
-     * kind: it can be of either, and what a second source of 短剧漫剧 has of the name can be of the other.
+     * The 短剧 a history is of: itself, and those of its name, one for each such source. Where two have the name, what
+     * another such source has of it can be of either: a key without an id stands for that source, and an empty one for all
+     * of them when the history itself is another source's.
      */
     public static List<String> dramasOf(String key, List<String> rows, Predicate<String> drama) {
-        Map<String, String> ids = new LinkedHashMap<>();
-        boolean itself = drama.test(site(key)), unknown = !itself && isShared(key, rows, drama);
-        if (itself) ids.put(site(key), key);
-        for (String row : rows) {
-            String either = site(row) + AppDatabase.SYMBOL;
-            if (drama.test(site(row)) && !site(row).equals(site(key))) ids.merge(site(row), unknown ? either : row, (held, other) -> held.equals(other) ? held : either);
-        }
-        return List.copyOf(ids.values());
+        boolean itself = drama.test(site(key)), shared = isShared(key, rows, drama);
+        if (shared && !itself) return List.of("");
+        Set<String> ids = new LinkedHashSet<>();
+        if (itself) ids.add(key);
+        for (String row : rows) if (drama.test(site(row)) && !site(row).equals(site(key))) ids.add(shared ? site(row) + AppDatabase.SYMBOL : row);
+        return List.copyOf(ids);
     }
 
     /** Whether what is watched as these 短剧 goes on under that key: anywhere but under another id of one of their sources. */
     public static boolean goesOn(List<String> watched, String key, Predicate<String> drama) {
         if (watched.contains(key) || !drama.test(site(key))) return true;
-        return watched.stream().noneMatch(item -> site(item).equals(site(key)));
+        return watched.stream().noneMatch(item -> item.isEmpty() || site(item).equals(site(key)));
     }
 
     /** What is watched, now also as the 短剧 of that key. */

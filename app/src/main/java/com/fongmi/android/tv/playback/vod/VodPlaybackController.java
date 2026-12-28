@@ -1629,8 +1629,9 @@ public class VodPlaybackController {
         if (flag.getEpisodes().size() > 1 && episode.getScore(history.getVodRemarks(), Util.getNumber(history.getVodRemarks())) == 0) {
             history.setPosition(C.TIME_UNSET);
             history.setDuration(C.TIME_UNSET);
-            // Nor with the row it was brought from: it can be a remake with fewer episodes, picked by hand.
-            history.arrived();
+            // Nor with the row it was brought from: it can be a remake with fewer episodes, picked by hand. Still this
+            // source has not played, and its own older row is not where the next one goes on from.
+            if (history.isCarried()) history.carriedFrom("");
         }
         history.setVodRemarks(episode.getName());
         playSelected(episode);
