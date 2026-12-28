@@ -86,6 +86,21 @@ public class WaitLimitTest {
     }
 
     @Test
+    public void withheldRequestsFailWithoutLeaving() throws Exception {
+        try (Server server = new Server(0)) {
+            IOException told = assertThrows(IOException.class, () -> WaitLimit.withheld(() -> ask(server.url("http"))));
+            assertEquals("Request withheld", told.getMessage());
+            // Within a call that has a limit, as the plugin's calls have; the limit is back in force after it.
+            assertEquals("ok", WaitLimit.within(5000, () -> {
+                assertThrows(IOException.class, () -> WaitLimit.withheld(() -> ask(server.url("http"))));
+                return ask(server.url("http"));
+            }));
+            assertEquals(1, server.taken.get());
+            assertEquals("ok", ask(server.url("http")));
+        }
+    }
+
+    @Test
     public void theHandshakeIsNotWaitedForAnyLonger() throws Exception {
         try (Server server = new Server(9)) {
             long started = System.nanoTime();

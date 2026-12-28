@@ -33,7 +33,10 @@ public class Task {
 
     public static ListeningExecutorService searchExecutor() { return searchExecutor; }
     public static ListeningExecutorService searchExecutor(boolean crawler) { return crawler ? crawlerSearchExecutor : searchExecutor; }
-    public static void purgeSearchTasks() { searchWorkers.purge(); crawlerSearchWorkers.purge(); }
+    // A search the 短剧漫剧 plugin has begun is not broken off (UnbrokenSearch): one after the other, so that they do not add up.
+    private static final ThreadPoolExecutor dramaSearchWorker = stuckAware(1, 4, new LinkedBlockingQueue<>(), "search-drama");
+    public static java.util.concurrent.ExecutorService dramaSearchExecutor() { return dramaSearchWorker; }
+    public static void purgeSearchTasks() { searchWorkers.purge(); crawlerSearchWorkers.purge(); dramaSearchWorker.purge(); }
     private static final ListeningExecutorService serialExecutor = MoreExecutors.listeningDecorator(pool(1, "task-serial"));
     private static final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(BackgroundThreads.factory("task-scheduler"));
 

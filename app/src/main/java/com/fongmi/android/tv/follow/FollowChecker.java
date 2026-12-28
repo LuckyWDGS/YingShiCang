@@ -314,6 +314,8 @@ public final class FollowChecker {
                 break;
             } catch (Exception failure) {
                 if (current(token, revision)) seasons().unanswered(key, System.currentTimeMillis(), SeasonList.RETRY_MS);
+                // A search of 短剧漫剧 has its own end (UnbrokenSearch) and goes on: the next title would only wait behind it.
+                if (failure.getCause() instanceof TimeoutException) break;
             }
         }
         if (asked > 0) DiagnosticLog.write(App.get(), "follow_seasons", "titles=" + series.size() + " asked=" + asked + " answered=" + answered + " linked=" + linked + " new=" + out + " ms=" + (SystemClock.elapsedRealtime() - started));

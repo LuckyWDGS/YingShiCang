@@ -221,6 +221,8 @@ public final class AiDramaFilterCompatibility {
 
     /** Only genuine comic/ai types are provisional; the old generic topic declaration is unverified. */
     public static String nativeClasses(Spider spider, String raw) throws IOException {
+        // The Java build does not wait for whatever Python source is at work.
+        if (audited(spider) == null) return plain(raw);
         try {
             return PythonPluginCompatibility.withRuntimeGate(() -> nativeClassesInternal(spider, raw));
         } catch (IOException error) { throw error; }
