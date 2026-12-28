@@ -81,8 +81,9 @@ public class PlayerManager implements ParseCallback {
     private boolean danmakuEnabled;
     // The film has been started and not been stopped since.
     private boolean started;
-    // The error being reported came from the source's own local server (SourceRefusal).
+    // The error being reported came from the source's own local server (SourceRefusal), or a web page had its whole time and gave no address.
     private boolean sourceRefused;
+    private long parseStartedAt;
     // It was a server's refusal, taken at its first word (RefusedAddressPolicy).
     private boolean addressRefused;
     private final TrackSelectionState trackSelection = new TrackSelectionState();
@@ -157,6 +158,10 @@ public class PlayerManager implements ParseCallback {
 
     public int getPlaybackState() {
         return player.getPlaybackState();
+    }
+
+    public boolean getPlayWhenReady() {
+        return player.getPlayWhenReady();
     }
 
     public boolean isPlaying() {
@@ -466,7 +471,7 @@ public class PlayerManager implements ParseCallback {
         effects.previewAudioSetting(original);
     }
 
-    /** Whether the error just reported was the source's local server refusing; read once per error. */
+    /** Whether the error just reported is worth one more try only (sourceRefused); read once per error. */
     public boolean takeSourceRefused() {
         boolean value = sourceRefused;
         sourceRefused = false;
@@ -694,6 +699,8 @@ public class PlayerManager implements ParseCallback {
         if (preloadedSpec != null && spec != null
                 && MediaItemFactory.matchesPreload(preloadedSpec, spec.checkUa())) spec = preloadedSpec;
         preloadedSpec = null;
+        // Left over from a page that does not ask for them (live TV).
+        sourceRefused = addressRefused = false;
         if (this.spec != spec) softwareHevcFallbackSpec = null;
         this.spec = spec;
         fallbackSelection.onPlaybackStarted(spec);
@@ -819,6 +826,7 @@ public class PlayerManager implements ParseCallback {
 
     public void parse(String key, Result result, boolean useParse, MediaMetadata metadata, long startPositionMs, boolean refusalFinal) {
         stopParse();
+        parseStartedAt = android.os.SystemClock.elapsedRealtime();
         pendingStartPositionMs = startPositionMs;
         PlaySpec requested = PlaySpec.fromParse(result, key, metadata).setRefusalFinal(refusalFinal);
         // A parse request always owns a new PlaySpec.  Drop the previous
@@ -952,7 +960,10 @@ public class PlayerManager implements ParseCallback {
     public void onParseError() {
         App.removeCallbacks(runnable);
         pendingStartPositionMs = C.TIME_UNSET;
-        DiagnosticLog.write(App.get(), "playback_gave_up", "reason=parse");
+        long waited = android.os.SystemClock.elapsedRealtime() - parseStartedAt;
+        sourceRefused = waited >= Constant.TIMEOUT_PARSE_WEB;
+        addressRefused = false;
+        DiagnosticLog.write(App.get(), "playback_gave_up", "reason=parse ms=" + waited);
         observeResource(false);
         callback.onError(ResUtil.getString(R.string.error_play_parse));
     }

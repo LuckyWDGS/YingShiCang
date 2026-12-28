@@ -303,6 +303,38 @@ public class DiscoveryCatalogTest {
         assertFalse(state.clear());
     }
 
+    @Test public void anotherConfigurationTakesOverAllButShortDramas() {
+        DiscoveryCatalog.State state = new DiscoveryCatalog.State(5);
+        state.select("tv_form", DiscoveryCatalog.SHORT_DRAMA);
+        DiscoveryCatalog.State other = new DiscoveryCatalog.State(5);
+        other.restore(DiscoveryCatalog.withoutShortDrama(state.serialize()));
+        assertFalse(other.shortDrama());
+        assertEquals("电视剧", other.value("type"));
+        state.select("tv_form", "悬疑");
+        assertEquals(state.serialize(), DiscoveryCatalog.withoutShortDrama(state.serialize()));
+        assertEquals("what is not of 电视筛选 stays as it is", "{\"type\":\"ai\"}", DiscoveryCatalog.withoutShortDrama("{\"type\":\"ai\"}"));
+    }
+
+    @Test public void shortDramasAreAFormOfTelevisionAndKeptLikeAnyOther() {
+        DiscoveryCatalog.State state = new DiscoveryCatalog.State(5);
+        assertFalse(state.shortDrama());
+        assertTrue(state.select("tv_form", "短剧"));
+        assertTrue(state.shortDrama());
+        assertTrue(state.narrowed());
+        assertEquals("电视剧 · 短剧", state.labels());
+        DiscoveryCatalog.State next = new DiscoveryCatalog.State(5);
+        next.restore(state.serialize());
+        assertTrue(next.shortDrama());
+        assertEquals("电视剧", next.value("type"));
+        next.select("type", "综艺");
+        assertFalse(next.shortDrama());
+        assertTrue(state.clear());
+        assertFalse(state.shortDrama());
+        assertFalse(optionLabels(4, "genre").contains("短剧"));
+        assertFalse(optionLabels(5, "show_form").contains("短剧"));
+        assertEquals(List.of("不限", "短剧", "喜剧"), optionLabels(5, "tv_form").subList(0, 3));
+    }
+
     @Test public void goingBackTakesTheEarlierChoicesButNeverTheAdultScope() {
         DiscoveryCatalog.State good = new DiscoveryCatalog.State(5);
         good.select("tv_form", "古装"); good.select("region", "韩国"); good.select("content", "情色");

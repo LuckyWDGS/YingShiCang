@@ -521,6 +521,10 @@ public class JarLoader {
         }
     }
 
+    int started() {
+        return spiders.size();
+    }
+
     /** An already initialized spider, without loading or waiting; null otherwise. */
     public Spider cachedSpider(String key, String api, String ext, String jar) {
         String jaKey = Crypto.md5(jar);

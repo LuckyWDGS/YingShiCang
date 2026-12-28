@@ -52,6 +52,7 @@ public final class CloudLoginChooser {
     private static final long POLL_MS = 400;
     private static final long POLL_LIMIT_MS = 300_000;
     private static final int STYLED = R.id.cloud_login_chooser_styled;
+    private static final int OWN = R.id.app_own_window;
     private static final int POLLING = R.id.cloud_login_chooser_polling;
     private static final long WATCH_GRACE_MS = 20_000;
     private static final int WATCH_FRAMES = 120;
@@ -115,18 +116,23 @@ public final class CloudLoginChooser {
      * windows, system windows and the app's untouchable notices are not it. The app's own dialogs are the caller's to rule out.
      */
     public static boolean isSourceDialog(View root) {
-        if (!root.isAttachedToWindow() || !root.isShown()) return false;
+        if (!root.isAttachedToWindow() || !root.isShown() || root.getTag(OWN) != null) return false;
         if (!(root.getLayoutParams() instanceof WindowManager.LayoutParams params)) return false;
         return params.type != WindowManager.LayoutParams.TYPE_BASE_APPLICATION
                 && params.type < WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW
                 && (params.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0;
     }
 
+    /** A window of the app's own that a source's dialog could be taken for. */
+    public static void markOwn(View root) {
+        root.setTag(OWN, Boolean.TRUE);
+    }
+
     /** A new window: hide the plugin's chooser before its first draw, then show it restyled. */
     @RequiresApi(Build.VERSION_CODES.Q)
     private static void check(View root) {
         int frames = checked.getOrDefault(root, 0);
-        if (frames > WATCH_FRAMES || root.getTag(STYLED) != null) return;
+        if (frames > WATCH_FRAMES || root.getTag(STYLED) != null || root.getTag(OWN) != null) return;
         // The chooser is a dialog; a whole new activity window is never it and is costly to walk every frame.
         if (root.getLayoutParams() instanceof WindowManager.LayoutParams params && params.type == WindowManager.LayoutParams.TYPE_BASE_APPLICATION) return;
         checked.put(root, frames + 1);

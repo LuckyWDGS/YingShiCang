@@ -28,6 +28,11 @@ public final class FilterMemory {
         String get(String key);
 
         void put(String key, String value);
+
+        /** What of a choice a configuration without one of its own takes over. */
+        default String shared(String choice) {
+            return choice;
+        }
     }
 
     /** What the first cards of a round came to. */
@@ -206,7 +211,7 @@ public final class FilterMemory {
 
     private void keep(String slot, Run run, String choice) {
         store.put(slot, choice);
-        store.put(general(slot), choice);
+        store.put(general(slot), store.shared(choice));
         forgetMisses(slot);
         run.everything = run.chosen = run.pick = null;
         run.proven = true;

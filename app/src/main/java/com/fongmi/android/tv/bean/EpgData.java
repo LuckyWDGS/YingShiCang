@@ -85,6 +85,10 @@ public class EpgData {
         return getStartTime() > System.currentTimeMillis();
     }
 
+    public boolean isPast() {
+        return !isFuture() && !isInRange();
+    }
+
     public String format() {
         if (getTitle().isEmpty()) return "";
         if (getStart().isEmpty() && getEnd().isEmpty()) return getTitle();

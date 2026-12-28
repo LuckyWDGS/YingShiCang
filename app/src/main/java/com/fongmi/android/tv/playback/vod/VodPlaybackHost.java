@@ -80,6 +80,35 @@ public interface VodPlaybackHost {
         resetPlaybackForError(notice.text());
     }
 
+    /**
+     * The title, new here, was left at this place under another configuration: the user is asked whether to go on there, and
+     * the answer given to answerElsewhere. number: of the episode, 0 when it is only known by its name; a film has no name either.
+     */
+    default void askElsewhere(int number, String episode, long position) {
+    }
+
+    /** Whether this page can put that question. */
+    default boolean asksElsewhere() {
+        return false;
+    }
+
+    /** That question no longer stands. */
+    default void withdrawElsewhere() {
+    }
+
+    /** 播完本集停 is off again: another episode was picked. */
+    default void renderStopAfter() {
+    }
+
+    /** The episode is over and nothing follows, as was wanted (setStopAfter). */
+    default void onEpisodeStop() {
+    }
+
+    /** MPV forgets a seek that comes before its film is loaded. */
+    default boolean isPlayerReadyToSeek() {
+        return true;
+    }
+
     void replay(long position);
 
     void startPlayback(Result result, boolean useParse, long startPositionMs, MediaMetadata metadata);

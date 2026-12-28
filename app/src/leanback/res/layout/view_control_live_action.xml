@@ -27,6 +27,12 @@
             tools:text="首頁" />
 
         <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/previous"
+            style="@style/Control"
+            android:layout_marginEnd="8dp"
+            android:text="@string/live_previous" />
+
+        <com.google.android.material.textview.MaterialTextView
             android:id="@+id/action"
             style="@style/Control"
             android:layout_marginEnd="8dp"

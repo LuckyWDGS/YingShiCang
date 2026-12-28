@@ -20,6 +20,10 @@ public class VodPlaybackState {
 
     private final Set<SourceId> failedSources;
     private final Set<String> failedLines;
+    // Both of the title that is open, also on a page made anew (another font size).
+    final LeftPlaces places = new LeftPlaces();
+    // 播完本集停 (user 2026-12-28): the episode in hand is the last one for now.
+    boolean stopAfter;
     private final java.util.Map<String, com.fongmi.android.tv.cloudlogin.DriveLogins.LoginNeeded> loginNeeded = new java.util.LinkedHashMap<>();
     private final java.util.Map<String, com.fongmi.android.tv.cloudlogin.LoginWay> loginWays = new java.util.HashMap<>();
     private final List<Vod> sources;
@@ -87,6 +91,22 @@ public class VodPlaybackState {
         }
     }
 
+    /**
+     * The episode the user goes back to, goes on with (接着看) or begins anew (从头看), and from where, TIME_UNSET being its
+     * beginning. Until it plays this counts, whichever line or source it comes from, and not what a source says of its own
+     * (0 with every address). Here and not in the controller: a page made anew goes on with it.
+     */
+    record Goal(String episode, long position, long duration) {
+
+        Goal under(String name) {
+            return new Goal(name, position, duration);
+        }
+    }
+
+    Goal goal;
+    // Asked of the user and not answered yet.
+    Elsewhere.Place elsewhere;
+
     public VodPlaybackState() {
         this.failedSources = new HashSet<>();
         this.failedLines = new HashSet<>();
@@ -99,6 +119,10 @@ public class VodPlaybackState {
     }
 
     public void reset() {
+        places.clear();
+        goal = null;
+        elsewhere = null;
+        stopAfter = false;
         failedSources.clear();
         failedLines.clear();
         loginNeeded.clear();

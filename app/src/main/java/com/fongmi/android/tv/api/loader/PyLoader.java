@@ -38,6 +38,10 @@ public class PyLoader {
         this.recent = recent;
     }
 
+    int started() {
+        return spiders.size();
+    }
+
     /** An already initialized spider, without loading or waiting; null otherwise. */
     public Spider cachedSpider(String key, String api, String ext) {
         return spiders.get(key + "\0" + api + "\0" + ext);

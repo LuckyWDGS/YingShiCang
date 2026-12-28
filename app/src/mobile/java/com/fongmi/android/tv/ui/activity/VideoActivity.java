@@ -521,7 +521,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public boolean isLivePlayback() {
-        return service() != null && isOwner() && player().isLive();
+        return service() != null && isOwner() && !player().isEmpty() && player().isLive();
     }
 
     @Override
@@ -575,6 +575,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         updateNavigationKey();
         player().reset();
         player().stop();
+        player().clear();
         checkControl();
     }
 
@@ -1313,7 +1314,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     private void saveHistory(boolean exit) {
         PlaybackService service = service();
-        boolean owner = service != null && getPlaybackKey().equals(service.player().getKey());
+        // Without an address, as after a web page that gave none, the player still has the place of the film before.
+        boolean owner = service != null && getPlaybackKey().equals(service.player().getKey()) && !service.player().isEmpty();
         long position = owner ? service.player().getPosition() : C.TIME_UNSET;
         long duration = owner ? service.player().getDuration() : C.TIME_UNSET;
         if (mVod != null) mVod.saveHistory(exit, System.currentTimeMillis(), position, duration);
@@ -1357,6 +1359,11 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private final PlaybackService.NavigationCallback mNavigationCallback = new PlaybackService.NavigationCallback() {
+        @Override
+        public String kind() {
+            return "vod";
+        }
+
         @Override
         public void onNext() {
             checkNext();

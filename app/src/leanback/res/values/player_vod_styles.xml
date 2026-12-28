@@ -1,7 +1,13 @@
 <resources>
  <style name="VodControl"><item name="android:layout_width">wrap_content</item><item name="android:layout_height">40dp</item><item name="android:minWidth">52dp</item><item name="android:paddingLeft">12dp</item><item name="android:paddingRight">12dp</item><item name="android:gravity">center</item><item name="android:focusable">true</item><item name="android:singleLine">true</item><item name="android:background">@drawable/player_vod_action</item><item name="android:textColor">#F2F2F2</item><item name="android:textSize">16sp</item><item name="android:nextFocusDown">@id/exo_progress</item></style>
  <style name="VodMoreControl" parent="VodControl"><item name="android:layout_width">128dp</item><item name="android:layout_height">44dp</item><item name="android:layout_margin">4dp</item><item name="android:singleLine">false</item><item name="android:maxLines">2</item><item name="android:textSize">15sp</item></style>
- <string name="vod_more">更多</string><string name="vod_episodes">选集</string><string name="vod_playback_options">播放设置</string><string name="vod_info_on">屏显 开</string><string name="vod_info_off">屏显 关</string><string name="vod_speed_on">网速 开</string><string name="vod_speed_off">网速 关</string><string name="vod_time_on">时间 开</string><string name="vod_time_off">时间 关</string><string name="vod_danmaku_pick">换弹幕</string><string name="vod_render_surface">Surface 渲染</string><string name="vod_render_texture">Texture 渲染</string><string name="vod_opening_time">片头 %1$s</string><string name="vod_ending_time">片尾 %1$s</string>
+ <string name="vod_more">更多</string><string name="vod_episodes">选集</string><string name="vod_playback_options">播放设置</string><string name="vod_info_on">屏显 开</string><string name="vod_info_off">屏显 关</string><string name="vod_speed_on">网速 开</string><string name="vod_speed_off">网速 关</string><string name="vod_time_on">时间 开</string><string name="vod_time_off">时间 关</string><string name="vod_stop_on">播完本集停 开</string><string name="vod_stop_off">播完本集停 关</string><string name="vod_stopped_here">已按播完本集停下</string><string name="vod_danmaku_pick">换弹幕</string><string name="vod_render_surface">Surface 渲染</string><string name="vod_render_texture">Texture 渲染</string><string name="vod_opening_time">片头 %1$s</string><string name="vod_ending_time">片尾 %1$s</string>
+ <!-- 换了配置接着看 (user 2026-12-28). -->
+ <string name="vod_elsewhere">在其他配置看到%1$s %2$s，要接着看吗？</string>
+ <string name="vod_elsewhere_film">在其他配置看到 %1$s，要接着看吗？</string>
+ <string name="vod_elsewhere_number">第%1$d集</string>
+ <string name="vod_elsewhere_go_on">接着看</string>
+ <string name="vod_elsewhere_start">从头看</string>
  <!-- 换弹幕 (#103). -->
  <string name="danmaku_pick_in_use">使用中</string>
  <string name="danmaku_pick_auto">自动选择</string>

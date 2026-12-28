@@ -323,8 +323,9 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         this.navigationKey = key;
     }
 
+    /** Between two episodes the player has no film in hand: a second 下一集 then is still for the page that asked for the next one. */
     private boolean isNavigationOwner() {
-        return navigationKey == null || navigationKey.equals(player.getKey());
+        return navigationKey == null || player.getKey() == null || navigationKey.equals(player.getKey());
     }
 
     public void addPlayerCallback(PlayerCallback callback) {
@@ -348,16 +349,28 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     }
 
     private void dispatchNavigate(Consumer<NavigationCallback> action, int delta) {
-        if (hasNavigationCallback() && isNavigationOwner()) dispatch(action);
+        if (hasPage()) dispatch(action);
         else navigateItem(delta);
     }
 
+    /** Whether previous and next go to the page of the player. Past it they open what the player held before (navigateItem). */
+    public boolean hasPage() {
+        return hasNavigationCallback() && isNavigationOwner();
+    }
+
+    /** What the page that takes the commands plays, also in the background and with no film in hand; empty without one. */
+    public String pageKind() {
+        return hasPage() ? navigationCallback.kind() : "";
+    }
+
     public void dispatchStop() {
-        if (player.getPlaybackState() == Player.STATE_IDLE) return;
-        if (hasNavigationCallback() && isNavigationOwner()) dispatch(NavigationCallback::onStop);
-        else {
+        // A page that waits for the next address, or whose film failed, is left as well.
+        if (hasPage()) dispatch(NavigationCallback::onStop);
+        else if (player.getPlaybackState() != Player.STATE_IDLE) {
             saveProgress();
             stopAndClear();
+            // Started again from the same list, the film would be taken for the one in hand (isSameItem) and not play.
+            player.clear();
         }
     }
 
@@ -366,7 +379,7 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     }
 
     public void dispatchReplay() {
-        if (hasNavigationCallback() && isNavigationOwner()) dispatch(NavigationCallback::onReplay);
+        if (hasPage()) dispatch(NavigationCallback::onReplay);
         else {
             player.seekTo(0);
             player.play();
@@ -601,7 +614,7 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     private final Player.Listener listener = new Player.Listener() {
         @Override
         public void onPlaybackStateChanged(int state) {
-            if (state == Player.STATE_ENDED && !(hasNavigationCallback() && isNavigationOwner())) navigateItem(1);
+            if (state == Player.STATE_ENDED && !hasPage()) navigateItem(1);
         }
 
         @Override
@@ -694,6 +707,9 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     }
 
     public interface NavigationCallback {
+
+        /** What the previous and next commands change: "vod" the episode, "live" the channel, "cast" nothing. */
+        String kind();
 
         default void onPrev() {
         }

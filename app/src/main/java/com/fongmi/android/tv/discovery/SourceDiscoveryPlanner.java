@@ -20,8 +20,12 @@ public final class SourceDiscoveryPlanner {
     public record Facet(String key, String label, String initial, List<Choice> choices) {
         public Facet { key = clean(key); label = clean(label); initial = clean(initial); choices = List.copyOf(choices); }
     }
-    public record Category(String id, String name, List<Facet> facets, boolean adultDeclared) {
+    /** aiDrama: of a source of 短剧漫剧, which has a tab of its own. */
+    public record Category(String id, String name, List<Facet> facets, boolean adultDeclared, boolean aiDrama) {
         public Category { id = clean(id); name = clean(name); facets = List.copyOf(facets); }
+        public Category(String id, String name, List<Facet> facets, boolean adultDeclared) {
+            this(id, name, facets, adultDeclared, false);
+        }
         public Category(String id, String name, List<Facet> facets) {
             this(id, name, facets, false);
         }
@@ -42,11 +46,14 @@ public final class SourceDiscoveryPlanner {
         }
     }
     private static final Pattern YEAR = Pattern.compile("(?<!\\d)(?:18|19|20)\\d{2}(?!\\d)");
+    // Neither 短片 nor 短剧情片, a short 剧情片; and what a source calls AI短剧 belongs to 短剧漫剧.
+    private static final Pattern SHORT_DRAMA = Pattern.compile("短[剧劇](?!情)"),
+            AI = Pattern.compile("(?<![a-z])ai(?![a-z])", Pattern.CASE_INSENSITIVE);
     private SourceDiscoveryPlanner() {}
 
     public static List<Query> plan(DiscoveryCatalog.State state, List<Category> categories, boolean adultSite) {
         if (state == null || (state.tab != 4 && state.tab != 5) || categories == null) return List.of();
-        boolean adult = !state.value("content").isEmpty();
+        boolean adult = !state.value("content").isEmpty(), shortDrama = state.shortDrama();
         if (!adult && adultSite) return List.of();
         List<Query> result = new ArrayList<>();
         for (Category original : categories) {
@@ -58,6 +65,7 @@ public final class SourceDiscoveryPlanner {
             boolean itemKindRequired = adult && adultCategory && !knownKind(category.name());
             if (!adult && adultCategory) continue;
             if (!itemKindRequired && !categoryKind(state, category.name(), adultCategory)) continue;
+            if (shortDrama && !isShortDrama(category)) continue;
             Map<String, String> defaults = defaults(category.facets(), adult);
             if (defaults == null) continue;
             if (adult && !adultSite && !adultCategory && !selectedAdult(category, defaults)) {
@@ -71,8 +79,10 @@ public final class SourceDiscoveryPlanner {
             Set<String> mapped = new LinkedHashSet<>();
             String form = state.tab == 4 ? state.value("genre") : state.value("type").equals("综艺")
                     ? state.value("show_form") : state.value("tv_form");
-            if (!apply(state.tab == 4 ? "genre" : "form", form, category, parameters, mapped, adult)) continue;
-            if (state.tab == 5 && !apply("type", state.value("type"), category, parameters, mapped, adult)) continue;
+            // Its name says the form and the type. Its own filters (都市, 古装短剧) would leave it out or take only a part.
+            if (shortDrama) mapped.addAll(List.of("form", "type"));
+            else if (!apply(state.tab == 4 ? "genre" : "form", form, category, parameters, mapped, adult)) continue;
+            else if (state.tab == 5 && !apply("type", state.value("type"), category, parameters, mapped, adult)) continue;
             if (itemKindRequired) mapped.remove("type");
             if (!apply("region", state.value("region"), category, parameters, mapped, adult)) continue;
             if (!apply("year", state.value("year"), category, parameters, mapped, adult)) continue;
@@ -124,10 +134,12 @@ public final class SourceDiscoveryPlanner {
         String form = state.tab == 4 ? state.value("genre") : state.value("type").equals("综艺")
                 ? state.value("show_form") : state.value("tv_form");
         String formKey = state.tab == 4 ? "genre" : "form";
-        // Remote filters can omit metadata, but an explicit contradictory item field wins.
-        if (!form.isEmpty() && hasGenre(typeName, tags) && !matchesText(form, typeName, tags)) return false;
+        // Remote filters can omit metadata, but an explicit contradictory item field wins. Not over 短剧: its cards say what
+        // they are about (爱情, 古装), and the category alone makes them short dramas.
+        boolean shortDrama = state.shortDrama();
+        if (!form.isEmpty() && !shortDrama && hasGenre(typeName, tags) && !matchesText(form, typeName, tags)) return false;
         if (!form.isEmpty() && !query.mappedConstraints().contains(formKey)
-                && !matchesText(form, typeName, tags, query.categoryName())) return false;
+                && (shortDrama || !matchesText(form, typeName, tags, query.categoryName()))) return false;
         String region = state.value("region");
         if (!region.isEmpty() && !clean(area).isEmpty() && !regionMatches(region, area)) return false;
         String categoryArea = categoryRegion(query.categoryName());
@@ -148,6 +160,11 @@ public final class SourceDiscoveryPlanner {
         return DiscoveryContentGate.isTelevision(name) || DiscoveryContentGate.isVariety(name);
     }
 
+    /** A category of short dramas by its name, or by the kind of a broad catalog it was scoped to; never one of 短剧漫剧. */
+    static boolean isShortDrama(Category category) {
+        return !category.aiDrama() && SHORT_DRAMA.matcher(category.name()).find() && !AI.matcher(category.name()).find();
+    }
+
     /** A broad catalog can establish kind only through a real declared movie/TV/show choice. */
     private static List<Category> kindScopes(DiscoveryCatalog.State state, Category category, boolean adult) {
         if (knownKind(category.name())) return List.of(category);
@@ -160,7 +177,7 @@ public final class SourceDiscoveryPlanner {
             List<Facet> facets = new ArrayList<>();
             for (Facet facet : category.facets()) facets.add(facet == kind
                     ? new Facet(facet.key(), facet.label(), choice.value(), List.of(choice)) : facet);
-            scopes.add(new Category(category.id(), choice.label() + " / " + category.name(), facets, category.adultDeclared()));
+            scopes.add(new Category(category.id(), choice.label() + " / " + category.name(), facets, category.adultDeclared(), category.aiDrama()));
         }
         return scopes;
     }

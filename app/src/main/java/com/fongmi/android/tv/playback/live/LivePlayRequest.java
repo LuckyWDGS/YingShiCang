@@ -50,12 +50,20 @@ public final class LivePlayRequest {
         return data != null;
     }
 
+    /**
+     * Whether it plays a programme that is over. isCatchup() alone does not say so: the one on air is asked for the
+     * same way, and a channel without catch-up then plays live.
+     */
+    boolean isPast() {
+        return isCatchup() && data.isPast() && channel.canCatchup();
+    }
+
     public boolean matches(@Nullable Channel current) {
         String currentGroup = current == null || current.getGroup() == null ? "" : current.getGroup().getName();
-        return channel.equals(current) && group.equals(currentGroup) && line == current.getIndex();
+        return ChannelTrail.same(channel, current) && group.equals(currentGroup) && line == current.getIndex();
     }
 
     public boolean matches(@Nullable LivePlayRequest request) {
-        return request != null && channel.equals(request.channel) && group.equals(request.group) && line == request.line && position == request.position && Objects.equals(data, request.data);
+        return request != null && ChannelTrail.same(channel, request.channel) && group.equals(request.group) && line == request.line && position == request.position && Objects.equals(data, request.data);
     }
 }

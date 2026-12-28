@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="live_previous">上个频道</string>
+    <string name="live_previous_none">还没有上一个频道</string>
+    <string name="live_no_catchup">这个频道不支持回看</string>
+    <string name="live_back_to_live">回到直播</string>
+</resources>

@@ -20,6 +20,9 @@ import com.fongmi.android.tv.player.media.MediaItemFactory;
 import com.fongmi.android.tv.setting.LiveSetting;
 import com.fongmi.android.tv.utils.ResUtil;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public class LivePlaybackController {
 
     private final LivePlaybackHost host;
@@ -81,10 +84,27 @@ public class LivePlaybackController {
         Channel channel = state.getChannel();
         if (channel == null || data == null) return false;
         if (data.isSelected()) return requestCatchup(data, startPositionMs);
-        if (!channel.hasCatchup() && !channel.isRtsp()) return false;
+        if (!channel.canCatchup()) return false;
         host.showCatchupReady(data);
         host.renderEpgSelection(data);
         return requestCatchup(data, C.TIME_UNSET);
+    }
+
+    /** Whether a programme that is over was asked for last: told from the request, as the player may call a recording live. */
+    public boolean isWatchingPast() {
+        LivePlayRequest request = state.getLastRequest();
+        return request != null && request.matches(state.getChannel()) && request.isPast();
+    }
+
+    /** From a past programme to what the channel has on air now. */
+    public void returnToLive() {
+        Channel channel = state.getChannel();
+        if (channel == null) return;
+        failedLines = 0;
+        endBackoff.reset();
+        EpgData data = getCurrentEpgData(channel);
+        if (data != null) host.renderEpgSelection(data);
+        requestLive();
     }
 
     public void onPlaybackResult(PlaybackResult<LivePlayRequest> playback) {
@@ -118,6 +138,8 @@ public class LivePlaybackController {
     public void playbackReady() {
         failedLines = 0;
         endBackoff.ready(host.elapsedRealtime());
+        LivePlayRequest request = state.getPlayingRequest();
+        if (request != null && request.matches(state.getChannel())) state.getTrail().played(state.getChannel());
     }
 
     public void playbackEnded() {
@@ -142,8 +164,14 @@ public class LivePlaybackController {
     }
 
     private void continueAfterEnd(boolean live) {
-        if (live) playNextProgram();
-        else nextChannel();
+        if (live) {
+            playNextProgram();
+            return;
+        }
+        Channel ended = state.getChannel();
+        nextChannel();
+        // Passed on by itself, the user did not leave it: 上个频道 does not lead back to it. The only channel there is stays.
+        if (state.getChannel() != ended) state.getTrail().passed(ended);
     }
 
     private void cancelReopen() {
@@ -191,6 +219,28 @@ public class LivePlaybackController {
 
     public void nextChannel() {
         moveChannel(1);
+    }
+
+    /** 上个频道: back to the channel watched before this one, at its place in its group. False when there is none. */
+    public boolean previousChannel() {
+        Channel target = state.getTrail().back(state.getChannel());
+        if (target == null) return false;
+        // Only the groups on the page: one behind a password is not, once the page has been made anew.
+        List<Group> groups = new ArrayList<>();
+        for (int i = 0; i < host.getGroupCount(); i++) groups.add(host.getGroup(i));
+        int own = groups.indexOf(target.getGroup());
+        if (own > 0) groups.add(0, groups.remove(own));
+        Group group = null;
+        int position = -1;
+        // No longer in its group: taken out of the favourites meanwhile, it still has a place in another. Its name alone, which
+        // another channel can have as well, counts only when nothing has its addresses.
+        for (int i = 0; position < 0 && i < groups.size(); i++) position = (group = groups.get(i)).indexOfSame(target);
+        for (int i = 0; position < 0 && i < groups.size(); i++) position = (group = groups.get(i)).getChannel().indexOf(target);
+        if (position < 0) return false;
+        group.setPosition(position);
+        selectGroup(group);
+        selectChannel(group.current());
+        return true;
     }
 
     public void prevLine() {

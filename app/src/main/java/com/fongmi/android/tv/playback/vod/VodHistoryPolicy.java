@@ -4,11 +4,13 @@ import android.text.TextUtils;
 
 import androidx.media3.common.C;
 
+import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.SameName;
 import com.fongmi.android.tv.bean.Vod;
+import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.utils.Task;
@@ -55,6 +57,18 @@ public class VodHistoryPolicy {
         History history = History.find(cid, key);
         if (history == null) history = History.related(cid, key, name).stream().findFirst().orElse(null);
         return history == null ? "" : history.getVodRemarks();
+    }
+
+    /** Where a title without a row of its own was left under another configuration, or null. */
+    Elsewhere.Place elsewhere(String key, int cid, String name, List<Flag> lines, Flag first) {
+        try {
+            // Known here from another source: what was watched there is this configuration's own.
+            if (!History.related(cid, key, name).isEmpty()) return null;
+            boolean drama = isDrama(cid, key.split(AppDatabase.SYMBOL)[0]);
+            return Elsewhere.find(key, cid, name, drama, lines, first, History.all(), System.currentTimeMillis() - Constant.HISTORY_TIME);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** The title was watched to its end before (VodSeasons). */

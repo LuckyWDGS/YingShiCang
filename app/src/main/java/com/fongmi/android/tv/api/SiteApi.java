@@ -11,6 +11,7 @@ import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.compat.WoggAddressCompatibility;
 import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.api.loader.BaseLoader;
 import com.fongmi.android.tv.bean.Class;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
@@ -133,6 +134,15 @@ public class SiteApi {
         return cached != null ? cached : withPermit(CRAWLER_INIT_GATE, site::spider);
     }
 
+    /** For the titles of 短剧漫剧, which only the search page needs: with the page left, its plugin is not started when the turn comes. */
+    private static Spider crawlerForSearchPage(Site site) throws Exception {
+        Spider cached = site.cachedSpider();
+        return cached != null ? cached : withPermit(CRAWLER_INIT_GATE, () -> {
+            if (!isSearchPageShown()) throw new java.util.concurrent.CancellationException("Search page left");
+            return site.spider();
+        });
+    }
+
     private static Spider recentCrawler(Site site) throws Exception {
         site.recent();
         Spider cached = site.cachedSpider();
@@ -149,13 +159,30 @@ public class SiteApi {
      * slow). A plugin started inside a search shares its 15 s deadline with the four-permit init
      * gate, so on a slow TV the last ones were interrupted mid-start every time and began again on
      * the next search. Started here, they finish once and stay cached; a search that arrives first
-     * waits for the same start-up instead of running a second one. Once per configuration.
+     * waits for the same start-up instead of running a second one. Queued once per configuration, and
+     * begun only while the search page or its results are on the screen (StartsAhead).
      */
     public static void prewarmSearch(List<Site> sites) {
         long revision = VodConfig.getDiscoveryRevision();
         if (sites.isEmpty() || warmedRevision == revision) return;
         warmedRevision = revision;
-        for (Site site : sites) if (site.isSearchable()) prewarm(site);
+        List<StartsAhead.Plugin> plugins = new ArrayList<>();
+        for (Site site : sites) if (site.isSearchable() && isSpider(site) && site.cachedSpider() == null) plugins.add(ahead(site));
+        SEARCH_AHEAD.add(revision, plugins);
+    }
+
+    /** The search page or its results came on the screen (onStart). */
+    public static void searchPageShown() {
+        SEARCH_AHEAD.shown();
+    }
+
+    /** One of the two is no longer on the screen (onStop); once neither is, no further plugin is started ahead. */
+    public static void searchPageHidden() {
+        SEARCH_AHEAD.hidden();
+    }
+
+    public static boolean isSearchPageShown() {
+        return SEARCH_AHEAD.isShown();
     }
 
     /** Starts one plugin on the calling thread unless it is already running; true when it was started now. */
@@ -166,21 +193,22 @@ public class SiteApi {
         catch (Throwable ignored) { return false; /* Opening or searching reports its own failure. */ }
     }
 
-    /** Starts one plugin in the background unless it is already running. */
+    /** Starts one plugin before those of prewarmSearch, unless it is already running. */
     public static void prewarm(Site site) {
-        long revision = VodConfig.getDiscoveryRevision();
         if (site == null || !isSpider(site) || site.cachedSpider() != null) return;
-        SEARCH_WARMUP.execute(() -> {
-            if (revision != VodConfig.getDiscoveryRevision() || site.cachedSpider() != null || site.knownMissing()) return;
-            try { SEARCH_STARTS.ahead(plugin(site), site::spider); }
-            catch (Throwable ignored) { /* The search reports its own failure. */ }
-        });
+        SEARCH_AHEAD.addFirst(VodConfig.getDiscoveryRevision(), ahead(site));
+    }
+
+    private static StartsAhead.Plugin ahead(Site site) {
+        return new StartsAhead.Plugin(plugin(site), () -> site.cachedSpider() != null || site.knownMissing(), site::spider);
     }
 
     // The gate's four permits decide how many start at once; as many again may go on after their search (PluginStarts).
     private static final PluginStarts SEARCH_STARTS = searchStarts();
     // Longer than the 15 s a search gives its source: what ends in this time is there for the next search.
     private static final long PLUGIN_START_MS = 30_000;
+    private static final StartsAhead SEARCH_AHEAD = new StartsAhead(SEARCH_STARTS, SEARCH_WARMUP, CRAWLER_STARTS, VodConfig::getDiscoveryRevision,
+            line -> DiagnosticLog.write(App.get(), "search_warmup", line + " started=" + BaseLoader.get().started()));
 
     private static PluginStarts searchStarts() {
         // One for each source searched at once, for the starts that go on without one and for those ahead (SEARCH_WARMUP).
@@ -194,7 +222,7 @@ public class SiteApi {
     private static Spider searchSpider(Site site, SearchRequestScope scope) throws Exception {
         Spider cached = site.cachedSpider();
         if (cached != null) return cached;
-        return SEARCH_STARTS.start(plugin(site), scope.remainingMillis(), site::spider);
+        return SEARCH_AHEAD.start(plugin(site), scope::remainingMillis, site::spider);
     }
 
     /** The loader keeps a plugin by the same four, until the configuration is loaded anew. */
@@ -365,8 +393,12 @@ public class SiteApi {
 
     /** Audited AI static types only: this does not wait for web topic metadata or consume recommendations. */
     public static Result discoveryNativeAiClasses(Site site) throws Exception {
+        return discoveryNativeAiClasses(site, false);
+    }
+
+    public static Result discoveryNativeAiClasses(Site site, boolean forSearchPage) throws Exception {
         if (!isSpider(site)) throw new IOException("AI source native runtime unavailable");
-        Spider spider = crawler(site);
+        Spider spider = forSearchPage ? crawlerForSearchPage(site) : crawler(site);
         Result result = discoveryResult(com.fongmi.android.tv.api.compat.AiDramaFilterCompatibility.nativeClasses(
                 spider, spiderCall(spider, "home", discoveryBudget(site), () -> spider.homeContent(true))), 3, "class");
         setDiscoveryTypes(site, result);

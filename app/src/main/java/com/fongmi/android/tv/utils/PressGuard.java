@@ -16,13 +16,18 @@ public final class PressGuard {
     static final long MS = 400;
     private static final int NONE = 0; // KEYCODE_UNKNOWN
     private int key = NONE;
-    private long last;
+    private long last, ms;
     // The keys whose press is being dropped, until their release: the other key may arm it anew in between.
     private final Set<Integer> dropping = new HashSet<>();
 
     /** key has just done its work, with the event of this time. */
     public void arm(int key, long time) {
+        arm(key, time, MS);
+    }
+
+    public void arm(int key, long time, long ms) {
         this.key = key;
+        this.ms = ms;
         last = time;
         dropping.remove(key);
     }
@@ -32,14 +37,15 @@ public final class PressGuard {
         // A key the system could not name is no key in between: a Sony BRAVIA sends them all the time.
         if (key == NONE) return false;
         if (down && repeat == 0) {
-            if (key == this.key && time - last < MS) dropping.add(key);
+            if (key == this.key && time - last < ms) dropping.add(key);
             else {
                 this.key = NONE;
                 dropping.remove(key);
             }
         }
         if (!dropping.contains(key)) return !down && key == this.key;
-        if (key == this.key) last = time;
+        // A shorter time is meant for one press sent twice, and is not made longer by it.
+        if (key == this.key && ms == MS) last = time;
         if (!down) dropping.remove(key);
         return true;
     }

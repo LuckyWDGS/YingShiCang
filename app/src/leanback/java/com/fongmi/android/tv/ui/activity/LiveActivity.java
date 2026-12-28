@@ -35,6 +35,7 @@ import com.fongmi.android.tv.bean.Keep;
 import com.fongmi.android.tv.bean.Live;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.databinding.ActivityLiveBinding;
+import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.impl.ConfigListener;
@@ -67,6 +68,7 @@ import com.fongmi.android.tv.ui.dialog.SpeedSettingDialog;
 import com.fongmi.android.tv.ui.dialog.TrackDialog;
 import com.fongmi.android.tv.utils.Clock;
 import com.fongmi.android.tv.utils.ImgUtil;
+import com.fongmi.android.tv.utils.KeyUtil;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Traffic;
@@ -183,6 +185,7 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
         mBinding.control.action.scale.setOnClickListener(view -> onScale());
         mBinding.control.action.speed.setOnClickListener(view -> onSpeed());
         mBinding.control.action.config.setOnClickListener(view -> onConfig());
+        mBinding.control.action.previous.setOnClickListener(view -> onPrevious("button"));
         mBinding.control.action.action.setOnClickListener(view -> onAction());
         mBinding.control.action.invert.setOnClickListener(view -> onInvert());
         mBinding.control.action.across.setOnClickListener(view -> onAcross());
@@ -380,6 +383,17 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
         hideControl();
     }
 
+    private void onPrevious(String via) {
+        boolean found = mLive.previousChannel();
+        DiagnosticLog.write(App.get(), "live_previous", "via=" + via + " outcome=" + (found ? "ok" : "none"));
+        if (!found) {
+            Notify.show(R.string.live_previous_none);
+            return;
+        }
+        hideControl();
+        hideUI();
+    }
+
     private void onLine() {
         nextLine(false);
     }
@@ -451,6 +465,11 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     }
 
     private final PlaybackService.NavigationCallback mNavigationCallback = new PlaybackService.NavigationCallback() {
+        @Override
+        public String kind() {
+            return "live";
+        }
+
         @Override
         public void onNext() {
             mLive.nextChannel();
@@ -527,7 +546,10 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
 
     @Override
     public void showEpg(Channel item) {
-        if (mChannel == null || mChannel.getData(mViewModel.getZoneId()).getList().isEmpty() || mEpgDataAdapter.getItemCount() == 0 || !mChannel.equals(item) || !mChannel.getGroup().equals(mGroup)) return;
+        if (mChannel == null || mChannel.getData(mViewModel.getZoneId()).getList().isEmpty() || !isOnScreen(item)) return;
+        // Which programme is on air, and whether it reads 回到直播, can have changed since the list was laid out, and after midnight the day.
+        mEpgDataAdapter.addAll(mChannel.getData(mViewModel.getZoneId()).getList());
+        setWidth(mChannel.getData(mViewModel.getZoneId()));
         mBinding.epgData.setSelectedPosition(mChannel.getData(mViewModel.getZoneId()).getSelected());
         mBinding.epgData.setVisibility(View.VISIBLE);
         mBinding.channel.setVisibility(View.GONE);
@@ -646,9 +668,14 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
         resetPass();
     }
 
+    /** The channel that plays, and not another one of its name. */
+    private boolean isOnScreen(Channel item) {
+        return mChannel != null && mChannel.isSame(item) && mChannel.getGroup().equals(mGroup);
+    }
+
     @Override
     public void onItemClick(Channel item) {
-        if (!item.getData(mViewModel.getZoneId()).getList().isEmpty() && item.isSelected() && mChannel != null && mChannel.equals(item) && mChannel.getGroup().equals(mGroup)) {
+        if (!item.getData(mViewModel.getZoneId()).getList().isEmpty() && item.isSelected() && isOnScreen(item)) {
             showEpg(item);
         } else if (mGroup != null) {
             mGroup.setPosition(mBinding.channel.getSelectedPosition());
@@ -669,7 +696,20 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
 
     @Override
     public void onItemClick(EpgData item) {
-        mLive.selectEpg(item, player().getPosition());
+        if (item.isPast() && mChannel != null && !mChannel.canCatchup()) Notify.show(R.string.live_no_catchup);
+        else mLive.selectEpg(item, player().getPosition());
+    }
+
+    @Override
+    public boolean isBackToLive(EpgData item) {
+        return item.isInRange() && mLive.isWatchingPast();
+    }
+
+    @Override
+    public void onBackToLive() {
+        mLive.returnToLive();
+        showInfo();
+        hideUI();
     }
 
     private void addKeep(Channel item) {
@@ -807,6 +847,9 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     @Override
     public void renderChannelSelection(Channel channel) {
         App.post(mR0, 100);
+        // Its programmes are another channel's now that one was changed to from the phone.
+        if (isVisible(mBinding.epgData)) hideUI();
+        mEpgDataAdapter.clear();
         mChannel = channel;
         setArtwork();
         showInfo();
@@ -956,10 +999,17 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         com.fongmi.android.tv.diagnostics.ExternalControl.key(this, event);
+        if (event.getKeyCode() == KeyEvent.KEYCODE_LAST_CHANNEL) return onLastChannel(event);
         if (isVisible(mBinding.control.getRoot())) setR1Callback();
         if (isVisible(mBinding.control.getRoot())) mFocus2 = getCurrentFocus();
         if (mKeyDown.hasEvent(event) && service() != null) mKeyDown.onKeyDown(event);
         return super.dispatchKeyEvent(event);
+    }
+
+    // Back and forth is one press each: a held key does not go on changing.
+    private boolean onLastChannel(KeyEvent event) {
+        if (KeyUtil.isActionDown(event) && event.getRepeatCount() == 0) onPrevious("key");
+        return true;
     }
 
     @Override

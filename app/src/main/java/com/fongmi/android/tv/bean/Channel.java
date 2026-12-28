@@ -336,6 +336,11 @@ public class Channel {
         return !getCatchup().isEmpty();
     }
 
+    /** Whether a programme already broadcast can be asked for; an rtsp:// address takes the time without saying so. */
+    public boolean canCatchup() {
+        return hasCatchup() || isRtsp();
+    }
+
     public String getLine() {
         if (getUrls().size() <= 1) return "";
         String[] sp = getUrls().get(getIndex()).split("\\$");
@@ -404,6 +409,11 @@ public class Channel {
         if (Trans.pass()) return this;
         this.show = Trans.s2t(name);
         return this;
+    }
+
+    /** This channel or a copy of it; one of its name with other addresses is another. */
+    public boolean isSame(@Nullable Channel other) {
+        return this == other || equals(other) && getUrls().equals(other.getUrls());
     }
 
     @Override

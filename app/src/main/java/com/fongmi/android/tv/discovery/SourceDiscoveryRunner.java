@@ -176,6 +176,10 @@ public final class SourceDiscoveryRunner {
         }
         return known;
     }
+    /** Whether the choices in force left a source unasked whose categories are not known yet. */
+    public boolean leftOut() {
+        return sources.stream().anyMatch(slot -> !asks(state, slot.site) && cache.get(revision, slot.signature) == null);
+    }
     /** Retry budget belongs to the failed source/page, not to healthy paging rounds. */
     public int retryAttempt() {
         return sources.stream().filter(slot -> slot.failed && slot.available())
@@ -305,13 +309,14 @@ public final class SourceDiscoveryRunner {
         try {
             if (!valid(work, token)) throw new CancellationException();
             if (!work.slot.initialized) {
+                if (!asks(state, work.slot.site)) return new Outcome(List.of(), null, null, 0, 0);
                 MetadataCache.Metadata cached = cache.get(revision, work.slot.signature);
                 List<SourceDiscoveryPlanner.Category> categories;
                 if (cached == null) {
                     SiteApi.discoveryExtension(work.slot.requestSite, client, work::track);
                     if (!valid(work, token)) throw new CancellationException();
                     Result metadata = SiteApi.discoveryClasses(work.slot.requestSite, client, work::track);
-                    categories = categories(metadata);
+                    categories = categories(work.slot.site, metadata);
                     if (valid(work, token)) cache.put(revision, work.slot.signature,
                             new MetadataCache.Metadata(categories, work.slot.requestSite.getType() == 4 ? work.slot.requestSite.getExt() : ""));
                 } else {
@@ -332,7 +337,11 @@ public final class SourceDiscoveryRunner {
             return new Outcome(queries, result, null, categoryCount, adultCategoryCount);
         } catch (Exception error) { return new Outcome(queries, null, SourceDiscoveryRoundStats.errorType(error), categoryCount, adultCategoryCount); }
     }
-    private static List<SourceDiscoveryPlanner.Category> categories(Result result) {
+    /** 短剧漫剧 has a tab of its own: under 短剧 its source is not even started. */
+    static boolean asks(DiscoveryCatalog.State state, Site site) {
+        return !state.shortDrama() || !AiDramaRunner.supportedApi(site.getApi());
+    }
+    static List<SourceDiscoveryPlanner.Category> categories(Site site, Result result) {
         List<SourceDiscoveryPlanner.Category> categories = new ArrayList<>();
         for (com.fongmi.android.tv.bean.Class type : result.getTypes()) {
             if (type.getTypeId().isEmpty() || type.isFolder()) continue;
@@ -343,7 +352,8 @@ public final class SourceDiscoveryRunner {
                 filter.getValue().stream().filter(Objects::nonNull).forEach(value -> choices.add(new SourceDiscoveryPlanner.Choice(value.getN(), value.getV(), value.isDiscoveryAdult())));
                 facets.add(new SourceDiscoveryPlanner.Facet(filter.getKey(), filter.getName(), filter.getInit(), choices));
             }
-            categories.add(new SourceDiscoveryPlanner.Category(type.getTypeId(), type.getTypeName(), facets, type.isDiscoveryAdult()));
+            categories.add(new SourceDiscoveryPlanner.Category(type.getTypeId(), type.getTypeName(), facets, type.isDiscoveryAdult(),
+                    AiDramaRunner.supportedApi(site.getApi())));
         }
         return List.copyOf(categories);
     }

@@ -390,4 +390,83 @@ public class SourceDiscoveryPlannerTest {
         assertTrue(accepts(state(4, "content", "情色"), adult, "电影", "", "", ""));
         assertFalse(accepts(new DiscoveryCatalog.State(4), adult, "电影", "", "", ""));
     }
+
+    private static final DiscoveryCatalog.State SHORT = state(5, "tv_form", "短剧");
+    private static List<String> asked(DiscoveryCatalog.State state, Category... categories) {
+        return plan(state, List.of(categories), false).stream().map(Query::categoryId).toList();
+    }
+
+    @Test public void shortDramasAreTheCategoriesOfThatNameAndNoOthers() {
+        for (String name : List.of("短剧", "短劇", "微短剧", "热门短剧", "爽文短剧大全", "国产短剧", "短剧频道"))
+            assertEquals(name, List.of(name), asked(SHORT, category(name, name)));
+        for (String name : List.of("短片", "精彩短片", "短视频", "短剧情片", "剧情短片", "电视剧", "国产剧", "连续剧", "剧情片", "电影", "综艺", "动漫", "成人短剧"))
+            assertEquals(name, List.of(), asked(SHORT, category(name, name)));
+        // A filter of a category of dramas is no category of its own.
+        assertEquals(List.of(), asked(SHORT, category("tv", "电视剧", facet("class", "类型", "", choice("全部", ""), choice("短剧", "s")))));
+    }
+
+    @Test public void shortDramasNeverComeFromTheSourceOfTheTabOfTheirOwn() {
+        for (String name : List.of("AI短剧", "AI 短剧", "ai短剧", "AI真人短剧", "AI漫剧"))
+            assertEquals(name, List.of(), asked(SHORT, category(name, name)));
+        // Whatever that source calls them. Without the choice it is asked as ever.
+        Category own = new Category("own", "短剧", List.of(), false, true);
+        assertEquals(List.of(), asked(SHORT, own));
+        Category scoped = new Category("own", "全部", List.of(facet("kind", "形式", "", choice("全部", ""), choice("短剧", "s"))), false, true);
+        assertEquals(List.of(), asked(SHORT, scoped));
+        for (DiscoveryCatalog.State state : List.of(new DiscoveryCatalog.State(5), state(5, "type", "电视剧")))
+            assertEquals(List.of("own", "ai", "plain"), asked(state, own, category("ai", "AI短剧"), category("plain", "短剧")));
+    }
+
+    @Test public void aCategoryOfShortDramasIsAskedForAllOfItWhateverItsOwnFilters() {
+        // Its filter of subjects knows no 短剧, and its kinds all sound like one: neither leaves it out or takes a part.
+        Category subjects = category("a", "短剧", facet("class", "类型", "", choice("全部", ""), choice("都市", "city"), choice("古装", "old")),
+                facet("by", "排序", "hits", choice("人气", "hits"), choice("最新", "time")));
+        assertEquals(Map.of("class", "", "by", "hits"), plan(SHORT, List.of(subjects), false).get(0).extend());
+        Category kinds = category("b", "短剧", facet("class", "类型", "", choice("全部", ""), choice("古装短剧", "old"), choice("现代短剧", "new")));
+        Query query = plan(SHORT, List.of(kinds), false).get(0);
+        assertEquals(Map.of("class", ""), query.extend());
+        assertEquals(Set.of("form", "type"), query.mappedConstraints());
+        // The other rows still narrow it, by its filters or by what its cards say.
+        Category regional = category("c", "短剧", facet("area", "地区", "", choice("全部", ""), choice("大陆", "cn")));
+        assertEquals("cn", plan(state(5, "tv_form", "短剧", "region", "中国大陆"), List.of(regional), false).get(0).extend().get("area"));
+        assertEquals(List.of(), asked(state(5, "tv_form", "短剧", "region", "韩国"), regional));
+        assertEquals(List.of(), asked(state(5, "tv_form", "短剧", "platform", "Netflix"), regional));
+    }
+
+    @Test public void aBroadCatalogIsAskedForItsShortDramasAlone() {
+        Category all = category("all", "全部", facet("kind", "形式", "", choice("全部", ""), choice("电影", "m"), choice("电视剧", "t"),
+                choice("短剧", "s"), choice("AI短剧", "a"), choice("综艺", "v")));
+        List<Query> queries = plan(SHORT, List.of(all), false);
+        assertEquals(1, queries.size());
+        assertEquals(Map.of("kind", "s"), queries.get(0).extend());
+        assertTrue(accepts(SHORT, queries.get(0), "都市", "爱情", "2025", "大陆"));
+    }
+
+    @Test public void cardsOfShortDramasNeedNotSaySo() {
+        Query query = plan(SHORT, List.of(category("s", "短剧")), false).get(0);
+        for (String type : List.of("", "短剧", "都市", "爱情", "国产剧", "其他"))
+            for (String tags : List.of("", "爱情,古装", "剧情", "短剧,逆袭")) assertTrue(type + tags, accepts(SHORT, query, type, tags, "2025", "大陆"));
+        // What says it is something else still is.
+        assertFalse(accepts(SHORT, query, "电影", "", "", ""));
+        assertFalse(accepts(SHORT, query, "综艺", "", "", ""));
+        assertFalse(accepts(SHORT, query, "短剧", "18+", "", ""));
+        DiscoveryCatalog.State year = state(5, "tv_form", "短剧", "year", "2024");
+        Query dated = plan(year, List.of(category("s", "短剧")), false).get(0);
+        assertTrue(accepts(year, dated, "", "爱情", "2024", ""));
+        assertFalse(accepts(year, dated, "", "爱情", "2023", ""));
+        // The word on a card of another category makes none, nor does 短片.
+        Query drama = plan(new DiscoveryCatalog.State(5), List.of(category("tv", "电视剧")), false).get(0);
+        assertFalse(accepts(SHORT, drama, "短剧", "短剧", "", ""));
+        assertFalse(accepts(SHORT, drama, "短片", "短片", "", ""));
+    }
+
+    @Test public void theOtherFormsTreatACategoryOfShortDramasAsBefore() {
+        Category drama = category("s", "短剧", facet("class", "类型", "", choice("全部", ""), choice("古装", "old")));
+        DiscoveryCatalog.State costume = state(5, "tv_form", "古装");
+        Query query = plan(costume, List.of(drama, category("plain", "短剧")), false).get(0);
+        assertEquals(List.of("s"), asked(costume, drama, category("plain", "短剧")));
+        assertEquals("old", query.extend().get("class"));
+        assertFalse(accepts(costume, query, "短剧", "爱情", "", ""));
+        assertTrue(accepts(costume, query, "短剧", "古装", "", ""));
+    }
 }

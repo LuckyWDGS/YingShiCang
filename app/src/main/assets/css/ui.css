@@ -147,6 +147,58 @@ html, body {
 
 .md-btn-full { width: 100%; }
 
+.md-btn:disabled { opacity: 0.4; cursor: default; box-shadow: none; }
+.md-btn:disabled::after { opacity: 0; }
+
+/* ══ 遥控 ══ */
+#panel6 .panel-content { gap: 16px; }
+
+/* One height whatever plays: the buttons stay where the thumb is. */
+.remote-now { display: flex; flex-direction: column; justify-content: flex-end; height: 164px; }
+.remote-state { font-size: 14px; line-height: 20px; color: var(--md-on-surface-variant); margin-bottom: 8px; }
+
+.remote-title {
+    font-size: 20px;
+    line-height: 28px;
+    font-weight: 600;
+    max-height: 56px;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.remote-episode {
+    font-size: 14px;
+    line-height: 20px;
+    min-height: 20px;
+    margin-top: 4px;
+    color: var(--md-on-surface-variant);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.remote-time { margin-top: 12px; visibility: hidden; }
+.remote-bar { height: 4px; border-radius: 2px; background: var(--md-outline-variant); overflow: hidden; }
+#media_bar { width: 0; height: 100%; background: var(--md-primary); }
+
+.remote-clock {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 6px;
+    font-size: 12px;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+    color: var(--md-on-surface-variant);
+}
+
+.remote-steps { display: flex; gap: 12px; }
+.remote-steps.gone { display: none; }
+.remote-steps .remote-btn { flex: 1; min-width: 0; }
+.remote-btn { height: 64px; font-size: 18px; touch-action: manipulation; }
+
 /* ══ Toolbar ══ */
 .md-toolbar {
     display: flex;
@@ -212,6 +264,7 @@ html, body {
 
 .md-nav-item {
     flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -222,9 +275,10 @@ html, body {
     user-select: none;
 }
 
-/* Active indicator pill: 64×32dp */
+/* Active indicator pill: 64×32dp, narrower where six of them do not fit */
 .md-nav-indicator {
-    width: 64px;
+    width: 100%;
+    max-width: 64px;
     height: 32px;
     border-radius: 16px;
     display: flex;

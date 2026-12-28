@@ -320,4 +320,17 @@ public class PluginStartsTest {
         waiting.get(2, TimeUnit.SECONDS);
         assertAllBack(1, permits);
     }
+
+    /** What was begun goes on by itself; one that waits for its turn is a search's, and may be called off with it. */
+    @Test
+    public void aheadSaysWhenAPluginIsLeftToASearch() throws Exception {
+        Semaphore permits = new Semaphore(0);
+        PluginStarts starts = new PluginStarts(workers, timer, permits, 1, 10_000);
+        Future<?> search = workers.submit(() -> starts.start("a", 5_000, () -> "a"));
+        for (int i = 0; i < 200 && permits.getQueueLength() == 0; i++) Thread.sleep(10);
+        assertFalse(starts.ahead("a", () -> "a"));
+        permits.release();
+        search.get(5, TimeUnit.SECONDS);
+        assertTrue(starts.ahead("a", () -> "a"));
+    }
 }

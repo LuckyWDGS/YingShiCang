@@ -107,6 +107,8 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
     private String mUpdateShown = "";
     private final Runnable mUpdateObserver = this::updateShortcut;
     private String mHistoryReturnKey;
+    // 历史 was opened with the remote and no key was pressed since: the box goes to the film seen last (user 2026-12-28).
+    private boolean mHistoryOpened;
     private int mHistoryFocusGeneration;
     private ViewTreeObserver.OnPreDrawListener mHistoryFocusRestore;
 
@@ -312,6 +314,8 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         mBinding.progressLayout.showContent();
         onLoaded();
         setFocus();
+        // Opened while the cards were still hidden behind the start.
+        if (mHistoryOpened) getHistory();
     }
 
     private void setFocus() {
@@ -441,6 +445,7 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         mAdapter.setItems(rows, HISTORY_DIFF);
         redrawUpdated();
         if (items.isEmpty()) mPresenter.setDelete(false);
+        if (focusedKey == null && mHistoryOpened && !items.isEmpty()) focusedKey = items.get(0).getKey();
         if (mResumed && focusedKey != null) restoreHistoryFocus(focusedKey);
     }
 
@@ -511,7 +516,8 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
                 }
                 mBinding.recycler.getViewTreeObserver().removeOnPreDrawListener(this);
                 if (mHistoryFocusRestore == this) mHistoryFocusRestore = null;
-                if (!canRestoreHistoryFocus(generation) || holder == null) return true;
+                // Behind the start the cards are laid out but not to be seen: a hidden card took the focus, and OK its film.
+                if (!canRestoreHistoryFocus(generation) || holder == null || !mBinding.recycler.isShown()) return true;
                 holder.itemView.requestFocus();
                 mHistoryReturnKey = null;
                 return true;
@@ -558,9 +564,15 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
     }
 
     private void returnHome() {
+        mHistoryOpened = false;
         cancelHistoryFocus(true);
         mBinding.recycler.stopScroll();
-        if (discovery != null && !discovery.isHome()) discovery.home();
+        if (discovery != null && !discovery.isHome()) {
+            boolean cards = mBinding.recycler.hasFocus() && !mBinding.recycler.isInTouchMode();
+            discovery.home();
+            // The card that had the focus goes, and what the focus fell to could be the title, where Left/Right change the home source.
+            if (cards) discovery.focusCurrentTab();
+        }
         mBinding.recycler.scrollToPosition(0);
         if (mPresenter.isDelete()) setHistoryDelete(false);
     }
@@ -573,6 +585,11 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
     public void onConfigEvent(ConfigEvent event) {
         switch (event.type()) {
             case VOD_LOADING:
+                // The cards of the history go until the configuration is there: the focus waits on the tab, not on whatever is left.
+                if (discovery != null && discovery.isHistory() && mBinding.recycler.hasFocus() && !mBinding.recycler.isInTouchMode()) {
+                    mHistoryOpened = true;
+                    discovery.focusCurrentTab();
+                }
                 if (discovery != null) discovery.configChanged();
                 break;
             case VOD:
@@ -648,7 +665,7 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
 
     @Override
     public void onItemClick(Func item) {
-        if (item.getResId() == R.string.home_recent) { if (discovery != null) discovery.history(); }
+        if (item.getResId() == R.string.home_recent) openHistory();
         else if (item.getResId() == R.string.home_live) LiveActivity.start(this);
         else if (item.getResId() == R.string.home_keep) KeepActivity.start(this);
         else if (item.getResId() == R.string.home_push) PushActivity.start(this);
@@ -684,6 +701,12 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         if (item.isAction()) return false;
         CollectActivity.startForCard(this, item.getName(), item.getYear(), true);
         return true;
+    }
+
+    private void openHistory() {
+        if (discovery == null) return;
+        mHistoryOpened = !mBinding.recycler.isInTouchMode();
+        discovery.history();
     }
 
     @Override
@@ -738,7 +761,11 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
     public boolean dispatchKeyEvent(KeyEvent event) {
         com.fongmi.android.tv.diagnostics.ExternalControl.key(this, event);
         if (discovery != null && discovery.repeated(event)) return true;
-        if (KeyUtil.isActionDown(event)) cancelHistoryFocus(true);
+        // A key without a name is nobody's press: some TVs send them all the time (PressGuard).
+        if (KeyUtil.isActionDown(event) && event.getKeyCode() != KeyEvent.KEYCODE_UNKNOWN) {
+            mHistoryOpened = false;
+            cancelHistoryFocus(true);
+        }
         // MENU opens the filters of a tab that has some (user 2026-12-23), the source list on 主页 and in 历史. A long
         // press that the system takes for itself ends in a cancelled release.
         if (KeyUtil.isMenuKey(event) && !event.isCanceled() && (discovery == null || !discovery.menu())) showDialog();
@@ -754,7 +781,10 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
-        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) cancelHistoryFocus(true);
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            mHistoryOpened = false;
+            cancelHistoryFocus(true);
+        }
         return super.dispatchTouchEvent(event);
     }
 
@@ -765,7 +795,7 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
         mClock.start();
         mWeather.refresh();
         if (discovery != null) discovery.setActive(true);
-        if (mHistoryReturnKey != null) getHistory();
+        if (mHistoryReturnKey != null || mHistoryOpened) getHistory();
         com.fongmi.android.tv.resource.SourceWarmup.resume();
         DLNARendererService.start(this);
         FollowChecker.resume(Notify::show);
