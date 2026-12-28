@@ -17,7 +17,8 @@ import java.util.regex.Pattern;
 
 public class Episode implements Parcelable, Diffable<Episode> {
 
-    private static final Pattern PART = Pattern.compile("[0-9零一二三四五六七八九十百集话話期回]\\s*[(（\\[【·:：_-]?\\s*([上中下])(?:集|部|篇|半[场場部集]?)?(?=$|[^\\p{IsHan}])");
+    // No \p{Is…}: Android 7 to 9 refuse it, and then no title opens (OldAndroidPatternsTest).
+    private static final Pattern PART = Pattern.compile("[0-9零一二三四五六七八九十百集话話期回]\\s*[(（\\[【·:：_-]?\\s*([上中下])(?:集|部|篇|半[场場部集]?)?(?=$|[^\\u4e00-\\u9fff])");
     private static final Pattern SEASON = Pattern.compile("(?i)(?<![a-z])s(\\d{1,2})e\\d|第(\\d{1,2})季|第([一二三四五六七八九十])季");
 
     @SerializedName("name")
