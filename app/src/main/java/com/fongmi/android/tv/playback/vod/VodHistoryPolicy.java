@@ -65,7 +65,8 @@ public class VodHistoryPolicy {
             // Known here from another source: what was watched there is this configuration's own.
             if (!History.related(cid, key, name).isEmpty()) return null;
             boolean drama = isDrama(cid, key.split(AppDatabase.SYMBOL)[0]);
-            return Elsewhere.find(key, cid, name, drama, lines, first, History.all(), System.currentTimeMillis() - Constant.HISTORY_TIME);
+            long since = System.currentTimeMillis() - Constant.HISTORY_TIME;
+            return Elsewhere.find(key, cid, name, drama, lines, first, History.elsewhere(cid, name, since), since);
         } catch (Exception e) {
             return null;
         }

@@ -151,6 +151,30 @@ public class LogUploadTest {
             assertEquals(0, ring.snapshot().bytes());
         }
     }
+    /** What 3.8.1 wrote waits in the log after the update; it left these in an error's words (user 2026-12-26: 不涉及到ip和网盘cookie). */
+    @Test public void linesOfAVersionBeforeAreCleanedOnTheirWayOut() throws Exception {
+        RingLog ring = new RingLog(Files.createTempDirectory("upload-test").toFile(), 65536);
+        String t = "2026-12-24T10:00:00Z\t", own = t + "note\tkept as written 10.9.9.9";
+        ring.append(t + "app_start\t3.8.1/leanback");
+        ring.append(t + "uncaught\tjava.net.ConnectException: Failed to connect to /192.168.1.8:9978");
+        ring.append(t + "uncaught\torg.json.JSONException: {\"Cookie\":\"BDUSS=abc\"}");
+        ring.append(t + "app_start\t" + com.fongmi.android.tv.BuildConfig.VERSION_NAME + "/leanback");
+        // Never written by this version: it shows that its own lines are not gone through again.
+        ring.append(own);
+        ring.append(t + "app_start\t3.8.1/leanback");
+        ring.append(t + "uncaught\tto 10.0.0.8:80 中文");
+        try (OneShot server = new OneShot(200)) {
+            new LogUploader().upload(ring, server.url());
+            Map<String,String> headers = server.headers.get(10, TimeUnit.SECONDS);
+            String log = unpacked(server.body);
+            assertFalse(log, log.contains("192.168.1.8") || log.contains("BDUSS") || log.contains("10.0.0.8"));
+            assertTrue(log, log.contains(t + "uncaught\tjava.net.ConnectException: Failed to connect to /[ip]:9978\n"));
+            assertTrue(log, log.contains(own + "\n"));
+            assertTrue(log, log.contains(t + "uncaught\tto [ip]:80 中文\n"));
+            assertEquals(String.valueOf(log.getBytes(StandardCharsets.UTF_8).length), headers.get("X-Log-Bytes"));
+            assertEquals("the receipt still clears the log itself", 0, ring.snapshot().bytes());
+        }
+    }
     /** The process ended inside a line of the log: the address would stand behind it, where the reader's script did not look for it. */
     @Test public void theAddressHasALineOfItsOwnWhateverTheLogEndedIn() throws Exception {
         String address = "http://www.example.com/tv.json";

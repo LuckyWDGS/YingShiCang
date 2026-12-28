@@ -1176,6 +1176,7 @@ public class SameNameFlowTest {
         @Override public List<History> find(int cid, long time) { return all().stream().filter(row -> row.getCid() == cid && row.getCreateTime() > time).toList(); }
         @Override public History find(int cid, String key) { return all().stream().filter(row -> row.getCid() == cid && row.getKey().equals(key)).findFirst().orElse(null); }
         @Override public List<History> findByName(int cid, String name) { return all().stream().filter(row -> row.getCid() == cid && row.getVodName().equals(name)).toList(); }
+        @Override public List<History> findElsewhere(int cid, String name, long time) { return all().stream().filter(row -> row.getCid() != cid && row.getCreateTime() >= time && row.getVodName() != null && row.getVodName().contains(name)).toList(); }
         @Override public void delete(int cid, String key) { table.remove(key); }
         @Override public void delete(int cid) { table.clear(); }
         @Override public void delete() { table.clear(); }

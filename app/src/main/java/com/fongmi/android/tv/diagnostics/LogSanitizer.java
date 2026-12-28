@@ -33,4 +33,13 @@ public final class LogSanitizer {
         if (text.indexOf('.') >= 0) text = IP4.matcher(text).replaceAll("[ip]");
         return text.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ');
     }
+
+    /** A whole line of the log, as a version before wrote it: the tabs between time, event and detail stay. */
+    public static String line(String line) {
+        String[] part = line.split("\t", 3);
+        if (part.length == 1) return clean(line);
+        StringBuilder text = new StringBuilder(part[0]);
+        for (int i = 1; i < part.length; i++) text.append('\t').append(clean(part[i]));
+        return text.toString();
+    }
 }

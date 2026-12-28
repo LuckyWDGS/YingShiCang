@@ -30,6 +30,18 @@ public class LogSanitizerTest {
     }
 
     @Test
+    public void aLineOfTheLogKeepsItsPartsAndIsTheSameCleanedTwice() {
+        String old = "2026-12-24T10:00:00Z\tuncaught\tjava.net.ConnectException: Failed to connect to /192.168.1.8:9978 at a.b";
+        assertEquals("2026-12-24T10:00:00Z\tuncaught\tjava.net.ConnectException: Failed to connect to /[ip]:9978 at a.b", LogSanitizer.line(old));
+        assertEquals("2026-12-24T10:00:00Z\tuncaught\tx {\"Cookie=[redacted]", LogSanitizer.line("2026-12-24T10:00:00Z\tuncaught\tx {\"Cookie\":\"BDUSS=abc\"}"));
+        for (String line : new String[]{old, "2026-12-24T10:00:00Z\tapp_start\t3.8.1/leanback", "2026-12-24T10:00:00Z\tstop", "half a li", "", "t\te\ttoken=abc, Cookie: a=1; b=2"}) {
+            String once = LogSanitizer.line(line);
+            assertEquals(once, LogSanitizer.line(once));
+        }
+        assertEquals("2026-12-24T10:00:00Z\tapp_start\t3.8.1/leanback", LogSanitizer.line("2026-12-24T10:00:00Z\tapp_start\t3.8.1/leanback"));
+    }
+
+    @Test
     public void aCookieOrAKeyIsTakenOut() {
         assertEquals("a Cookie=[redacted]", LogSanitizer.clean("a Cookie: UDID=1; kps=2; sign=3"));
         assertEquals("start {\"Cookie=[redacted]", LogSanitizer.clean("start {\"Cookie\":\"BDUSS=abc\"}"));

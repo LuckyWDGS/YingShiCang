@@ -133,11 +133,19 @@ public class HistoryConfigTest {
         return vod;
     }
 
+    @Test
+    public void aRowWithoutALineHasNoneInsteadOfNull() {
+        History row = new com.google.gson.Gson().fromJson("{\"key\":\"a@@@1@@@1\",\"vodName\":\"QA\"}", History.class);
+        assertEquals("", row.getVodFlag());
+        assertEquals("", row.getFlag().getFlag());
+    }
+
     private final class Rows extends HistoryDao {
         @Override public List<History> findAll() { return rows; }
         @Override public List<History> find(int cid, long createTime) { return rows.stream().filter(row -> row.getCid() == cid).toList(); }
         @Override public History find(int cid, String key) { return rows.stream().filter(row -> row.getCid() == cid && row.getKey().equals(key)).findFirst().orElse(null); }
         @Override public List<History> findByName(int cid, String vodName) { return rows.stream().filter(row -> row.getCid() == cid && row.getVodName().equals(vodName)).toList(); }
+        @Override public List<History> findElsewhere(int cid, String vodName, long createTime) { return rows.stream().filter(row -> row.getCid() != cid && row.getCreateTime() >= createTime && row.getVodName() != null && row.getVodName().contains(vodName)).toList(); }
         @Override public void delete(int cid, String key) { rows.removeIf(row -> row.getCid() == cid && row.getKey().equals(key)); }
         @Override public void delete(int cid) { rows.removeIf(row -> row.getCid() == cid); }
         @Override public void delete() { rows.clear(); }
