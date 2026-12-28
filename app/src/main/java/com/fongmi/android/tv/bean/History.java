@@ -96,6 +96,11 @@ public class History implements Diffable<History> {
         return items == null ? Collections.emptyList() : items;
     }
 
+    /** Of the other configurations, watched since then: the rows whose title has this name in it, no more is read of a long history. */
+    public static List<History> elsewhere(int cid, String name, long since) {
+        return AppDatabase.get().getHistoryDao().findElsewhere(cid, name.trim(), since);
+    }
+
     /** Of every configuration, none left out. */
     public static List<History> all() {
         return AppDatabase.get().getHistoryDao().findAll();
@@ -236,8 +241,9 @@ public class History implements Diffable<History> {
         this.vodName = vodName;
     }
 
+    /** "" for none: a row taken over from another device can be without a line, and opening its title would end the app. */
     public String getVodFlag() {
-        return vodFlag;
+        return vodFlag == null ? "" : vodFlag;
     }
 
     public void setVodFlag(String vodFlag) {

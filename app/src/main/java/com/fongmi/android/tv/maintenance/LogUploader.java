@@ -287,7 +287,9 @@ public final class LogUploader {
         Counted out = new Counted(new java.util.zip.GZIPOutputStream(new java.security.DigestOutputStream(new FileOutputStream(target), hash), 8192));
         try (out) {
             out.write(lead);
-            store.stream(batch, out);
+            CleanLines log = new CleanLines(out);
+            store.stream(batch, log);
+            log.end();
             if (tail.length > 0 && out.last != '\n') out.write('\n');
             out.write(tail);
         }
@@ -336,6 +338,49 @@ public final class LogUploader {
             head.append(now).append("\tupload_summary\tfailed error=").append(fault.getClass().getSimpleName()).append('\n');
         }
         return head.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /**
+     * The log as it is sent. What 3.8.1 and older wrote waits in it after an update, and they left addresses of the network
+     * and cookies written as JSON in an error's own words (user 2026-12-26: 不涉及到ip和网盘cookie): their lines are cleaned
+     * once more. Those of this version, from its app_start on, are clean as they were written.
+     */
+    static final class CleanLines extends OutputStream {
+        // Longer than any line the log takes; the rest of a file without line ends is not kept in memory.
+        private static final int MAX_LINE = 65536;
+        private final OutputStream out;
+        private final ByteArrayOutputStream line = new ByteArrayOutputStream();
+        private boolean own;
+
+        CleanLines(OutputStream out) {
+            this.out = out;
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            if (b == '\n') {
+                end();
+                out.write(b);
+            } else if (line.size() < MAX_LINE) {
+                line.write(b);
+            }
+        }
+
+        @Override
+        public void write(byte[] bytes, int offset, int length) throws IOException {
+            for (int i = offset; i < offset + length; i++) write(bytes[i]);
+        }
+
+        /** What is there of a line goes out, also of a last one that breaks off. */
+        void end() throws IOException {
+            if (line.size() == 0) return;
+            // Not line.toString(Charset): Android has that one from 13 on only.
+            String text = new String(line.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+            line.reset();
+            int start = text.indexOf("\tapp_start\t");
+            if (start >= 0) own = text.startsWith(BuildConfig.VERSION_NAME + "/", start + "\tapp_start\t".length());
+            out.write((own ? text : com.fongmi.android.tv.diagnostics.LogSanitizer.line(text)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
     }
 
     /** Hands the log's lines to the summary as they stream past. */
