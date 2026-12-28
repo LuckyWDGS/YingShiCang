@@ -240,6 +240,15 @@ public class SiteApi {
      */
     private static final int AI_DRAMA_WAIT_MS = 4000;
 
+    private static final com.fongmi.android.tv.api.compat.AiDramaIdentity AI_DRAMA_IDENTITY = new com.fongmi.android.tv.api.compat.AiDramaIdentity(
+            SystemClock::elapsedRealtime, line -> DiagnosticLog.write(App.get(), "drama_identity", line));
+
+    /** The build AiDramaIdentity and UnbrokenSearch are made for: not those that run on Python. */
+    private static boolean isJavaDrama(Site site, Spider spider) {
+        return com.fongmi.android.tv.discovery.AiDramaRunner.supportedApi(site.getApi())
+                && com.fongmi.android.tv.api.compat.PythonPluginCompatibility.isJavaAiDj(spider);
+    }
+
     private static <T> T crawlerCall(Spider spider, String op, Callable<T> operation) throws Exception {
         return crawlerCall(spider, null, op, operation);
     }
@@ -709,7 +718,9 @@ public class SiteApi {
             long spiderStart = SystemClock.elapsedRealtime();
             String detailContent;
             try {
-                detailContent = spiderCall(spider, "detail", Constant.TIMEOUT_VOD, () -> spider.detailContent(Arrays.asList(id)));
+                Callable<String> detail = () -> spiderCall(spider, "detail", Constant.TIMEOUT_VOD, () -> spider.detailContent(Arrays.asList(id)));
+                detailContent = isJavaDrama(site, spider) ? AI_DRAMA_IDENTITY.ask(com.fongmi.android.tv.follow.FollowCheckScope.isActive(), detail, () -> spiderCall(spider, "renew", Constant.TIMEOUT_VOD,
+                        () -> com.github.catvod.net.WaitLimit.withheld(() -> spider.searchContent("a", false)))) : detail.call();
             } finally {
                 SPIDER_MS.set(SystemClock.elapsedRealtime() - spiderStart);
             }
@@ -854,9 +865,11 @@ public class SiteApi {
             scope.checkCancellation();
             // Only the verified base implementation has no optional pagination.
             if (hasPage && SpiderSearchCapability.hasDefaultPagination(spider)) return Result.empty();
-            String searchContent = crawlerCall(spider, scope, "search", () -> WoggAddressCompatibility.search(spider,
+            Callable<String> search = () -> crawlerCall(spider, scope, "search", () -> WoggAddressCompatibility.search(spider,
                     scope::remainingMillis, scope::checkCancellation,
                     () -> hasPage ? spider.searchContent(keyword, quick, page) : spider.searchContent(keyword, quick)));
+            String searchContent = isJavaDrama(site, spider) ? UnbrokenSearch.call(com.fongmi.android.tv.utils.Task.dramaSearchExecutor(), scope,
+                    com.fongmi.android.tv.follow.FollowCheckScope.carried(search)) : search.call();
             scope.checkCancellation();
             if (!quick && com.fongmi.android.tv.api.compat.SixVSearchCompatibility.emptyFirstPage(searchContent, page)
                     && com.fongmi.android.tv.api.compat.SixVSearchCompatibility.supports(spider, site.getExt())) {

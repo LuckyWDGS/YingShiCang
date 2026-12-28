@@ -153,6 +153,8 @@ public final class AiDramaRunner {
         volatile boolean pageAccepted;
         // The page in hand was the plugin saying "nothing for these filters".
         volatile boolean noResults;
+        // The page asked for last: one called off can still answer beside it, and its answer says nothing of this one.
+        volatile Object pageAsked;
         volatile boolean metadataAccepted;
         boolean metadataOnly;
         Work(long token, int page, AiDramaCatalog.State state, long timeout) {
@@ -481,13 +483,14 @@ public final class AiDramaRunner {
         // plugin failures on TV devices.
         if (!valid(work)) throw new CancellationException();
         work.noResults = false;
+        Object asked = work.pageAsked = new Object();
         try {
             return SiteApi.discoveryPage(site, requested.categoryId(), page, requested.extend(), client, work::track);
         } catch (Exception error) {
             if (!noResults(error)) throw error;
             // The plugin's way of saying this choice of filters has nothing (more): an empty last page,
             // not a failure to retry twice and report (Xiaomi TV log 2026-11-08, seven in seven seconds).
-            work.noResults = true;
+            if (work.pageAsked == asked) work.noResults = true;
             return Result.empty();
         }
     }

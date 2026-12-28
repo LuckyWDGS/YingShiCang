@@ -13,6 +13,11 @@ public final class FollowCheckScope {
         return Boolean.TRUE.equals(ACTIVE.get());
     }
 
+    /** The action for another thread, in the scope this thread is in now. */
+    public static <T> Callable<T> carried(Callable<T> action) {
+        return isActive() ? () -> call(action) : action;
+    }
+
     static <T> T call(Callable<T> action) throws Exception {
         Boolean previous = ACTIVE.get();
         ACTIVE.set(true);

@@ -20,10 +20,12 @@ public final class WaitLimit implements Interceptor {
 
     private static final class Scope {
         final int millis;
+        final boolean withheld;
         IOException unanswered;
 
-        Scope(int millis) {
+        Scope(int millis, boolean withheld) {
             this.millis = millis;
+            this.withheld = withheld;
         }
     }
 
@@ -33,8 +35,16 @@ public final class WaitLimit implements Interceptor {
      * plugin may keep that to itself and complain of an empty answer instead.
      */
     public static <T> T within(int millis, Callable<T> operation) throws Exception {
+        return run(new Scope(millis, false), operation);
+    }
+
+    /** Runs the operation with every request it makes failing at once: none leaves the app. */
+    public static <T> T withheld(Callable<T> operation) throws Exception {
+        return run(new Scope(0, true), operation);
+    }
+
+    private static <T> T run(Scope scope, Callable<T> operation) throws Exception {
         Scope before = SCOPE.get();
-        Scope scope = new Scope(millis);
         SCOPE.set(scope);
         try {
             return operation.call();
@@ -53,6 +63,7 @@ public final class WaitLimit implements Interceptor {
         Scope scope = SCOPE.get();
         // A plugin's own local server answers only once what is behind it has.
         if (scope == null || OkHttp.isLocal(chain.request().url().host())) return chain.proceed(chain.request());
+        if (scope.withheld) throw new IOException("Request withheld");
         try {
             return chain.withConnectTimeout(lower(chain.connectTimeoutMillis(), scope.millis), TimeUnit.MILLISECONDS)
                     .withReadTimeout(lower(chain.readTimeoutMillis(), scope.millis), TimeUnit.MILLISECONDS)

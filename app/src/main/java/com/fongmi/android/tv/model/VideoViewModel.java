@@ -6,6 +6,7 @@ import androidx.lifecycle.MutableLiveData;
 import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.api.SiteApi;
+import com.fongmi.android.tv.api.compat.AiDramaIdentity;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Vod;
@@ -159,6 +160,7 @@ public class VideoViewModel extends SiteViewModel implements VodDataSource {
             // Confirm a valid-but-empty response once before hiding its card.
         }
         catch (Exception error) {
+            if (error instanceof AiDramaIdentity.Refused) throw error;
             if (Thread.currentThread().isInterrupted() || ResourceHealth.failureStatus(error) != ResourceHealth.Status.TRANSIENT) throw error;
         }
         // One fresh attempt stays inside the original total request deadline.

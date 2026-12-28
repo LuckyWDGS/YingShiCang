@@ -592,6 +592,8 @@ public class JarLoader {
                 if (PythonPluginCompatibility.requiresRuntime(spider)) {
                     PythonRuntime.prepare();
                     context = PythonPluginCompatibility.hostContext(context);
+                } else if (PythonPluginCompatibility.isJavaAiDj(spider)) {
+                    context = PythonPluginCompatibility.hostContext(context);
                 }
                 checkCancellation();
                 long trail = com.fongmi.android.tv.diagnostics.CrashTrail.begin(SiteApi.apiLabel(api) + ".init", pack);

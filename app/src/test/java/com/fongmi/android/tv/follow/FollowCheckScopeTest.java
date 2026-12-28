@@ -43,6 +43,17 @@ public class FollowCheckScopeTest {
     }
 
     @Test
+    public void anotherThreadThatDoesTheWorkIsInTheSameScope() throws Exception {
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        try {
+            assertTrue(FollowCheckScope.call(() -> worker.submit(FollowCheckScope.carried(FollowCheckScope::isActive)).get(3, TimeUnit.SECONDS)));
+            assertFalse(worker.submit(FollowCheckScope.carried(FollowCheckScope::isActive)).get(3, TimeUnit.SECONDS));
+        } finally {
+            worker.shutdownNow();
+        }
+    }
+
+    @Test
     public void nestedCallKeepsOuterBackgroundScope() throws Exception {
         FollowCheckScope.call(() -> {
             assertEquals("result", FollowCheckScope.call(() -> "result"));
