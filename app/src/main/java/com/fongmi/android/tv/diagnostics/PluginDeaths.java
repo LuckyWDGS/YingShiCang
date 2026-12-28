@@ -5,6 +5,8 @@ import android.app.ApplicationExitInfo;
 import android.content.Context;
 import android.os.Build;
 
+import androidx.annotation.RequiresApi;
+
 import java.util.Collections;
 import java.util.List;
 
@@ -50,13 +52,44 @@ public final class PluginDeaths {
         String trail = CrashTrail.leftRaw();
         List<CrashTrail.Creating> names = CrashTrail.creating(trail);
         if (names.isEmpty() || Build.VERSION.SDK_INT < 30) return Collections.emptyList();
+        ApplicationExitInfo last = last(context);
+        if (last == null || !ended(crashed(last.getReason(), last.getStatus()), CrashTrail.writtenAt(trail), last.getTimestamp())) return Collections.emptyList();
+        return names;
+    }
+
+    /** How the last main process ended, as the system wrote it down. */
+    @RequiresApi(30)
+    private static ApplicationExitInfo last(Context context) {
         ActivityManager manager = context.getSystemService(ActivityManager.class);
         ApplicationExitInfo last = null;
         for (ApplicationExitInfo exit : manager.getHistoricalProcessExitReasons(null, 0, 3)) {
             if (context.getPackageName().equals(exit.getProcessName()) && (last == null || exit.getTimestamp() > last.getTimestamp())) last = exit;
         }
-        if (last == null || !ended(crashed(last.getReason(), last.getStatus()), CrashTrail.writtenAt(trail), last.getTimestamp())) return Collections.emptyList();
-        return names;
+        return last;
+    }
+
+    /**
+     * The process before this one crashed, in Java or in native code. Older systems (below Android 11) keep no record, and
+     * on newer ones it may be missing: then it is an ending with a page of the app in front. Asked only for a page Android
+     * brings back; one the user closed has none. A Java crash behind another app is not told: the crash screen's library
+     * then ends the process by SIGKILL.
+     */
+    public static boolean crashed(Context context) {
+        String trail = CrashTrail.leftRaw();
+        if (Build.VERSION.SDK_INT < 30) return CrashTrail.inFront(trail);
+        try {
+            ApplicationExitInfo last = last(context);
+            if (last != null) return crashed(last.getReason(), last.getStatus(), last.getTimestamp(), trail);
+        } catch (RuntimeException unknown) {
+            // The trail alone.
+        }
+        return CrashTrail.inFront(trail);
+    }
+
+    /** A record from before the trail's last change is an earlier process's (the two clocks are read a moment apart). */
+    static boolean crashed(int reason, int status, long exitAt, String trail) {
+        if (exitAt < CrashTrail.writtenAt(trail) - 1_000) return CrashTrail.inFront(trail);
+        return reason == ApplicationExitInfo.REASON_CRASH || crashed(reason, status);
     }
 
     /** A native crash, recorded just after the trail was last written. */

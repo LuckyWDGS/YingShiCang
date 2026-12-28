@@ -24,6 +24,8 @@ import java.util.regex.Pattern;
 public final class CrashTrail {
 
     static final int SIZE = 1024;
+    /** Behind the trail in the same file: the last look at the libraries and signal handlers (NativeState). */
+    static final int NATIVE_SIZE = 3072;
     private static final int MAX_CALLS = 8;
     private static final Pattern NAME = Pattern.compile("[^A-Za-z0-9_.$-]");
     private static final Pattern KEY = Pattern.compile("[^0-9a-f]");
@@ -36,12 +38,15 @@ public final class CrashTrail {
     public static final int FINGERPRINT = 12;
     // Threads and address space are read again at most this often.
     private static final long LOAD_EVERY_MS = 1_000;
-    private static final Pattern ENCODED = Pattern.compile("at=\\d+ screen=\\S* calls=\\d+( mem=\\S+)?( load=\\S+)?( [^\\s=]+)?");
+    private static final Pattern ENCODED = Pattern.compile("at=\\d+ screen=\\S* calls=\\d+( mem=\\S+)?( load=\\S+)?( away=\\d+)?( [^\\s=]+)?");
+    // It ends in a word of its own: one the crash cut short may read like a whole one.
+    private static final String WHOLE = " whole";
+    private static final Pattern NATIVE = Pattern.compile("at=\\d+ kernel=\\S+( [a-z]+=\\S+)*" + WHOLE);
 
     private static final State STATE = new State();
     private static final AtomicLong SAMPLED = new AtomicLong();
-    private static MappedByteBuffer map;
-    private static volatile String left = "";
+    private static volatile MappedByteBuffer map;
+    private static volatile String left = "", leftNative = "";
 
     private CrashTrail() {
     }
@@ -50,11 +55,15 @@ public final class CrashTrail {
     static synchronized void install(File file) {
         if (map != null) return;
         try (RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
-            if (raf.length() != SIZE) raf.setLength(SIZE);
-            MappedByteBuffer mapped = raf.getChannel().map(FileChannel.MapMode.READ_WRITE, 0, SIZE);
-            byte[] bytes = new byte[SIZE];
+            if (raf.length() != SIZE + NATIVE_SIZE) raf.setLength(SIZE + NATIVE_SIZE);
+            MappedByteBuffer mapped = raf.getChannel().map(FileChannel.MapMode.READ_WRITE, 0, SIZE + NATIVE_SIZE);
+            byte[] bytes = new byte[SIZE], state = new byte[NATIVE_SIZE];
             mapped.get(bytes);
+            mapped.get(state);
             left = decode(bytes);
+            leftNative = decodeNative(state);
+            // This process has not looked yet; what the last one saw is not its own.
+            put(mapped, SIZE, NATIVE_SIZE, "");
             map = mapped;
             store();
         } catch (Throwable ignored) {
@@ -77,6 +86,8 @@ public final class CrashTrail {
         sample(now);
         long token = STATE.begin(what, pack, now);
         store();
+        if (what.equals(ENTRY)) NativeWatch.packageStarts();
+        else NativeWatch.touched();
         return token;
     }
 
@@ -92,11 +103,29 @@ public final class CrashTrail {
     }
 
     public static void end(long token) {
-        if (STATE.end(token)) store();
+        boolean entry = STATE.isEntry(token);
+        if (!STATE.end(token)) return;
+        store();
+        if (entry) NativeWatch.packageStarts();
+        else NativeWatch.touched();
     }
 
     public static void screen(String name) {
-        if (STATE.screen(name)) store();
+        if (!STATE.screen(name)) return;
+        store();
+        NativeWatch.touched();
+    }
+
+    /** No page of the app is in front any more; the next one that comes up ends that. */
+    public static void away() {
+        STATE.away(System.currentTimeMillis());
+        store();
+    }
+
+    /** What NativeWatch saw at its last look. Its thread alone writes there, so no plugin call has to wait for it. */
+    static void nativeState(String state, long now) {
+        MappedByteBuffer target = map;
+        if (target != null) put(target, SIZE, NATIVE_SIZE, "at=" + now + " " + state + WHOLE);
     }
 
     /** The system asked the app to free memory (onTrimMemory level, or "low"), with what was still free. */
@@ -110,6 +139,21 @@ public final class CrashTrail {
     /** What the previous process was doing, as ages at the time it died; empty if nothing was left. */
     static String left(long exitTime) {
         return describe(left, exitTime);
+    }
+
+    /** The libraries and signal handlers the previous process had at its last look, with that look's age when it ended; empty if there was none. */
+    static String leftNative(long exitTime) {
+        return describeNative(leftNative, exitTime, writtenAt(left));
+    }
+
+    /** Without an exit record (-1) the age counts to the trail's last change. A record from before the look is another process's. */
+    static String describeNative(String encoded, long exitTime, long trailAt) {
+        if (!NATIVE.matcher(encoded).matches()) return "";
+        int space = encoded.indexOf(' ');
+        long at = Long.parseLong(encoded.substring(3, space));
+        if (exitTime < 0) exitTime = Math.max(at, trailAt);
+        if (exitTime < at - 1_000) return "";
+        return "look=" + Math.max(0, exitTime - at) + "ms " + encoded.substring(space + 1, encoded.length() - WHOLE.length());
     }
 
     /** The suffix of a source class being created (JarLoader): "csp_X.new". */
@@ -169,6 +213,11 @@ public final class CrashTrail {
         return calls;
     }
 
+    /** That trail ends with a page of the app in front. */
+    static boolean inFront(String encoded) {
+        return ENCODED.matcher(encoded).matches() && !encoded.contains(" screen= ") && !encoded.contains(" away=");
+    }
+
     /** Calls still running when the previous process ended, for systems that keep no exit records. */
     static boolean leftCalls() {
         return ENCODED.matcher(left).matches() && !left.contains(" calls=0");
@@ -187,11 +236,30 @@ public final class CrashTrail {
         }
     }
 
-    static String decode(byte[] bytes) {
+    /** The same for the part behind the trail, with no length until the text is there. */
+    private static void put(MappedByteBuffer target, int offset, int size, String text) {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        int length = Math.min(bytes.length, size - 2);
+        target.put(offset, (byte) 0);
+        target.put(offset + 1, (byte) 0);
+        for (int i = 0; i < length; i++) target.put(offset + 2 + i, bytes[i]);
+        target.put(offset + 1, (byte) length);
+        target.put(offset, (byte) (length >> 8));
+    }
+
+    private static String text(byte[] bytes) {
         if (bytes.length < 2) return "";
         int length = ((bytes[0] & 0xff) << 8) | (bytes[1] & 0xff);
-        if (length <= 0 || length > bytes.length - 2) return "";
-        String text = new String(bytes, 2, length, StandardCharsets.UTF_8);
+        return length <= 0 || length > bytes.length - 2 ? "" : new String(bytes, 2, length, StandardCharsets.UTF_8);
+    }
+
+    static String decodeNative(byte[] bytes) {
+        String text = text(bytes);
+        return NATIVE.matcher(text).matches() ? text : "";
+    }
+
+    static String decode(byte[] bytes) {
+        String text = text(bytes);
         // A write cut short by the crash itself is not worth reporting.
         return ENCODED.matcher(text).matches() ? text : "";
     }
@@ -203,14 +271,15 @@ public final class CrashTrail {
         if (exitTime < 0) exitTime = at;
         StringBuilder text = new StringBuilder("idle=").append(Math.max(0, exitTime - at)).append("ms ")
                 .append(parts[1]).append(' ').append(parts[2]);
-        String memory = "", load = "", list = "";
+        String memory = "", load = "", away = "", list = "";
         for (int i = 3; i < parts.length; i++) {
             if (parts[i].startsWith("mem=")) memory = describeMemory(parts[i].substring(4), exitTime);
             else if (parts[i].startsWith("load=")) load = describeLoad(parts[i].substring(5), exitTime);
+            else if (parts[i].startsWith("away=")) away = " away=" + Math.max(0, exitTime - Long.parseLong(parts[i].substring(5))) + "ms";
             else list = parts[i];
         }
         if (!list.isEmpty()) text.append(' ').append(describeCalls(list, exitTime));
-        return text.append(memory).append(load).toString();
+        return text.append(memory).append(load).append(away).toString();
     }
 
     /** The threads and the address space at the last look, and how long before the end that was. */
@@ -254,6 +323,8 @@ public final class CrashTrail {
         private String screen = "";
         private String memory = "none";
         private String load = "";
+        // When the last page left the front; 0 while one is there.
+        private long away;
         private long next;
 
         synchronized long begin(String what, long now) {
@@ -268,15 +339,25 @@ public final class CrashTrail {
             return token;
         }
 
+        synchronized boolean isEntry(long token) {
+            String call = calls.get(token);
+            return call != null && (call.startsWith(ENTRY + "@") || call.startsWith(ENTRY + PACK));
+        }
+
         synchronized boolean end(long token) {
             return calls.remove(token) != null;
         }
 
         synchronized boolean screen(String name) {
             String value = name(name);
-            if (value.equals(screen)) return false;
+            if (value.equals(screen) && away == 0) return false;
             screen = value;
+            away = 0;
             return true;
+        }
+
+        synchronized void away(long now) {
+            away = now;
         }
 
         synchronized void memory(String level, long availMb, long now) {
@@ -300,6 +381,7 @@ public final class CrashTrail {
             StringBuilder text = new StringBuilder("at=").append(now).append(" screen=").append(screen).append(" calls=").append(calls.size())
                     .append(" mem=").append(memory);
             if (!load.isEmpty()) text.append(" load=").append(load);
+            if (away > 0) text.append(" away=").append(away);
             if (calls.isEmpty()) return text.toString();
             List<String> newest = new ArrayList<>(calls.values());
             for (int i = 0; newest.size() > MAX_CALLS && i < newest.size(); ) {

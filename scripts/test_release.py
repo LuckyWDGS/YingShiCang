@@ -109,6 +109,14 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(release.missing_addresses(github_only, addresses), ["mirror"])
         self.assertEqual(release.missing_addresses(both, {"mirror": ""}), ["mirror"])
 
+    def test_the_signal_library_is_looked_for_by_processor(self):
+        path = self.package("signals.apk", b"dex")
+        self.assertFalse(release.has_signal_library(path, "arm64-v8a"))
+        with zipfile.ZipFile(path, "a") as archive:
+            archive.writestr("lib/arm64-v8a/libyscsignals.so", b"elf")
+        self.assertTrue(release.has_signal_library(path, "arm64-v8a"))
+        self.assertFalse(release.has_signal_library(path, "armeabi-v7a"))
+
     def test_release_files_must_still_match_the_manifest(self):
         names = release.release_names("3.6.12")
         self.assertEqual(names["arm64-v8a"], "YingShiCang-3.6.12-tv-arm64-v8a.apk")

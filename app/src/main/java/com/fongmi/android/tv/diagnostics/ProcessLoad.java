@@ -61,9 +61,13 @@ final class ProcessLoad {
     }
 
     private static String status() {
-        byte[] buffer = new byte[4096];
+        return status(new File("/proc/self/status"), new byte[4_096]);
+    }
+
+    /** A small file of /proc, or "" when it cannot be read. */
+    static String status(File file, byte[] buffer) {
         int length = 0;
-        try (InputStream in = new FileInputStream("/proc/self/status")) {
+        try (InputStream in = new FileInputStream(file)) {
             for (int read; length < buffer.length && (read = in.read(buffer, length, buffer.length - length)) > 0; ) length += read;
             return new String(buffer, 0, length, StandardCharsets.US_ASCII);
         } catch (IOException | RuntimeException unreadable) {

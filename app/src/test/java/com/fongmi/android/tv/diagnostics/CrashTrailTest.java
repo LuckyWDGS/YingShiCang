@@ -15,6 +15,11 @@ public class CrashTrailTest {
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
 
+    private static String keptNative(java.io.File file) throws java.io.IOException {
+        byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
+        return CrashTrail.decodeNative(java.util.Arrays.copyOfRange(bytes, CrashTrail.SIZE, bytes.length));
+    }
+
     private static byte[] stored(String text) {
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8), file = new byte[CrashTrail.SIZE];
         file[0] = (byte) (bytes.length >> 8);
@@ -181,8 +186,20 @@ public class CrashTrailTest {
     @Test
     public void theNextProcessReadsWhatTheLastOneLeft() throws Exception {
         java.io.File file = folder.newFile("trail");
-        java.nio.file.Files.write(file.toPath(), stored("at=1000 screen=LiveActivity calls=1 csp_A.detail@400"));
+        byte[] both = java.util.Arrays.copyOf(stored("at=1000 screen=LiveActivity calls=1 csp_A.detail@400"), CrashTrail.SIZE + CrashTrail.NATIVE_SIZE);
+        System.arraycopy(stored("at=900 kernel=linker64:11 chain=none whole"), 0, both, CrashTrail.SIZE, 100);
+        java.nio.file.Files.write(file.toPath(), both);
         CrashTrail.install(file);
+        assertEquals("look=600ms kernel=linker64:11 chain=none", CrashTrail.leftNative(1_500));
+        // No exit record: to the trail's last change, at 1000.
+        assertEquals("look=100ms kernel=linker64:11 chain=none", CrashTrail.leftNative(-1));
+        // This process has not looked yet, and the next one must not take the last one's for its own.
+        assertEquals("", keptNative(file));
+        CrashTrail.nativeState("kernel=linker64:4;libsigchain.so:11 chain=default:11 blocked=0 libs=2:a.so,b.so own=0 anon=0/0KB", 7_000);
+        assertEquals("at=7000 kernel=linker64:4;libsigchain.so:11 chain=default:11 blocked=0 libs=2:a.so,b.so own=0 anon=0/0KB whole", keptNative(file));
+        // Longer than its place: the end is missing, so it is none.
+        CrashTrail.nativeState("kernel=" + "x".repeat(5_000), 8_000);
+        assertEquals("", keptNative(file));
         assertEquals("idle=500ms screen=LiveActivity calls=1 csp_A.detail:1100ms", CrashTrail.left(1_500));
         assertTrue(CrashTrail.leftCalls());
         long token = CrashTrail.begin("csp_B.player");
@@ -247,5 +264,52 @@ public class CrashTrailTest {
         // Written before the memory field existed: nothing is said about memory.
         assertEquals("idle=0ms screen=A calls=1 x:100ms", CrashTrail.describe(CrashTrail.decode(stored("at=900 screen=A calls=1 x@800")), -1));
         assertEquals("idle=0ms screen=A calls=1 x:100ms", CrashTrail.describe("at=900 screen=A calls=1 mem=bad x@800", -1));
+    }
+
+    @Test
+    public void whetherAPageWasInFrontIsToldAndNoOlderTrailIsRefused() {
+        CrashTrail.State state = new CrashTrail.State();
+        assertFalse(CrashTrail.inFront(state.encode(900)));
+        state.screen("CollectActivity");
+        assertTrue(CrashTrail.inFront(state.encode(1_000)));
+        state.away(2_000);
+        state.begin("csp_A.search", 2_500);
+        String left = CrashTrail.decode(stored(state.encode(3_000)));
+        assertFalse(CrashTrail.inFront(left));
+        assertEquals("idle=1000ms screen=CollectActivity calls=1 csp_A.search:1500ms trim=none away=2000ms", CrashTrail.describe(left, 4_000));
+        // The same page again: it is in front once more.
+        assertTrue(state.screen("CollectActivity"));
+        assertTrue(CrashTrail.inFront(state.encode(3_100)));
+        assertFalse(state.screen("CollectActivity"));
+        // As 3.9.1 wrote it, and nothing at all.
+        assertTrue(CrashTrail.inFront("at=5 screen=VideoActivity calls=0 mem=none load=212/3480@5"));
+        assertFalse(CrashTrail.inFront(""));
+        state.away(3_200);
+        state.end(1);
+        assertTrue(CrashTrail.creating(state.encode(3_300)).isEmpty());
+    }
+
+    /** A package's own start-up is looked at without a pause (NativeWatch.packageStarts). */
+    @Test
+    public void aPackagesEntryIsToldFromOtherCalls() {
+        CrashTrail.State state = new CrashTrail.State();
+        assertTrue(state.isEntry(state.begin(CrashTrail.ENTRY, "1a2b3c4d5e6f", 1)));
+        assertTrue(state.isEntry(state.begin(CrashTrail.ENTRY, 1)));
+        assertFalse(state.isEntry(state.begin("jar.initial", 1)));
+        assertFalse(state.isEntry(99));
+    }
+
+    @Test
+    public void theLastLookAtTheLibrariesIsToldWithItsAge() {
+        String state = "at=9000 kernel=linker64:4,5;libsigchain.so:11 chain=default:11 blocked=0 libs=1:.wexlib1a.so own=0 anon=2/40KB", whole = state + " whole";
+        assertEquals(whole, CrashTrail.decodeNative(stored(whole)));
+        assertEquals("look=500ms " + state.substring(8), CrashTrail.describeNative(whole, 9_500, 9_100));
+        assertEquals("look=100ms " + state.substring(8), CrashTrail.describeNative(whole, -1, 9_100));
+        assertEquals("look=0ms " + state.substring(8), CrashTrail.describeNative(whole, -1, 8_000));
+        // The crash cut the writing short; and a record of an ending before the look is another process's.
+        assertEquals("", CrashTrail.decodeNative(stored(state)));
+        assertEquals("", CrashTrail.describeNative(whole, 7_900, 7_900));
+        assertEquals("", CrashTrail.decodeNative(new byte[CrashTrail.NATIVE_SIZE]));
+        assertEquals("", CrashTrail.describeNative("", 9_500, 9_500));
     }
 }

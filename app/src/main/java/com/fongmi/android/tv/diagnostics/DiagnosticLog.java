@@ -21,12 +21,13 @@ public final class DiagnosticLog {
     public static synchronized void install(Context context) {
         if (store != null) return;
         // The upstream crash UI runs in another process. Keep a single file owner.
-        if (android.os.Build.VERSION.SDK_INT >= 28
-                && !com.fongmi.android.tv.BuildConfig.APPLICATION_ID.equals(android.app.Application.getProcessName())) return;
+        // Below Android 9 too: a P2P film's process put an empty crash trail in place of the main one's.
+        if (!StartupGuard.mainProcess()) return;
         try { store = new RingLog(new File(context.getFilesDir(), "diagnostics"), MAX_BYTES); }
         catch (IOException ignored) { return; }
         crashMarker = new File(context.getFilesDir(), "diagnostics-crash-pending");
         CrashTrail.install(new File(context.getFilesDir(), "diagnostics-trail"));
+        NativeWatch.start();
         Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
             // Bounded emergency write; preserve the platform/upstream crash handler.
@@ -67,6 +68,10 @@ public final class DiagnosticLog {
                     if (exit == last && abnormal(exit.getReason())) {
                         String trail = CrashTrail.left(exit.getTimestamp());
                         if (!trail.isEmpty()) append("crash_context", "reason=" + exit.getReason() + " " + trail);
+                        if (PluginDeaths.crashed(exit.getReason(), exit.getStatus())) {
+                            String state = CrashTrail.leftNative(exit.getTimestamp());
+                            append("crash_native", state.isEmpty() ? "look=none" : state);
+                        }
                     }
                     // Where the main thread was: the system keeps the ANR's thread dump (Android 11+).
                     if (mine && exit.getReason() == android.app.ApplicationExitInfo.REASON_ANR) {
@@ -106,8 +111,13 @@ public final class DiagnosticLog {
                 }
             } catch (Exception ignored) {}
         });
-        // Older systems keep no exit records: say what was still running, whatever ended the process.
-        else if (CrashTrail.leftCalls()) WRITER.execute(() -> append("last_run", CrashTrail.left(-1)));
+        // Older systems keep no exit records: say what was still running or in front, whatever ended the process. A crash
+        // on a thread a plugin left behind has no call running (calls=0).
+        else if (CrashTrail.leftCalls() || CrashTrail.inFront(CrashTrail.leftRaw())) WRITER.execute(() -> {
+            append("last_run", CrashTrail.left(-1));
+            String state = CrashTrail.leftNative(-1);
+            if (!state.isEmpty()) append("last_native", state);
+        });
     }
     /** Killed, out of memory, crashed (Java or native), not responding, failed to start, or over its resource limits. */
     static boolean abnormal(int reason) {

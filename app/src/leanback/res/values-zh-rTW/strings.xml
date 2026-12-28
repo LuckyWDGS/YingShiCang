@@ -20,5 +20,8 @@
     <string name="push_clip">推送剪貼簿內容</string>
     <string name="push_info">使用手機掃描 QR Code，或於瀏覽器輸入網址\n<xliff:g name="name">%s</xliff:g></string>
     <string name="push_no_browser">本機沒有瀏覽器，請用手機掃描 QR Code</string>
+    <string name="search_stopped">搜尋已停止</string>
+    <string name="search_stopped_after_crash">應用程式剛才意外結束，沒有自動重新搜尋「%1$s」。</string>
+    <string name="search_again">重新搜尋</string>
 
 </resources>

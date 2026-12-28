@@ -12,7 +12,7 @@
 
 ## Releases
 
-- Current version is 3.9.1 / versionCode 138 (tag v3.9.1). Only TV (leanback) packages are published; phone builds stay local. Build and publishing steps: `docs/build.md`.
+- Current version is 3.9.1 / versionCode 138 (tag v3.9.1). Only TV (leanback) packages are published; phone builds stay local. Steps: `docs/build.md`.
 - Release notes keep `<!-- ysc-min-version: 2.1.0 -->` plus a `<!-- ysc-important: … -->` reason line, unchanged, by default: devices below 2.1.0 are forced to update. The app reads only the latest release body, so dropping the marker stops forcing. Never add, raise or drop it unless the user says that release is important; ask first.
 - A published version name is never reused (UpdateNotice.isNewer compares names); fixes go out as a new version.
 - Release with `python scripts/release.py check|build|publish` (user 2026-12-05; version from app/build.gradle): `build` stops when signing or an address is missing and looks for each in the packages; `publish` checks the notes' markers, creates the GitHub release and syncs the mirror. LDPlayer comes between the two.
@@ -51,7 +51,7 @@ Each rule is a user decision or a fixed regression.
 - 电影筛选, 电视筛选 and 短剧漫剧 open on the choices that last had cards, per configuration, also after a restart (user 2026-12-26; FilterMemory). Without cards everything is shown instead and the choices stay; three complete empty starts forget them.
 - Weather pill is display only. Location: granted device location, else ipip.net, else ipwho.is. Forecast: Open-Meteo, then wttr.in; a backup that answered goes first for 6 hours. No 约/≈ prefix.
 - 追剧提醒 (default on): 45s after Home shows, up to 10 favorites/recent series, one detail at a time, every 6h (3 days for single episodes); a count only goes up; the first look reports nothing; opening the title clears the mark. New seasons (user 2026-12-27; SeasonList): the title's own source is searched once a day; the card of the last season watched says 新出第N季 until opened, else 已有第N季. Leaving Home stops the round. FollowCheckScope blocks a plugin's synchronous finish of Home from that background call only.
-- The TV never asks for the notification permission. The phone build still asks.
+- Only the phone build asks for the notification permission.
 - SourceWarmup: 10s after Home shows, one plugin at a time (home site, favorites, recent history; all with ≥ 3 GB RAM), stops when Home is left, once per configuration revision.
 
 ### Updates
@@ -63,7 +63,7 @@ Each rule is a user decision or a fixed regression.
 
 - Automatic loads (Home start, a screen that needs it first) start from the saved copy of the same address when it is under 24h old, then check the address once in the background: same → the copy is renewed; changed → saved and used from the next start; no answer → kept; an explicit refusal (msg, no sites, 4xx other than 408/429) → the copy is dropped. Loads the user asks for (refresh, another line, restore) go to the network first, falling back to the copy only on network failure, never on an explicit refusal. On network failure the copy is used whatever its age (user 2026-11-23); the 24h only decide whether a start may skip asking first.
 - Start-up guard (user 2026-11-23): a configuration load arms StartupGuard; 15s alive after the load, a failed load, or the app going to the background disarms it. Two launches in a row that ended while armed stop automatic loads (VOD, and the live plugin package) until the user asks: Home shows 已暂停加载配置 with 重新加载 (focused) / 暂不加载 / 更换配置 (线路 when there are other lines). A load the user asks for starts the count again; asked for while paused it is one try, after which the next launch is paused again and says so (user 2026-11-29). An ending the system records as asked for (Android 11+) does not count. The app never repairs or bypasses a plugin.
-- A screen opened before anything loaded the configuration starts the load itself: details via VodDataSource.awaitConfig, search via CollectActivity.awaitConfig.
+- A screen opened before anything loaded the configuration starts the load itself (awaitConfig). Brought back after a crash, the results page waits for 重新搜索 (user 2026-12-28; RestoredSearch).
 - Catalogs (urls/storeHouse; #57, user 2026-12-15; live, nested 12-17) are subscriptions (CatalogStore) trying one line, the last that worked else the first; a failure keeps the line in use and opens 线路 (直播线路) on them: stores left (a store's stores under it, two deep), lines right. Refresh or removal keeps used lines, history, favourites.
 - Configuration is reached directly on the LAN (bare IP:port, no pairing or token); a newly added line is activated at once with rollback, duplicates are safe; the page shows the switch's result. IDN hosts are accepted. HTTPS uses platform validation and refuses downgrade redirects.
 - The app carries no plugin package of its own (user 2026-11-30). An online download wins, then the copy an online load verified within the last day; a new installation without the network has no plugin until it is online. A start from the saved configuration whose package declares no fixed checksum loads the copy an online load verified within the last 24h first, without the network, and fetches the package 10s later for the next start (plugin_refresh same/changed/kept; user 2026-11-23).

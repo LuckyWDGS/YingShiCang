@@ -32,12 +32,14 @@ import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.databinding.ActivityCollectBinding;
+import com.fongmi.android.tv.diagnostics.PluginDeaths;
 import com.fongmi.android.tv.discovery.AiDramaRunner;
 import com.fongmi.android.tv.discovery.ShortDramaTitles;
 import com.fongmi.android.tv.discovery.SourceEmptyNotice;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.android.tv.resource.ResourceHealth;
+import com.fongmi.android.tv.search.RestoredSearch;
 import com.fongmi.android.tv.search.SearchPaging;
 import com.fongmi.android.tv.search.LastSources;
 import com.fongmi.android.tv.search.SearchResultRanker;
@@ -163,8 +165,48 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
             takeAnswers();
             searchEnded();
         });
+        binding.searchAgain.setOnClickListener(view -> searchAgain());
+        if (waits(savedInstanceState)) waitForUser();
+        else search();
+    }
+
+    // The process that left the page's state, and that the page was waiting for 重新搜索 then (RestoredSearch).
+    private static final String STATE_RUN = "run", STATE_WAITING = "waiting";
+    private static final String RUN = android.os.Process.myPid() + "-" + android.os.Process.getStartElapsedRealtime();
+    private boolean waiting;
+
+    private boolean waits(Bundle state) {
+        return state != null && RestoredSearch.waits(state.getString(STATE_RUN), RUN, state.getBoolean(STATE_WAITING), () -> PluginDeaths.crashed(App.get()));
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString(STATE_RUN, RUN);
+        state.putBoolean(STATE_WAITING, waiting);
+    }
+
+    /** Brought back after a crash: nothing is asked, and no configuration loaded for it, until the user wants it. */
+    private void waitForUser() {
+        showWaiting(true);
+        binding.progress.setText(R.string.search_stopped);
+        binding.searchAgain.requestFocus();
+        updateEmpty();
+        com.fongmi.android.tv.diagnostics.DiagnosticLog.write(this, "search_waits", "why=crash");
+    }
+
+    /** The empty column of sources and the empty grid can hold the focus as well: the remote stood there, and OK did nothing (LDPlayer 2026-12-28). */
+    private void showWaiting(boolean on) {
+        waiting = on;
+        binding.searchAgain.setVisibility(on ? View.VISIBLE : View.GONE);
+        ((View) binding.sources.getParent()).setVisibility(on ? View.GONE : View.VISIBLE);
+        binding.results.setVisibility(on ? View.GONE : View.VISIBLE);
+    }
+
+    private void searchAgain() {
+        com.fongmi.android.tv.diagnostics.DiagnosticLog.write(this, "search_waits", "outcome=searched");
         search();
     }
+
     private void takeAnswers() {
         for (Result batch : model.takeSearch()) append(batch.getSearchRawList(), false);
     }
@@ -303,6 +345,8 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         searchComplete = false;
     }
     private void search() {
+        boolean waited = waiting;
+        if (waited) showWaiting(false);
         forgetResults();
         String title = Objects.toString(getIntent().getStringExtra(EXTRA_TARGET_TITLE), "");
         target = title.isEmpty() ? null : SearchResultRanker.target(title, expectedYear());
@@ -313,6 +357,8 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
         termRankers = terms.stream().map(SearchResultRanker::query).toList();
         if (getIntent().getBooleanExtra(EXTRA_RECORD, false)) Setting.putKeyword(saveKeyword());
         searchSources.search(this::startSearch);
+        // The button that had the remote is gone, pressed or because another search came in (the phone's push).
+        if (waited) binding.allSource.getChildAt(0).requestFocus();
         if (searchSources.isWaitingForConfig()) awaitConfig();
     }
     /**
@@ -595,7 +641,8 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
     private static String identity(Vod item) { return item.getSiteKey() + "\u0000" + item.getId(); }
     private void updateEmpty() {
         binding.empty.setVisibility(cards.size() == 0 ? View.VISIBLE : View.GONE);
-        if (searchSources.isWaitingForConfig()) binding.empty.setText("正在加载搜索源…");
+        if (waiting) binding.empty.setText(getString(R.string.search_stopped_after_crash, keyword()));
+        else if (searchSources.isWaitingForConfig()) binding.empty.setText("正在加载搜索源…");
         else if (eligible != null && eligible.isEmpty()) binding.empty.setText(SourceEmptyNotice.text(!TextUtils.isEmpty(VodConfig.getUrl()), !VodConfig.get().getSites().isEmpty(), "没有启用的搜索源，请先选择搜索源"));
         else if (target != null && !selected.isEmpty() && paging.emptyScans() >= 3 && !paging.isExhausted(selected))
             binding.empty.setText("此来源暂未找到匹配内容，可点击来源继续查找");
