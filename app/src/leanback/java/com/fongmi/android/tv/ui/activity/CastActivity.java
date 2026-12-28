@@ -344,6 +344,11 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
 
     private final PlaybackService.NavigationCallback mNavigationCallback = new PlaybackService.NavigationCallback() {
         @Override
+        public String kind() {
+            return "cast";
+        }
+
+        @Override
         public void onStop() {
             finish();
         }

@@ -191,6 +191,7 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
      * kept the search going under playback and lost its process again and again (MiTV-ASTP0, 2026-11-23).
      */
     @Override protected void onStop() {
+        SiteApi.searchPageHidden();
         String paused = model.pauseSearch();
         if (!paused.isEmpty()) com.fongmi.android.tv.diagnostics.DiagnosticLog.write(this, "search_paused", paused);
         super.onStop();
@@ -198,6 +199,7 @@ public class CollectActivity extends BaseActivity implements VodPresenter.OnClic
 
     @Override protected void onStart() {
         super.onStart();
+        SiteApi.searchPageShown();
         String resumed = model.resumeSearch();
         if (!resumed.isEmpty()) com.fongmi.android.tv.diagnostics.DiagnosticLog.write(this, "search_resumed", resumed);
     }

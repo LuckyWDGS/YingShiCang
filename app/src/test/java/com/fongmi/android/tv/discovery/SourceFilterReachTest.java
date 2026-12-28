@@ -85,7 +85,49 @@ public class SourceFilterReachTest {
         // The choice in force is never taken from under the user, whatever is found later.
         assertTrue(SourceFilterReach.listed(reach, "genre", 2, "爱情", "爱情"));
         assertTrue(SourceFilterReach.listed(reach, "sort", 2, "S", "U"));
-        // Before any source has answered every choice is listed, as it always was.
-        assertTrue(SourceFilterReach.listed(null, "platform", 5, "Netflix", ""));
+    }
+
+    private static boolean shown(Set<String> reach, String selected) {
+        return SourceFilterReach.listed(reach, "tv_form", 1, "短剧", selected);
+    }
+
+    @Test public void beforeTheRoundHasEndedEveryChoiceIsListedButShortDramasNobodyHas() {
+        for (List<List<Category>> known : List.of(List.<List<Category>>of(), List.of(PLAIN))) {
+            Set<String> tv = SourceFilterReach.early(5, known), movie = SourceFilterReach.early(4, known);
+            for (DiscoveryCatalog.Group group : DiscoveryCatalog.groups(5)) for (int i = 0; i < group.options.size(); i++) {
+                String value = group.options.get(i).value;
+                assertEquals(value, !value.equals("短剧"), SourceFilterReach.listed(tv, group.key, i, value, ""));
+            }
+            for (DiscoveryCatalog.Group group : DiscoveryCatalog.groups(4)) for (int i = 0; i < group.options.size(); i++)
+                assertTrue(SourceFilterReach.listed(movie, group.key, i, group.options.get(i).value, ""));
+            // The choice of the last time stays in its row while its sources are being asked.
+            assertTrue(shown(tv, "短剧"));
+        }
+        assertTrue(shown(SourceFilterReach.early(5, List.of(PLAIN, List.of(category("短剧")))), ""));
+    }
+
+    /** Under 短剧 the source of 短剧漫剧 is not asked: the forms it may offer stay, and nothing but forms is added. */
+    @Test public void theFormsStayWhileASourceIsLeftOut() {
+        Set<String> forms = SourceFilterReach.earlyForms(List.of(PLAIN));
+        assertTrue(forms.contains(SourceFilterReach.key("tv_form", "悬疑")));
+        assertFalse(forms.contains(SourceFilterReach.key("tv_form", DiscoveryCatalog.SHORT_DRAMA)));
+        assertTrue(forms.stream().allMatch(choice -> choice.startsWith("tv_form\0")));
+    }
+
+    @Test public void shortDramasAreListedOnlyWhereASourceHasThem() {
+        assertFalse(shown(SourceFilterReach.of(5, List.of(PLAIN)), ""));
+        assertTrue(shown(SourceFilterReach.of(5, List.of(PLAIN, List.of(category("电影"), category("短剧")))), ""));
+        // Filled with its own filters, a category that has none of the word: still one.
+        assertTrue(shown(SourceFilterReach.of(5, List.of(List.of(category("爽文短剧", facet("class", "类型", "全部", "都市"))))), ""));
+        List<Category> none = List.of(category("短片"), category("短剧情片"), category("AI短剧"), category("AI漫剧"),
+                new Category("own", "短剧", List.of(), false, true));
+        assertFalse(shown(SourceFilterReach.of(5, List.of(none)), ""));
+        assertFalse(shown(SourceFilterReach.early(5, List.of(none)), ""));
+        // The source of 短剧漫剧 counts for the type as before.
+        assertTrue(has(SourceFilterReach.of(5, List.of(none)), "type", "电视剧"));
+        // Without a genre of any source the row 形式 is there for it alone.
+        Set<String> tv = SourceFilterReach.of(5, List.of(List.of(category("短剧"))));
+        assertEquals(List.of("短剧"), DiscoveryCatalog.groups(5).stream().filter(group -> group.key.equals("tv_form"))
+                .flatMap(group -> group.options.stream()).map(option -> option.value).filter(value -> has(tv, "tv_form", value)).toList());
     }
 }

@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="zh-Hant">
+<html lang="zh-CN">
 
 <head>
-    <title>影視</title>
+    <title>影视仓</title>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=0,viewport-fit=cover">
     <meta name="color-scheme" content="light dark">
@@ -15,48 +15,68 @@
     <div id="app">
         <!-- Content -->
         <div class="app-body">
-            <!-- 搜尋 -->
+            <!-- 遥控: number 6 though first, the TV's QR codes open the others by the numbers they have (?tab=4) -->
+            <div id="panel6" class="tab-panel">
+                <div class="panel-content">
+                    <div class="remote-now">
+                        <p id="media_state" class="remote-state" role="status">正在连接电视…</p>
+                        <h1 id="media_title" class="remote-title"></h1>
+                        <p id="media_episode" class="remote-episode"></p>
+                        <div id="media_time" class="remote-time">
+                            <div class="remote-bar"><div id="media_bar"></div></div>
+                            <div class="remote-clock"><span id="media_position"></span><span id="media_duration"></span></div>
+                        </div>
+                    </div>
+                    <button id="media_play" class="md-btn md-btn-filled md-btn-full remote-btn" onclick="remotePlay()" disabled>播放</button>
+                    <div id="media_steps" class="remote-steps">
+                        <button id="media_prev" class="md-btn md-btn-tonal remote-btn" onclick="remoteStep('prev')" disabled>上一集</button>
+                        <button id="media_next" class="md-btn md-btn-tonal remote-btn" onclick="remoteStep('next')" disabled>下一集</button>
+                    </div>
+                    <button id="media_stop" class="md-btn md-btn-tonal md-btn-full remote-btn" onclick="remoteSend('stop')" disabled>退出播放</button>
+                </div>
+            </div>
+            <!-- 搜索 -->
             <div id="panel1" class="tab-panel active">
                 <div class="panel-content">
                     <div class="md-field">
-                        <input id="keyword" class="md-input" type="text" placeholder="請輸入關鍵字..." />
+                        <input id="keyword" class="md-input" type="text" placeholder="请输入关键字..." />
                     </div>
-                    <button class="md-btn md-btn-filled md-btn-full" onclick="search()">確定</button>
+                    <button class="md-btn md-btn-filled md-btn-full" onclick="search()">确定</button>
                 </div>
             </div>
             <!-- 推送 -->
             <div id="panel2" class="tab-panel">
                 <div class="panel-content">
                     <div class="md-field">
-                        <input id="push_url" class="md-input" type="text" placeholder="請輸入播放網址..." />
+                        <input id="push_url" class="md-input" type="text" placeholder="请输入播放网址..." />
                     </div>
-                    <button class="md-btn md-btn-filled md-btn-full" onclick="push()">確定</button>
+                    <button class="md-btn md-btn-filled md-btn-full" onclick="push()">确定</button>
                 </div>
             </div>
-            <!-- 彈幕 -->
+            <!-- 弹幕 -->
             <div id="panel3" class="tab-panel">
                 <div class="panel-content">
                     <div class="field-row">
                         <div class="md-field">
                             <button class="md-btn md-btn-tonal md-btn-full" onclick="showDanmakuModeDialog()">
-                                <span id="danmaku_mode_label">滾動</span>
+                                <span id="danmaku_mode_label">滚动</span>
                                 <svg style="margin-left:auto;flex-shrink:0" width="18" height="18" viewBox="0 0 24 24"><path d="M0 0h24v24H0V0z" fill="none"/><path d="M7 10l5 5 5-5z" fill="currentColor"/></svg>
                             </button>
                         </div>
                         <div class="md-field">
                             <button class="md-btn md-btn-tonal md-btn-full" onclick="showDanmakuSizeDialog()">
-                                <span id="danmaku_size_label">預設</span>
+                                <span id="danmaku_size_label">默认</span>
                                 <svg style="margin-left:auto;flex-shrink:0" width="18" height="18" viewBox="0 0 24 24"><path d="M0 0h24v24H0V0z" fill="none"/><path d="M7 10l5 5 5-5z" fill="currentColor"/></svg>
                             </button>
                         </div>
                     </div>
                     <div class="md-field">
-                        <input id="danmaku_text" class="md-input" type="text" placeholder="請輸入彈幕內容..." />
+                        <input id="danmaku_text" class="md-input" type="text" placeholder="请输入弹幕内容..." />
                     </div>
-                    <button class="md-btn md-btn-filled md-btn-full" onclick="sendDanmaku()">發送</button>
+                    <button class="md-btn md-btn-filled md-btn-full" onclick="sendDanmaku()">发送</button>
                 </div>
             </div>
-            <!-- 設定 -->
+            <!-- 设置 -->
             <div id="panel4" class="tab-panel">
                 <div class="panel-content">
                     <h2 style="margin:0 0 12px">影视仓配置中心</h2>
@@ -81,19 +101,25 @@
             <div id="panel5" class="tab-panel">
                 <input type="file" id="file_uploader" onchange="onFileSelected()" multiple />
                 <div class="md-toolbar">
-                    <button class="md-btn md-btn-tonal" onclick="uploadFile()">上傳檔案</button>
-                    <button class="md-btn md-btn-tonal" onclick="showNewFolderDialog()">新增資料夾</button>
+                    <button class="md-btn md-btn-tonal" onclick="uploadFile()">上传文件</button>
+                    <button class="md-btn md-btn-tonal" onclick="showNewFolderDialog()">新建文件夹</button>
                 </div>
                 <div id="file_list"></div>
             </div>
         </div>
         <!-- M3 Navigation Bar -->
         <nav class="md-nav-bar">
+            <div id="tab6" class="md-nav-item" onclick="showPanel(6)">
+                <div class="md-nav-indicator">
+                    <svg class="md-nav-icon" viewBox="0 0 24 24"><path d="M0 0h24v24H0V0z" fill="none"/><path d="M15 9H9c-.55 0-1 .45-1 1v12c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V10c0-.55-.45-1-1-1zm-3 6c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM7.05 6.05l1.41 1.41C9.37 6.56 10.62 6 12 6s2.63.56 3.54 1.46l1.41-1.41C15.68 4.78 13.93 4 12 4s-3.68.78-4.95 2.05zM12 0C8.96 0 6.21 1.23 4.22 3.22l1.41 1.41C7.26 3.01 9.51 2 12 2s4.74 1.01 6.36 2.64l1.41-1.41C17.79 1.23 15.04 0 12 0z"/></svg>
+                </div>
+                <span class="md-nav-label">遥控</span>
+            </div>
             <div id="tab1" class="md-nav-item active" onclick="showPanel(1)">
                 <div class="md-nav-indicator">
                     <svg class="md-nav-icon" viewBox="0 0 24 24"><path d="M0 0h24v24H0V0z" fill="none"/><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
                 </div>
-                <span class="md-nav-label">搜尋</span>
+                <span class="md-nav-label">搜索</span>
             </div>
             <div id="tab2" class="md-nav-item" onclick="showPanel(2)">
                 <div class="md-nav-indicator">
@@ -105,13 +131,13 @@
                 <div class="md-nav-indicator">
                     <svg class="md-nav-icon" viewBox="0 0 24 24"><path d="M0 0h24v24H0V0z" fill="none"/><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H6l-2 2V4h16v12z"/></svg>
                 </div>
-                <span class="md-nav-label">彈幕</span>
+                <span class="md-nav-label">弹幕</span>
             </div>
             <div id="tab4" class="md-nav-item" onclick="showPanel(4)">
                 <div class="md-nav-indicator">
                     <svg class="md-nav-icon" viewBox="0 0 24 24"><path d="M0 0h24v24H0V0z" fill="none"/><path d="M19.43 12.98c.04-.32.07-.64.07-.98 0-.34-.03-.66-.07-.98l2.11-1.65c.19-.15.24-.42.12-.64l-2-3.46c-.09-.16-.26-.25-.44-.25-.06 0-.12.01-.17.03l-2.49 1c-.52-.4-1.08-.73-1.69-.98l-.38-2.65C14.46 2.18 14.25 2 14 2h-4c-.25 0-.46.18-.49.42l-.38 2.65c-.61.25-1.17.59-1.69.98l-2.49-1c-.06-.02-.12-.03-.18-.03-.17 0-.34.09-.43.25l-2 3.46c-.13.22-.07.49.12.64l2.11 1.65c-.04.32-.07.65-.07.98 0 .33.03.66.07.98l-2.11 1.65c-.19.15-.24.42-.12.64l2 3.46c.09.16.26.25.44.25.06 0 .12-.01.17-.03l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.03.24.24.42.49.42h4c.25 0 .46-.18.49-.42l.38-2.65c.61-.25 1.17-.59 1.69-.98l2.49 1c.06.02.12.03.18.03.17 0 .34-.09.43-.25l2-3.46c.12-.22.07-.49-.12-.64l-2.11-1.65zm-1.98-1.71c.04.31.05.52.05.73 0 .21-.02.43-.05.73l-.14 1.13.89.7 1.08.84-.7 1.21-1.27-.51-1.04-.42-.9.68c-.43.32-.84.56-1.25.73l-1.06.43-.16 1.13-.2 1.35h-1.4l-.19-1.35-.16-1.13-1.06-.43c-.43-.18-.83-.41-1.23-.71l-.91-.7-1.06.43-1.27.51-.7-1.21 1.08-.84.89-.7-.14-1.13c-.03-.31-.05-.54-.05-.74s.02-.43.05-.73l.14-1.13-.89-.7-1.08-.84.7-1.21 1.27.51 1.04.42.9-.68c.43-.32.84-.56 1.25-.73l1.06-.43.16-1.13.2-1.35h1.39l.19 1.35.16 1.13 1.06.43c.43.18.83.41 1.23.71l.91.7 1.06-.43 1.27-.51.7 1.21-1.07.85-.89.7.14 1.13zM12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm0 6c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/></svg>
                 </div>
-                <span class="md-nav-label">設定</span>
+                <span class="md-nav-label">设置</span>
             </div>
             <div id="tab5" class="md-nav-item" onclick="showPanel(5)">
                 <div class="md-nav-indicator">
@@ -121,83 +147,83 @@
             </div>
         </nav>
     </div>
-    <!-- Dialog: 彈幕模式 -->
+    <!-- Dialog: 弹幕模式 -->
     <div id="danmakuModeDialog" class="md-dialog-overlay">
         <div class="md-dialog">
             <div class="md-dialog-title">模式</div>
             <div class="md-dialog-list">
-                <div class="md-dialog-list-item active" data-val="1" onclick="setDanmakuMode(1,'滾動')"><span>滾動</span></div>
-                <div class="md-dialog-list-item" data-val="5" onclick="setDanmakuMode(5,'頂部')"><span>頂部</span></div>
+                <div class="md-dialog-list-item active" data-val="1" onclick="setDanmakuMode(1,'滚动')"><span>滚动</span></div>
+                <div class="md-dialog-list-item" data-val="5" onclick="setDanmakuMode(5,'顶部')"><span>顶部</span></div>
                 <div class="md-dialog-list-item" data-val="4" onclick="setDanmakuMode(4,'底部')"><span>底部</span></div>
                 <div class="md-dialog-list-item" data-val="6" onclick="setDanmakuMode(6,'反向')"><span>反向</span></div>
             </div>
         </div>
     </div>
-    <!-- Dialog: 彈幕大小 -->
+    <!-- Dialog: 弹幕大小 -->
     <div id="danmakuSizeDialog" class="md-dialog-overlay">
         <div class="md-dialog">
             <div class="md-dialog-title">大小</div>
             <div class="md-dialog-list">
                 <div class="md-dialog-list-item" data-val="18" onclick="setDanmakuSize(18,'小')"><span>小</span></div>
-                <div class="md-dialog-list-item active" data-val="25" onclick="setDanmakuSize(25,'預設')"><span>預設</span></div>
+                <div class="md-dialog-list-item active" data-val="25" onclick="setDanmakuSize(25,'默认')"><span>默认</span></div>
                 <div class="md-dialog-list-item" data-val="36" onclick="setDanmakuSize(36,'大')"><span>大</span></div>
             </div>
         </div>
     </div>
-    <!-- Dialog: 本地路徑 -->
+    <!-- Dialog: 本地路径 -->
     <div id="fileInfoDialog" class="md-dialog-overlay">
         <div class="md-dialog">
-            <div class="md-dialog-title">本地路徑</div>
+            <div class="md-dialog-title">本地路径</div>
             <div class="md-dialog-body" id="fileUrl"></div>
             <div class="md-dialog-actions">
-                <button onclick="pushFile(0)" class="md-dialog-btn">關閉</button>
+                <button onclick="pushFile(0)" class="md-dialog-btn">关闭</button>
                 <button onclick="pushFile(1)" class="md-dialog-btn">使用</button>
             </div>
         </div>
     </div>
-    <!-- Dialog: 確認上傳 -->
+    <!-- Dialog: 确认上传 -->
     <div id="uploadTip" class="md-dialog-overlay">
         <div class="md-dialog">
-            <div class="md-dialog-title">確認上傳？</div>
+            <div class="md-dialog-title">确认上传？</div>
             <div class="md-dialog-body" id="uploadTipContent"></div>
             <div class="md-dialog-actions">
                 <button onclick="confirmUpload(0)" class="md-dialog-btn">取消</button>
-                <button onclick="confirmUpload(1)" class="md-dialog-btn">確定</button>
+                <button onclick="confirmUpload(1)" class="md-dialog-btn">确定</button>
             </div>
         </div>
     </div>
-    <!-- Dialog: 新增資料夾 -->
+    <!-- Dialog: 新建文件夹 -->
     <div id="newFolder" class="md-dialog-overlay">
         <div class="md-dialog">
-            <div class="md-dialog-title">新增資料夾</div>
+            <div class="md-dialog-title">新建文件夹</div>
             <div class="md-dialog-body">
-                <input id="newFolderContent" class="md-input" type="text" placeholder="請輸入資料夾名稱..." />
+                <input id="newFolderContent" class="md-input" type="text" placeholder="请输入文件夹名称..." />
             </div>
             <div class="md-dialog-actions">
                 <button onclick="confirmNewFolder(0)" class="md-dialog-btn">取消</button>
-                <button onclick="confirmNewFolder(1)" class="md-dialog-btn">確定</button>
+                <button onclick="confirmNewFolder(1)" class="md-dialog-btn">确定</button>
             </div>
         </div>
     </div>
-    <!-- Dialog: 刪除資料夾 -->
+    <!-- Dialog: 删除文件夹 -->
     <div id="delFolder" class="md-dialog-overlay">
         <div class="md-dialog">
-            <div class="md-dialog-title">刪除資料夾</div>
+            <div class="md-dialog-title">删除文件夹</div>
             <div class="md-dialog-body" id="delFolderContent"></div>
             <div class="md-dialog-actions">
                 <button onclick="confirmDelFolder(0)" class="md-dialog-btn">取消</button>
-                <button onclick="confirmDelFolder(1)" class="md-dialog-btn error">刪除</button>
+                <button onclick="confirmDelFolder(1)" class="md-dialog-btn error">删除</button>
             </div>
         </div>
     </div>
-    <!-- Dialog: 刪除檔案 -->
+    <!-- Dialog: 删除文件 -->
     <div id="delFile" class="md-dialog-overlay">
         <div class="md-dialog">
-            <div class="md-dialog-title">刪除檔案</div>
+            <div class="md-dialog-title">删除文件</div>
             <div class="md-dialog-body" id="delFileContent"></div>
             <div class="md-dialog-actions">
                 <button onclick="confirmDelFile(0)" class="md-dialog-btn">取消</button>
-                <button onclick="confirmDelFile(1)" class="md-dialog-btn error">刪除</button>
+                <button onclick="confirmDelFile(1)" class="md-dialog-btn error">删除</button>
             </div>
         </div>
     </div>

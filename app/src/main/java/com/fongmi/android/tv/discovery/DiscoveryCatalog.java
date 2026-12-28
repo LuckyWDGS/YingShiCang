@@ -21,6 +21,8 @@ import java.util.Set;
 /** Shared discovery controls and the nonadult home/hot/ranking provider catalog. */
 public final class DiscoveryCatalog {
     public static final int PAGE_SIZE = 20;
+    /** The one 形式 of 电视筛选 that is a category of the sources and no genre: SourceDiscoveryPlanner. */
+    public static final String SHORT_DRAMA = "短剧";
     private static final String API = "https://m.douban.com/rexxar/api/v2/";
     private static final Map<String, String> HEADERS = Map.of(
             "User-Agent", "Mozilla/5.0",
@@ -43,6 +45,15 @@ public final class DiscoveryCatalog {
         private boolean contains(String value) {
             return options.stream().anyMatch(option -> option.value.equals(value));
         }
+    }
+
+    /** A choice of 电视筛选 as another configuration takes it over: whether that one has short dramas is not known. */
+    public static String withoutShortDrama(String choice) {
+        State state = new State(5);
+        state.restore(choice);
+        if (!state.shortDrama()) return choice;
+        state.select("tv_form", "");
+        return state.serialize();
     }
 
     public static List<Group> groups(int tab) {
@@ -78,6 +89,9 @@ public final class DiscoveryCatalog {
             }
             return !previous.equals(values);
         }
+
+        /** The list is of the sources' categories of short dramas alone. */
+        public boolean shortDrama() { return tab == 5 && value("tv_form").equals(SHORT_DRAMA); }
 
         /** True when a row other than the sort is off its first choice, so the list is narrowed. */
         public boolean narrowed() {
@@ -351,7 +365,7 @@ public final class DiscoveryCatalog {
                         labels("region", "地区", "全部地区", "华语", "欧美", "韩国", "日本", "中国大陆", "美国", "中国香港", "中国台湾", "英国", "法国", "德国", "意大利", "西班牙", "印度", "泰国", "俄罗斯"),
                         mapped("sort", "排序", "近期热度", "U", "首映时间", "R", "高分优先", "S"), movieYears),
                 List.of(content, labels("type", "类型", "不限", "电视剧", "综艺"),
-                        labels("tv_form", "电视剧形式", "不限", "喜剧", "爱情", "悬疑", "动画", "武侠", "古装", "家庭", "犯罪", "科幻", "恐怖", "历史", "战争", "动作", "冒险", "传记", "剧情", "奇幻", "惊悚"),
+                        labels("tv_form", "电视剧形式", "不限", SHORT_DRAMA, "喜剧", "爱情", "悬疑", "动画", "武侠", "古装", "家庭", "犯罪", "科幻", "恐怖", "历史", "战争", "动作", "冒险", "传记", "剧情", "奇幻", "惊悚"),
                         labels("show_form", "综艺形式", "不限", "真人秀", "脱口秀", "音乐", "歌舞"),
                         labels("region", "地区", "全部地区", "华语", "欧美", "国外", "韩国", "日本", "中国大陆", "中国香港", "美国", "英国", "泰国", "中国台湾", "意大利", "法国", "德国", "西班牙", "俄罗斯"),
                         mapped("sort", "排序", "近期热度", "U", "首播时间", "R", "高分优先", "S"), tvYears,

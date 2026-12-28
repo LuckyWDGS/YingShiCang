@@ -17,6 +17,7 @@ import java.util.regex.Pattern;
 
 public class Episode implements Parcelable, Diffable<Episode> {
 
+    private static final Pattern PART = Pattern.compile("[0-9零一二三四五六七八九十百集话話期回]\\s*[(（\\[【·:：_-]?\\s*([上中下])(?:集|部|篇|半[场場部集]?)?(?=$|[^\\p{IsHan}])");
     private static final Pattern SEASON = Pattern.compile("(?i)(?<![a-z])s(\\d{1,2})e\\d|第(\\d{1,2})季|第([一二三四五六七八九十])季");
 
     @SerializedName("name")
@@ -114,10 +115,28 @@ public class Episode implements Parcelable, Diffable<Episode> {
 
     public int getScore(String name, int number) {
         if (getName().equalsIgnoreCase(name)) return 100;
-        if (number != -1 && getNumber() == number) return 80;
+        if (number != -1 && getNumber() == number) return partsDiffer(getName(), name) || seasonsDiffer(getName(), name) ? 0 : 80;
         if (number == -1 && name.length() >= 2 && getName().toLowerCase().contains(name.toLowerCase())) return 70;
         if (number == -1 && getName().length() >= 2 && name.toLowerCase().contains(getName().toLowerCase())) return 60;
         return 0;
+    }
+
+    /** 第5集上 and 05下 are two episodes of one number; 第5集 can be either. */
+    public static boolean partsDiffer(String one, String other) {
+        String part = part(one), of = part(other);
+        return !part.isEmpty() && !of.isEmpty() && !part.equals(of);
+    }
+
+    /** 上, 中 or 下 behind an episode's number (第5集下, 05上), or nothing. */
+    public static String part(String name) {
+        Matcher matcher = PART.matcher(name);
+        return matcher.find() ? matcher.group(1) : "";
+    }
+
+    /** Both state a season, and not the same: S01E05 is not S02E05. */
+    public static boolean seasonsDiffer(String one, String other) {
+        int season = season(one), of = season(other);
+        return season != -1 && of != -1 && season != of;
     }
 
     /** The season a name states (S02E05, 第二季), -1 when it states none. */

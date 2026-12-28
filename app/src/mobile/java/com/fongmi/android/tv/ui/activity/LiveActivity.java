@@ -804,6 +804,11 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
 
     private final PlaybackService.NavigationCallback mNavigationCallback = new PlaybackService.NavigationCallback() {
         @Override
+        public String kind() {
+            return "live";
+        }
+
+        @Override
         public void onNext() {
             mLive.nextChannel();
         }

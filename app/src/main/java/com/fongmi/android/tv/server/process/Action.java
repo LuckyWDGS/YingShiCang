@@ -19,6 +19,7 @@ import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.source.SourceManager;
+import com.fongmi.android.tv.ui.activity.PlaybackActivity;
 import com.fongmi.android.tv.utils.FileUtil;
 import com.fongmi.android.tv.utils.Notify;
 import com.github.catvod.net.OkHttp;
@@ -110,7 +111,7 @@ public class Action implements Process {
         PlaybackService service = Server.get().getService();
         if (service == null || TextUtils.isEmpty(type)) return;
         switch (type) {
-            case "play" -> App.post(() -> service.player().play());
+            case "play" -> App.post(() -> { if (!PlaybackActivity.isHeld()) service.player().play(); });
             case "pause" -> App.post(() -> service.player().pause());
             case "stop" -> App.post(service::dispatchStop);
             case "prev" -> App.post(service::dispatchPrev);

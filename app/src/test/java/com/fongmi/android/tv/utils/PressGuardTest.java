@@ -122,6 +122,18 @@ public class PressGuardTest {
         assertFalse(up(DOWN, 1020));
     }
 
+    /** Opening the history: a remote that sends one press twice is caught, a quick second press is meant. */
+    @Test
+    public void aShorterGuardLetsAQuickPressThrough() {
+        guard.arm(OK, 1000, 200);
+        assertTrue(down(OK, 1120));
+        assertTrue(up(OK, 1150));
+        assertFalse(down(OK, 1260));
+        assertFalse(up(OK, 1300));
+        guard.arm(OK, 2000);
+        assertTrue("elsewhere as before", down(OK, 2300));
+    }
+
     /** Down, down, up, up: the second release has no press of its own since the first one opened the panel. */
     @Test
     public void ofTwoPressesThatOverlapTheSecondIsDropped() {

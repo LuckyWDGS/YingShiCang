@@ -102,6 +102,11 @@ public class BaseLoader {
         return null;
     }
 
+    /** How many plugins this process has running, those of live sources included. */
+    public int started() {
+        return jarLoader.started() + pyLoader.started() + jsLoader.started();
+    }
+
     public Spider getSpider(String key) {
         Site site = VodConfig.get().getSite(key);
         Live live = LiveConfig.get().getLive(key);

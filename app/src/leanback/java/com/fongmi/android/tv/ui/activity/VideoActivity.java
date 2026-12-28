@@ -425,6 +425,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.control.action.decode.setOnClickListener(view -> onDecode());
         mBinding.control.action.ending.setOnClickListener(view -> onEnding());
         mBinding.control.action.repeat.setOnClickListener(view -> onRepeat());
+        mBinding.control.action.stopAfter.setOnClickListener(view -> onStopAfter());
         mBinding.control.action.danmaku.setOnClickListener(view -> onDanmaku());
         mBinding.control.action.edition.setOnClickListener(view -> onEdition());
         mBinding.control.action.chapter.setOnClickListener(view -> onChapter());
@@ -632,6 +633,11 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     @Override
+    public boolean isPlayerReadyToSeek() {
+        return player().isReadyToSeek();
+    }
+
+    @Override
     public boolean isPlayerEmpty() {
         return player().isEmpty();
     }
@@ -648,7 +654,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public boolean isLivePlayback() {
-        return service() != null && isOwner() && player().isLive();
+        return service() != null && isOwner() && !player().isEmpty() && player().isLive();
     }
 
     @Override
@@ -701,6 +707,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         updateNavigationKey();
         player().reset();
         player().stop();
+        // The film of the source before is not this one's: with it in hand 退出播放 on the phone, or a media key, passed the page by.
+        player().clear();
     }
 
     @Override
@@ -1426,6 +1434,68 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void onRepeatModeChanged(int repeatMode) {
         mBinding.control.action.repeat.setSelected(player().isRepeatOne());
+        // An episode that begins again has no end to stop at.
+        if (player().isRepeatOne() && mVod.isStopAfter()) setStopAfter(false);
+    }
+
+    private void onStopAfter() {
+        boolean stop = !mVod.isStopAfter();
+        if (stop && player().isRepeatOne()) onRepeat();
+        setStopAfter(stop);
+    }
+
+    private void setStopAfter(boolean stop) {
+        mVod.setStopAfter(stop);
+        updateMoreLabels();
+    }
+
+    // Where the title was left under another configuration, asked while the page is open on it.
+    private androidx.appcompat.app.AlertDialog mElsewhere;
+
+    @Override
+    public boolean asksElsewhere() {
+        return true;
+    }
+
+    @Override
+    public void askElsewhere(int number, String episode, long position) {
+        if (isFinishing() || isDestroyed()) return;
+        // The detail was given again meanwhile: it is the same question.
+        if (mElsewhere != null && mElsewhere.isShowing()) return;
+        // A date or a name of its own (番外) is said as it is; a film has a time only.
+        String time = Util.timeMs(position);
+        String name = number > 0 && number < 10000 ? getString(R.string.vod_elsewhere_number, number) : episode.length() > 20 ? episode.substring(0, 20) + "…" : episode;
+        mElsewhere = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setMessage(name.isEmpty() ? getString(R.string.vod_elsewhere_film, time) : getString(R.string.vod_elsewhere, name, time))
+                .setPositiveButton(R.string.vod_elsewhere_go_on, (dialog, which) -> mVod.answerElsewhere(true))
+                .setNegativeButton(R.string.vod_elsewhere_start, (dialog, which) -> mVod.answerElsewhere(false))
+                .setOnCancelListener(dialog -> mVod.leaveElsewhere()).show();
+        CloudLoginChooser.markOwn(mElsewhere.getWindow().getDecorView());
+        // The remote's next key has to find it, also after a finger opened the title.
+        android.widget.Button go = mElsewhere.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        go.setFocusableInTouchMode(true);
+        go.requestFocus();
+    }
+
+    @Override
+    public void withdrawElsewhere() {
+        if (mElsewhere != null) mElsewhere.dismiss();
+        mElsewhere = null;
+    }
+
+    @Override
+    public void onEpisodeStop() {
+        // Buffering before its end, the film had kept the screen on. Now the TV may go to sleep.
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        updateMoreLabels();
+        // 更多 may still be open, with OK on the button that turned it on: the next OK plays the episode again.
+        if (isFullscreen()) hideControl();
+        Notify.show(R.string.vod_stopped_here);
+    }
+
+    @Override
+    public void renderStopAfter() {
+        updateMoreLabels();
     }
 
     private void checkNext() {
@@ -1640,6 +1710,26 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         return true;
     }
 
+    // Two presses closer than this are one way along the strip and end where it ends: going back to 下集 quickly, or holding
+    // the key on a remote that sends single presses, does not run on to 更多.
+    private static final long STRIP_PAUSE_MS = 300;
+    private long mStripKeyAt;
+    private int mStripKey;
+
+    /** The ends of the strip meet (user 2026-12-28): Left on its first control goes to 更多, twelve presses away, and Right on 更多 back. */
+    private boolean handleStripEnds(KeyEvent event) {
+        boolean left = KeyUtil.isLeftKey(event), right = KeyUtil.isRightKey(event);
+        if (event.getAction() != KeyEvent.ACTION_DOWN || !left && !right || !isVisible(mBinding.control.getRoot())) return false;
+        boolean running = event.getRepeatCount() > 0 || event.getKeyCode() == mStripKey && event.getEventTime() - mStripKeyAt < STRIP_PAUSE_MS;
+        mStripKeyAt = event.getEventTime();
+        mStripKey = event.getKeyCode();
+        View more = mBinding.control.action.more, first = stripFocus(), focus = getCurrentFocus();
+        if (first == timeBar() || focus != (left ? first : more) || running) return false;
+        (left ? more : first).requestFocus();
+        focus.playSoundEffect(left ? android.view.SoundEffectConstants.NAVIGATION_LEFT : android.view.SoundEffectConstants.NAVIGATION_RIGHT);
+        return true;
+    }
+
     /** Side padding 12dp, shrunk 1dp at a time down to 4dp until the visible controls fit the strip's width. */
     private void fitActionStrip() {
         mStripFitPending = false;
@@ -1677,6 +1767,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.control.action.screenInfo.setText(isScreenInfoEnabled() ? R.string.vod_info_on : R.string.vod_info_off);
         mBinding.control.action.netSpeed.setText(isNetSpeedEnabled() ? R.string.vod_speed_on : R.string.vod_speed_off);
         mBinding.control.action.dayTime.setText(isDayTimeEnabled() ? R.string.vod_time_on : R.string.vod_time_off);
+        mBinding.control.action.stopAfter.setText(mVod != null && mVod.isStopAfter() ? R.string.vod_stop_on : R.string.vod_stop_off);
         if (service() != null) mBinding.control.action.player.setText(engineName());
         // Of the title of this page: before its film has an address the button said 硬解 with 视频软解 on, and a press took hardware.
         if (service() != null) mBinding.control.action.decode.setText(player().getDecodeText(getPlaybackKey()));
@@ -1725,7 +1816,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         if (!(fresh instanceof TextView text)) return;
         android.widget.GridLayout grid = mBinding.control.action.moreGrid;
         List<View> own = Arrays.asList(mBinding.control.action.player, mBinding.control.action.decode, mBinding.control.action.render,
-                mBinding.control.action.repeat, mBinding.control.action.screenInfo, mBinding.control.action.netSpeed, mBinding.control.action.dayTime, mBinding.control.action.danmakuPick,
+                mBinding.control.action.repeat, mBinding.control.action.stopAfter, mBinding.control.action.screenInfo, mBinding.control.action.netSpeed, mBinding.control.action.dayTime, mBinding.control.action.danmakuPick,
                 mBinding.control.action.parse, mBinding.control.action.video, mBinding.control.action.edition, mBinding.control.action.chapter);
         for (int i = grid.getChildCount() - 1; i >= 0; i--) {
             View old = grid.getChildAt(i);
@@ -2135,7 +2226,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     private void saveHistory(boolean exit) {
         PlaybackService service = service();
-        boolean owner = service != null && getPlaybackKey().equals(service.player().getKey());
+        // Without an address, as after a web page that gave none, the player still has the place of the film before.
+        boolean owner = service != null && getPlaybackKey().equals(service.player().getKey()) && !service.player().isEmpty();
         long position = owner ? service.player().getPosition() : C.TIME_UNSET;
         long duration = owner ? service.player().getDuration() : C.TIME_UNSET;
         if (mVod != null) mVod.saveHistory(exit, System.currentTimeMillis(), position, duration);
@@ -2168,6 +2260,11 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private final PlaybackService.NavigationCallback mNavigationCallback = new PlaybackService.NavigationCallback() {
+        @Override
+        public String kind() {
+            return "vod";
+        }
+
         @Override
         public void onNext() {
             checkNext();
@@ -2428,6 +2525,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         if (event.getAction() == KeyEvent.ACTION_DOWN && (KeyUtil.isLeftKey(event) || KeyUtil.isRightKey(event)) && !isFullscreen() && mBinding.flag.hasFocus()) mFlagKeyAt = android.os.SystemClock.uptimeMillis();
         if (isVisible(mBinding.control.getRoot()) && isStripControl(getCurrentFocus())) mStripFocus = getCurrentFocus();
         if (handleTimeBarUp(event)) return true;
+        if (handleStripEnds(event)) return true;
         int code = event.getKeyCode();
         boolean direction = code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT;
         if (isFullscreen() && isVisible(mBinding.control.getRoot()) && event.getAction() == KeyEvent.ACTION_DOWN && direction && !isControlFocus(getCurrentFocus()) && !isScrubbing()) {
@@ -2653,7 +2751,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         // Commit the coalesced directional seek before toggling playback. A
         // delayed callback must not resume a pause requested by this key.
         mKeyDown.commitPendingSeek();
-        if (controller().getPlayWhenReady()) {
+        // Over, it counts as playing still: the first press paused that and only the second one played it again.
+        if (controller().getPlayWhenReady() && !isEnded()) {
             // Pausing shows the controls, so remotes without a Menu key can still reach them.
             onPaused();
             showControl(timeBar());
@@ -2690,6 +2789,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private boolean isPluginWindowOver() {
         List<View> own = new ArrayList<>();
         addDialogs(getSupportFragmentManager(), own);
+        if (mElsewhere != null && mElsewhere.isShowing()) own.add(mElsewhere.getWindow().getDecorView());
         // Before Android 10 there is no list of windows: the page is in front, and something not the app's has the keys.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return own.isEmpty() && getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
         for (View root : WindowInspector.getGlobalWindowViews()) if (!own.contains(root) && CloudLoginChooser.isSourceDialog(root)) return true;
@@ -2765,6 +2865,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     protected void onDestroy() {
+        withdrawElsewhere();
         mVod.release();
         cancelPendingSeek();
         mClock.release();

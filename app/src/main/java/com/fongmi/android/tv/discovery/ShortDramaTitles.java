@@ -43,6 +43,10 @@ public final class ShortDramaTitles {
     private static volatile long loadedAt;
     private static volatile long loadedRevision = Long.MIN_VALUE;
     private static boolean loading;
+    // Asked for while those of the configuration before were still on their way.
+    private static Next next;
+
+    private record Next(Site site, long revision) {}
 
     private ShortDramaTitles() {}
 
@@ -52,16 +56,19 @@ public final class ShortDramaTitles {
         synchronized (ShortDramaTitles.class) {
             long revision = VodConfig.getDiscoveryRevision();
             boolean fresh = revision == loadedRevision && System.currentTimeMillis() - loadedAt < REFRESH_MS;
+            if (loading) next = new Next(site, revision);
             if (loading || fresh) return;
             loading = true;
             WORKER.execute(() -> {
                 try {
                     if (index == null) index = build(saved());
-                    // The plugin may still be starting behind the search warm-up; try a few times.
-                    for (int attempt = 1; attempt <= ATTEMPTS && revision == VodConfig.getDiscoveryRevision(); attempt++) {
+                    // The plugin may still be starting behind the search warm-up; try a few times. Not again once the search
+                    // pages are left: another try can start the plugin under a film. The search page asks anew on its return.
+                    for (int attempt = 1; attempt <= ATTEMPTS && revision == VodConfig.getDiscoveryRevision()
+                            && (attempt == 1 ? awaitPage() : SiteApi.isSearchPageShown()); attempt++) {
                         long start = android.os.SystemClock.elapsedRealtime();
                         try {
-                            List<String> titles = fetch(site);
+                            List<String> titles = fetch(site, revision);
                             log("count=" + titles.size() + " ms=" + (android.os.SystemClock.elapsedRealtime() - start) + " attempt=" + attempt);
                             if (titles.isEmpty()) break;
                             index = build(titles);
@@ -79,10 +86,22 @@ public final class ShortDramaTitles {
                 } catch (InterruptedException ignored) {
                     Thread.currentThread().interrupt();
                 } finally {
-                    synchronized (ShortDramaTitles.class) { loading = false; }
+                    Next after;
+                    synchronized (ShortDramaTitles.class) {
+                        loading = false;
+                        after = next;
+                        next = null;
+                    }
+                    if (after != null && after.revision() == VodConfig.getDiscoveryRevision() && SiteApi.isSearchPageShown()) prepare(after.site());
                 }
             });
         }
+    }
+
+    /** Asked for while the search page is still being made. */
+    private static boolean awaitPage() throws InterruptedException {
+        for (int i = 0; i < 100 && !SiteApi.isSearchPageShown(); i++) Thread.sleep(50);
+        return SiteApi.isSearchPageShown();
     }
 
     /** Titles matching the typed text: titles starting with it first, then titles containing it. */
@@ -123,11 +142,13 @@ public final class ShortDramaTitles {
         }
     }
 
-    private static List<String> fetch(Site site) throws Exception {
+    private static List<String> fetch(Site site, long revision) throws Exception {
         Set<String> titles = new LinkedHashSet<>();
-        for (Class type : SiteApi.discoveryNativeAiClasses(site).getTypes()) {
+        for (Class type : SiteApi.discoveryNativeAiClasses(site, true).getTypes()) {
             if (type == null || type.isFolder() || type.isDiscoveryAdult() || DiscoveryContentGate.isAdult(type.getTypeName())) continue;
             for (int page = 1; page <= PAGES && titles.size() < MAX_TITLES; page++) {
+                // Its plugin would be started anew for the next page, by now behind a film.
+                if (revision != VodConfig.getDiscoveryRevision() || !SiteApi.isSearchPageShown() && site.cachedSpider() == null) throw new java.util.concurrent.CancellationException("Search page left");
                 List<Vod> list = SiteApi.discoveryPage(site, type.getTypeId(), page, Map.of(), OkHttp.client(), call -> {}).getList();
                 if (list.isEmpty()) break;
                 for (Vod vod : list) {

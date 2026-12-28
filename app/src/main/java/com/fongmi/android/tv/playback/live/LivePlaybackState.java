@@ -10,13 +10,17 @@ public class LivePlaybackState {
 
     private LivePlayRequest pendingRequest;
     private LivePlayRequest playingRequest;
+    // The last stream asked for, whatever became of it.
+    private LivePlayRequest lastRequest;
     private MediaMetadata playbackMetadata;
     private String playbackKey;
     private Channel channel;
     private Group group;
+    private final ChannelTrail trail = new ChannelTrail();
 
     public void reset() {
         clearPlayback();
+        trail.clear();
         channel = null;
         group = null;
     }
@@ -24,8 +28,13 @@ public class LivePlaybackState {
     void clearPlayback() {
         pendingRequest = null;
         playingRequest = null;
+        lastRequest = null;
         playbackMetadata = null;
         playbackKey = null;
+    }
+
+    ChannelTrail getTrail() {
+        return trail;
     }
 
     Group getGroup() {
@@ -60,8 +69,14 @@ public class LivePlaybackState {
         return playingRequest;
     }
 
+    @Nullable
+    LivePlayRequest getLastRequest() {
+        return lastRequest;
+    }
+
     void setPendingRequest(LivePlayRequest pendingRequest) {
         this.pendingRequest = pendingRequest;
+        this.lastRequest = pendingRequest;
         this.playingRequest = null;
         this.playbackKey = null;
     }

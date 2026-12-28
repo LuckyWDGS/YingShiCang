@@ -138,6 +138,16 @@ public class Group {
         return getChannel().lastIndexOf(Channel.create(name));
     }
 
+    /**
+     * The channel's place now, -1 without one: itself, else its like with the same addresses (a favourite taken out and put
+     * back is another copy). The name alone can be another stream's.
+     */
+    public int indexOfSame(Channel channel) {
+        for (int i = 0; i < getChannel().size(); i++) if (getChannel().get(i) == channel) return i;
+        for (int i = 0; i < getChannel().size(); i++) if (getChannel().get(i).isSame(channel)) return i;
+        return -1;
+    }
+
     public void add(Channel channel) {
         Channel exist = getChannel().stream().filter(item -> item.equals(channel)).findFirst().orElse(null);
         if (exist != null) exist.getUrls().addAll(channel.getUrls());

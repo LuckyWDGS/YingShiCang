@@ -528,8 +528,17 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
         if (suggestions != null) suggestions.suspend();
         super.onPause();
     }
+    @Override protected void onStart() {
+        super.onStart();
+        com.fongmi.android.tv.api.SiteApi.searchPageShown();
+        // What was asked for while the page was made can have been let go by then: it was not on the screen yet.
+        com.fongmi.android.tv.discovery.ShortDramaTitles.prepare(dramaSite);
+    }
     @Override protected void onStop() {
         super.onStop();
+        com.fongmi.android.tv.api.SiteApi.searchPageHidden();
+        // Looked up again on the way back: its titles may not have come before the page was left (ShortDramaTitles).
+        dramaSite = null;
         mRecordAdapter.show();
     }
     @Override protected void onDestroy() {

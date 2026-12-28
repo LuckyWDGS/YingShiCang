@@ -499,7 +499,12 @@ public final class HomeDiscovery {
         updateOptions(); load(0);
     }
     public void home() { select(0); }
-    public void history() { select(HISTORY); }
+    public void history() {
+        // The box goes to the first card at once: the second half of a double press would start that film.
+        // Shorter than elsewhere: 上, 确定, 确定 goes on with the film seen last, and that second 确定 is meant.
+        if (!binding.categories.isInTouchMode()) guard.arm(lastKey, lastKeyTime, HISTORY_GUARD_MS);
+        select(HISTORY);
+    }
 
     private List<FilterGroup> filterGroups() {
         if (active == AI_DRAMA) {
@@ -522,6 +527,7 @@ public final class HomeDiscovery {
         List<FilterGroup> cached = sourceGroups.get(active);
         if (cached != null) return cached;
         Set<String> known = shownReach.get(active);
+        if (known == null) known = SourceFilterReach.early(active, sourceRunner == null ? List.of() : sourceRunner.metadata());
         List<FilterGroup> rows = new ArrayList<>();
         for (DiscoveryCatalog.Group group : DiscoveryCatalog.groups(active)) {
             if (group.key.equals("content")) continue;
@@ -554,12 +560,16 @@ public final class HomeDiscovery {
     private void updateReach() {
         if (sourceRunner == null) return;
         List<List<com.fongmi.android.tv.discovery.SourceDiscoveryPlanner.Category>> known = sourceRunner.metadata();
-        if (known.isEmpty() || known.size() == reachKnown) return;
-        reachKnown = known.size();
+        // Under 短剧 the source of 短剧漫剧 is not asked: the forms it alone may offer stay listed until it is.
+        boolean leftOut = sourceRunner.leftOut();
+        int size = leftOut ? -known.size() : known.size();
+        if (size == 0 || size == reachKnown) return;
+        reachKnown = size;
         int epoch = reachEpoch;
         REACH.execute(() -> {
             long start = SystemClock.elapsedRealtime();
             Set<String> movie = SourceFilterReach.of(4, known), tv = SourceFilterReach.of(5, known);
+            if (leftOut) tv.addAll(SourceFilterReach.earlyForms(known));
             App.post(() -> {
                 if (epoch != reachEpoch || activity.isDestroyed()) return;
                 reach.put(4, movie); reach.put(5, tv);
@@ -613,6 +623,11 @@ public final class HomeDiscovery {
         @Override
         public void put(String key, String value) {
             store.edit().putString(key, value).apply();
+        }
+
+        @Override
+        public String shared(String choice) {
+            return DiscoveryCatalog.withoutShortDrama(choice);
         }
     });
     // The line that says the choices of the last time are in force: once an app start.
@@ -771,10 +786,26 @@ public final class HomeDiscovery {
     private void reopen() {
         cancel();
         if (active == AI_DRAMA) openAiRunner();
-        else states.remove(active);
+        else {
+            states.remove(active);
+            // The rows an open panel keeps may lack the choice now in force (短剧, before any source has answered).
+            if (isSourceFilter() && !isListed()) sourceGroups.remove(active);
+        }
         // An open panel stays, with the rows it has until 短剧漫剧 has its topics again: closed under the remote, it left it on
         // the tab, and the next Right, meant for an option, opened 主页.
         if (canFilter() || !panelOpen()) updateOptions();
+    }
+
+    /** Whether the rows made for the open tab have every choice now in force. */
+    private boolean isListed() {
+        List<FilterGroup> rows = sourceGroups.get(active);
+        if (rows == null) return true;
+        for (DiscoveryCatalog.Group group : DiscoveryCatalog.groups(active)) {
+            String chosen = state().value(group.key);
+            if (group.key.equals("content") || group.options.isEmpty() || group.options.get(0).value.equals(chosen)) continue;
+            if (rows.stream().noneMatch(row -> row.key.equals(group.key) && row.options.stream().anyMatch(choice -> choice.value.equals(chosen)))) return false;
+        }
+        return true;
     }
 
     /** With each round: the first one under what was kept starts the time the user waits for its cards at most. */
@@ -1035,6 +1066,7 @@ public final class HomeDiscovery {
 
     // One press on some remotes arrives as two, and the second would undo the first or open the film under the panel.
     private final PressGuard guard = new PressGuard();
+    private static final long HISTORY_GUARD_MS = 200;
     private int lastKey;
     private long lastKeyTime;
 

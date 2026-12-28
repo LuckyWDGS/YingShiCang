@@ -71,7 +71,9 @@ final class ViewModelSearchRunner {
                 Task.SEARCH_PARALLELISM, Task.SEARCH_CRAWLER_PARALLELISM, SourceBench.search());
         configScope = VodConfig::getUrl;
         unusable = Site::knownMissing;
-        roundLog = line -> com.fongmi.android.tv.diagnostics.DiagnosticLog.write(com.fongmi.android.tv.App.get(), "search_round", line);
+        // With the plugins running by then: how many a device can take is not known yet (2026-12-28).
+        roundLog = line -> com.fongmi.android.tv.diagnostics.DiagnosticLog.write(com.fongmi.android.tv.App.get(), "search_round",
+                line + " started=" + com.fongmi.android.tv.api.loader.BaseLoader.get().started());
     }
     /** For tests: which sources to leave out, and where the round line goes. */
     ViewModelSearchRunner observe(Predicate<Site> unusable, Consumer<String> roundLog) {

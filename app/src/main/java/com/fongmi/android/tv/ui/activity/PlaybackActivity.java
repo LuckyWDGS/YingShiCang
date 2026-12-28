@@ -295,6 +295,14 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         return false;
     }
 
+    // The pages of the player on the screen now; two for a moment when one follows the other.
+    private static int seen;
+
+    /** 后台播放 is off and no page of the player is on the screen: started from a phone, the film would play without a picture. */
+    public static boolean isHeld() {
+        return PlayerSetting.isBackgroundOff() && seen == 0;
+    }
+
     /** 后台播放 is off and the page is not to be seen: a film that is only now ready to start would play without a picture. */
     private boolean isHeldBack() {
         return PlayerSetting.isBackgroundOff() && !getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED);
@@ -781,6 +789,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     @Override
     protected void onStart() {
         super.onStart();
+        seen++;
         startPlaybackService();
         activateService();
     }
@@ -811,6 +820,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     @Override
     protected void onStop() {
         super.onStop();
+        seen--;
         // A page without a key has started nothing (a live page whose list is still loading): the film would be another page's,
         // opened over it.
         if (getPlaybackKey() != null && isOwner() && (isFinishing() || PlayerSetting.isBackgroundOff())) {

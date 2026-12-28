@@ -6,6 +6,7 @@ import android.view.ViewGroup;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.EpgData;
 import com.fongmi.android.tv.databinding.AdapterEpgDataBinding;
 
@@ -56,12 +57,16 @@ public class EpgDataAdapter extends RecyclerView.Adapter<EpgDataAdapter.ViewHold
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         EpgData item = mItems.get(position);
+        // Decided once for the words and the press: the entry does what it reads.
+        boolean backToLive = mListener.isBackToLive(item);
         holder.binding.time.setText(item.getTime());
-        holder.binding.title.setText(item.getTitle());
+        if (backToLive) holder.binding.title.setText(R.string.live_back_to_live);
+        else holder.binding.title.setText(item.getTitle());
         holder.binding.getRoot().setSelected(item.isSelected());
         holder.binding.getRoot().setLeftListener(mListener::hideEpg);
         holder.binding.getRoot().setOnClickListener(v -> {
-            if (!item.isFuture()) mListener.onItemClick(item);
+            if (backToLive) mListener.onBackToLive();
+            else if (!item.isFuture()) mListener.onItemClick(item);
         });
     }
 
@@ -70,6 +75,11 @@ public class EpgDataAdapter extends RecyclerView.Adapter<EpgDataAdapter.ViewHold
         void hideEpg();
 
         void onItemClick(EpgData item);
+
+        /** Whether this entry is the one on air while a past programme is being watched. */
+        boolean isBackToLive(EpgData item);
+
+        void onBackToLive();
     }
 
     public static class ViewHolder extends RecyclerView.ViewHolder {

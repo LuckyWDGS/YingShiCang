@@ -57,15 +57,18 @@ final class PluginStarts {
      * Started before anyone needs it, while the word is still being typed; ends when the start does. It waits for a turn
      * like the others, but a search does not wait for it: started ahead, four slow plugins had all the turns when the
      * search came, and its own sources ran out of time (2026-12-26, found in review).
+     *
+     * @return false when it is left to a search that has asked for the plugin and waits for its turn.
      */
-    <T> void ahead(Object plugin, Callable<T> start) throws InterruptedException, ExecutionException {
+    <T> boolean ahead(Object plugin, Callable<T> start) throws InterruptedException, ExecutionException {
         Future<?> running;
         synchronized (this) {
             Start<?> under = starts.get(plugin);
-            if (under != null && !under.running.isDone()) return;
+            if (under != null && !under.running.isDone()) return under.begun || under.askers == 0;
             running = submit(plugin, start, true).running;
         }
         running.get();
+        return true;
     }
 
     /** plugin: what tells it from the others. */

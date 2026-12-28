@@ -120,15 +120,21 @@ public class Util {
         }
     }
 
+    private static int firstNumber(String text) {
+        Matcher matcher = EPISODE.matcher(text);
+        if (matcher.find()) return Integer.parseInt(matcher.group(1));
+        String number = text.replaceAll("\\D+", "");
+        return number.isEmpty() ? -1 : Integer.parseInt(number);
+    }
+
     public static int getNumber(String text) {
         try {
             text = text.replaceAll("\\[.*?\\]|\\(.*?\\)", "");
             text = text.replaceAll("\\b(19|20)\\d{2}\\b", "");
             text = text.toLowerCase().replaceAll("2160p|1080p|720p|480p|4k|h26[45]|x26[45]|mp4", "");
-            Matcher matcher = EPISODE.matcher(text);
-            if (matcher.find()) return Integer.parseInt(matcher.group(1));
-            String number = text.replaceAll("\\D+", "");
-            return number.isEmpty() ? -1 : Integer.parseInt(number);
+            // 第2季第5集 is the fifth. Without another number that of the season stands for it, as it always has.
+            int number = firstNumber(text.replaceAll("第\\s*\\d{1,3}\\s*季", " "));
+            return number != -1 ? number : firstNumber(text);
         } catch (Exception e) {
             return -1;
         }

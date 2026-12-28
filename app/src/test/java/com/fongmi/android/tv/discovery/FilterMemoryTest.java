@@ -302,6 +302,20 @@ public class FilterMemoryTest {
         assertEquals("war", memory.open(SLOT));
     }
 
+    /** 短剧 is a form only where a source has it: another configuration does not take it over, its own keeps it. */
+    @Test public void whatOnlyOneConfigurationHasStaysWithIt() {
+        FilterMemory memory = new FilterMemory(new FilterMemory.Store() {
+            @Override public String get(String key) { return disk.get(key); }
+            @Override public void put(String key, String value) { disk.put(key, value); }
+            @Override public String shared(String choice) { return choice.replace("+short", ""); }
+        });
+        memory.picked(SLOT, "series+short", "series+short");
+        memory.shown(SLOT, "series+short");
+        start();
+        assertEquals("series+short", this.memory.open(SLOT));
+        assertEquals("series", this.memory.open(OTHER));
+    }
+
     @Test public void aKeptChoiceThatLeavesNothingOutIsNotOnTrial() {
         keep("newest");
         start();
