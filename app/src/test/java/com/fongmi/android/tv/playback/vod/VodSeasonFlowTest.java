@@ -160,6 +160,9 @@ public class VodSeasonFlowTest {
         }
         @Override public boolean isWatched(String key, int cid, Vod item) { return VodSeasons.isWatched(stored.get(key), item.getFlags()); }
         @Override public String wanted(String key, int cid, String mark, String name) { return stored.containsKey(key) ? stored.get(key).getVodRemarks() : ""; }
+        @Override public boolean isDrama(int cid, String site) { return false; }
+        @Override public List<String> dramasOf(String key, int cid, String name) { return List.of(); }
+        @Override public History leftWith(String key, int cid, String name) { return null; }
         @Override public void save(History history) {}
         @Override public void save(History history, boolean exit) {}
         @Override public void saveCurrent(History history) {}

@@ -2,6 +2,7 @@ package com.fongmi.android.tv.follow;
 
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Keep;
+import com.fongmi.android.tv.bean.SameName;
 import com.fongmi.android.tv.utils.PosterLabel;
 
 import java.util.ArrayList;
@@ -9,6 +10,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 
 /** The favorites page: the order of its cards, and where each title was left. */
@@ -39,11 +41,15 @@ public final class KeepShelf {
     /**
      * 第12集 · 20:19 by the key of the favorite; without an entry for one that was never watched. The history has one row
      * for a title, of the source it was watched on last: with another source it is found by its name, unless the favorites
-     * have two of that name from the same source, which are two different titles.
+     * have two of that name from the same source, which are two different titles, or two 短剧 have it (drama: whether a
+     * source of a configuration is 短剧漫剧).
      */
-    public static Map<String, String> progress(List<Keep> items, List<History> history) {
+    public static Map<String, String> progress(List<Keep> items, List<History> history, BiPredicate<Integer, String> drama) {
         Map<String, History> byKey = new HashMap<>(), byName = new HashMap<>();
+        Map<String, List<String>> keys = new HashMap<>();
         for (History item : history) {
+            keys.computeIfAbsent(item.getCid() + "@" + clean(item.getVodName()), name -> new ArrayList<>()).add(item.getKey());
+            if (item.isAside()) continue;
             byKey.put(item.getCid() + "@" + item.getKey(), item);
             byName.merge(item.getCid() + "@" + clean(item.getVodName()), item, (held, other) -> other.getCreateTime() > held.getCreateTime() ? other : held);
         }
@@ -53,7 +59,8 @@ public final class KeepShelf {
         for (Keep item : items) {
             History watched = byKey.get(item.getCid() + "@" + item.getKey());
             String title = clean(item.getVodName());
-            if (watched == null && !title.isEmpty() && same.get(item.getCid() + "@" + item.getSiteKey() + "@" + title) == 1) {
+            if (watched == null && !title.isEmpty() && same.get(item.getCid() + "@" + item.getSiteKey() + "@" + title) == 1
+                    && !SameName.isShared(item.getKey(), keys.getOrDefault(item.getCid() + "@" + title, List.of()), site -> drama.test(item.getCid(), site))) {
                 watched = byName.get(item.getCid() + "@" + title);
                 // Of the same source it is another title of that name.
                 if (watched != null && watched.getSiteKey().equals(item.getSiteKey())) watched = null;

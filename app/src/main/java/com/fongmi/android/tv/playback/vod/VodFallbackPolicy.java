@@ -72,7 +72,8 @@ class VodFallbackPolicy {
         controller.offerLeft();
         if (state.isSelectFirstSource() && hasReadySource()) nextSource();
         else host.renderSources(state.getSources());
-        if (items.isEmpty()) return;
+        // Tells the page that another one is on its way. For a namesake alone, which is not taken by itself, it waited for good.
+        if (items.stream().allMatch(controller::isOtherDrama)) return;
         host.onSearchResult();
     }
 
@@ -110,13 +111,19 @@ class VodFallbackPolicy {
         }
         state.setSearchFinished(true);
         if (!waiting) return;
-        if (state.hasSources()) nextSource();
+        if (candidate() != null) nextSource();
         else exhausted();
     }
 
     /** Whether there is one to try now: a source that comes last (Bilibili) waits until all the others have answered. */
     private boolean hasReadySource() {
-        return state.hasSources() && (state.isSearchFinished() || !LastSources.isLast(state.getSources().get(0).getSite()));
+        Vod item = candidate();
+        return item != null && (state.isSearchFinished() || !LastSources.isLast(item.getSite()));
+    }
+
+    /** The first the app may go on with by itself; another 短剧 of the name stays in the list for the user to pick. */
+    private Vod candidate() {
+        return state.getSources().stream().filter(item -> !controller.isOtherDrama(item)).findFirst().orElse(null);
     }
 
     private boolean isSearchReplaced() {
@@ -166,15 +173,16 @@ class VodFallbackPolicy {
         // Once a source was picked by hand the list holds whatever has the name in its title: by itself only the same film is taken.
         if (!force) state.setAutoFallback(true);
         state.getSources().removeIf(this::mismatch);
-        if (hasReadySource() || force && state.hasSources()) nextSource();
+        if (hasReadySource() || force && candidate() != null) nextSource();
         else if (!state.hasFallbackSearchStarted() || force) search(host.getVodName(), true);
         else if (state.isSearchFinished()) exhausted();
         else state.setSelectFirstSource(true); // Wait for later batches; never start a search loop.
     }
 
     private void nextSource() {
-        if (!state.hasSources()) return;
-        Vod item = state.removeFirstSource();
+        Vod item = candidate();
+        if (item == null) return;
+        state.removeSource(item);
         host.renderSources(state.getSources());
         host.showSwitchSource(item, controller.switchReason());
         state.setSelectFirstSource(false);

@@ -7,10 +7,13 @@ import androidx.media3.common.C;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.History;
+import com.fongmi.android.tv.bean.SameName;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.utils.Task;
+
+import java.util.List;
 
 public class VodHistoryPolicy {
 
@@ -50,7 +53,7 @@ public class VodHistoryPolicy {
     public String wanted(String key, int cid, String mark, String name) {
         if (!TextUtils.isEmpty(mark)) return mark;
         History history = History.find(cid, key);
-        if (history == null) history = History.findByName(cid, name).stream().findFirst().orElse(null);
+        if (history == null) history = History.related(cid, key, name).stream().findFirst().orElse(null);
         return history == null ? "" : history.getVodRemarks();
     }
 
@@ -71,6 +74,29 @@ public class VodHistoryPolicy {
         }
     }
 
+    /** Whether the source is 短剧漫剧, where a name stands for as many titles as it has ids. */
+    public boolean isDrama(int cid, String site) {
+        return History.isDrama(cid, site);
+    }
+
+    /** The 短剧 a title opened by its card goes on with (SameName.dramasOf). */
+    public List<String> dramasOf(String key, int cid, String name) {
+        return SameName.dramasOf(key, History.findByName(cid, name).stream().map(History::getKey).toList(), site -> isDrama(cid, site));
+    }
+
+    /** A 短剧 is left for another source. Without a row of its own that one's history would pass for the other of its name. */
+    public void mark(String key, int cid, String name) {
+        if (Setting.isIncognito()) return;
+        // At once: the other one's kept copy can open in the same moment. What that one brings back has time.
+        History.mark(cid, key, name);
+        Task.executeSerial(() -> History.bringBack(cid, key, name));
+    }
+
+    /** The place a title is left at that had nothing to open; null: the next source finds it by the name. */
+    public History leftWith(String key, int cid, String name) {
+        return History.leftWith(cid, key, name);
+    }
+
     private History create(String key, int cid, Vod item) {
         History history = new History();
         history.setKey(key);
@@ -87,8 +113,12 @@ public class VodHistoryPolicy {
     public void save(History history, boolean exit) {
         if (history == null || !history.canSave() || Setting.isIncognito()) return;
         History copy = copyForSave(history);
+        // Not a place only brought along to a source that has not played: it took the title's card away with it, and
+        // showed none itself, or this one's of an earlier time (2026-12-27, found in review).
+        boolean played = copy.getCreateTime() > 0;
+        if (played) history.arrived();
         Task.executeSerial(() -> {
-            copy.merge().save();
+            if (played) copy.merge().save();
             if (exit) RefreshEvent.history();
         });
     }
@@ -111,7 +141,8 @@ public class VodHistoryPolicy {
     }
 
     public void saveCurrent(History history) {
-        if (history == null || Setting.isIncognito()) return;
+        // Never played, it is no history yet: it was written over the row a 短剧 had been put aside with.
+        if (history == null || history.getCreateTime() <= 0 || Setting.isIncognito()) return;
         History copy = copyForSave(history);
         Task.executeSerial(copy::save);
     }
@@ -128,7 +159,10 @@ public class VodHistoryPolicy {
 
     public void updateProgress(History history, long time, long position, long duration) {
         applyProgress(history, time, position, duration);
-        if (history != null && history.canSave() && history.canScheduleSave()) saveCurrent(history);
+        if (history == null || !history.canSave()) return;
+        // At once and not when the title is left: the process can end before that, with both sources' cards there.
+        if (history.isArriving()) save(history);
+        else if (history.canScheduleSave()) saveCurrent(history);
     }
 
     private void applyProgress(History history, long time, long position, long duration) {

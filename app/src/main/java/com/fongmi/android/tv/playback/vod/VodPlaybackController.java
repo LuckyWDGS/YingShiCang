@@ -12,9 +12,11 @@ import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Keep;
 import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.bean.SameName;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.cloudlogin.DriveLogins;
 import com.fongmi.android.tv.cloudlogin.LoginWay;
+import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.diagnostics.DiagnosticLog;
 import com.fongmi.android.tv.playback.PlaybackResult;
 import com.fongmi.android.tv.playback.vod.VodPlaybackState.Carry;
@@ -262,7 +264,8 @@ public class VodPlaybackController {
     private boolean isShort(Vod copy) {
         if (settling != null) return false;
         copy.checkName(host.getVodName());
-        String wanted = state.getCarry() != null ? state.getCarry().remarks() : historyPolicy.wanted(host.getHistoryKey(), getConfigId(), host.getVodMark(), copy.getName());
+        Carry value = carryHere();
+        String wanted = value != null ? value.remarks() : historyPolicy.wanted(host.getHistoryKey(), getConfigId(), host.getVodMark(), copy.getName());
         for (Flag flag : copy.getFlags()) if (!flag.lacks(wanted)) return false;
         DiagnosticLog.write(App.get(), "vod_detail_short", "number=" + Util.getNumber(wanted) + " lines=" + copy.getFlags().size());
         return true;
@@ -902,6 +905,8 @@ public class VodPlaybackController {
         detailAt = -1;
         staleAsked = false;
         state.setCarry(carry());
+        state.setDramas(dramas());
+        if (state.getDramas().contains(host.getHistoryKey())) historyPolicy.mark(host.getHistoryKey(), getConfigId(), isOpened() ? state.getHistory().getVodName() : host.getVodName());
         if (!autoFallback) leaveSource();
         state.setInPlace(true);
         state.setUnopened(false);
@@ -937,12 +942,44 @@ public class VodPlaybackController {
     private Carry carry() {
         if (state.getCarry() != null) return state.getCarry();
         History history = state.getHistory() != null ? state.getHistory() : lastHistory;
-        if (history == null || history.getVodRemarks() == null || history.getVodRemarks().isEmpty()) return null;
-        return new Carry(history.getKey(), history.getVodFlag(), history.getVodRemarks(), history.getPosition(), history.getDuration());
+        if (history == null) {
+            // The title the page was opened for has nothing here. An episode it was opened for goes along by itself.
+            history = !state.isInPlace() && host.getVodMark().isEmpty() ? historyPolicy.leftWith(host.getHistoryKey(), getConfigId(), host.getVodName()) : null;
+            return history == null ? null : Carry.of(history);
+        }
+        return history.getVodRemarks().isEmpty() ? null : Carry.of(history);
+    }
+
+    /** The 短剧 watched here: the one in hand, and those another source goes on with. One picked that did not open is not it. */
+    private List<String> dramas() {
+        // Not in place yet, it is the title the page was opened for, which may have had nothing to open.
+        if (state.getDramas() == null) state.setDramas(historyPolicy.dramasOf(host.getHistoryKey(), getConfigId(), host.getVodName()));
+        boolean inHand = state.hasFlags() || !state.isInPlace();
+        if (!inHand || !isDrama(host.getVodKey())) return state.getDramas();
+        String key = host.getHistoryKey();
+        // The other one of the name, picked by hand: another title from here on.
+        return SameName.goesOn(state.getDramas(), key, this::isDrama) ? SameName.with(state.getDramas(), key) : historyPolicy.dramasOf(key, getConfigId(), host.getVodName());
+    }
+
+    private boolean isDrama(String site) {
+        return historyPolicy.isDrama(getConfigId(), site);
+    }
+
+    /** The source of the 短剧 watched here has another one of its name: no other source for it. */
+    boolean isOtherDrama(Vod item) {
+        return !SameName.goesOn(dramas(), item.getSiteKey() + AppDatabase.SYMBOL + item.getId() + AppDatabase.SYMBOL + getConfigId(), this::isDrama);
+    }
+
+    // What goes along to the title in hand. To the other 短剧 of the name nothing does; kept until one opens, for the way back.
+    private Carry carryHere() {
+        return state.getDramas() == null || SameName.goesOn(state.getDramas(), host.getHistoryKey(), this::isDrama) ? state.getCarry() : null;
     }
 
     private boolean applyCarry(History history) {
-        Carry value = state.getCarry();
+        // The detail of a source that has not played is given again (asked anew, or for a page made anew): its place is in no row.
+        History held = state.getHistory();
+        if (state.getCarry() == null && held != null && held.isCarried() && held.equals(history)) state.setCarry(Carry.of(held));
+        Carry value = carryHere();
         state.setCarry(null);
         if (value == null || value.key().equals(history.getKey())) return false;
         if (value.flag() != null && !value.flag().isEmpty()) history.setVodFlag(value.flag());
@@ -950,6 +987,7 @@ public class VodPlaybackController {
         // Another source's file: the time counts only while it is the same episode (seamless resets it otherwise).
         history.setPosition(value.duration() > 0 ? value.position() : C.TIME_UNSET);
         history.setDuration(value.duration() > 0 ? value.duration() : C.TIME_UNSET);
+        history.carriedFrom(value.from());
         return true;
     }
 
@@ -1223,13 +1261,19 @@ public class VodPlaybackController {
     public void saveHistory(boolean exit, long time, long position, long duration) {
         History history = exit ? historyForExit() : currentHistory();
         if (host.isLivePlayback()) historyPolicy.saveVisit(history, exit, time);
-        else historyPolicy.saveProgress(history, exit, time, position, duration);
+        else if (hasBegun(history)) historyPolicy.saveProgress(history, exit, time, position, duration);
+        else historyPolicy.save(history, exit);
+    }
+
+    /** A film tells its length before it plays. Until it does, the card of the source its place was brought from stands. */
+    private boolean hasBegun(History history) {
+        return history == null || !history.isCarried() || state.getPlayingRequest() != null && startedRequest == state.getPlayingRequest();
     }
 
     public void onTimeChanged(long time, long position, long duration) {
         History history = currentHistory();
         normalizeSkipWindow(history, duration);
-        historyPolicy.updateProgress(history, time, position, duration);
+        if (hasBegun(history)) historyPolicy.updateProgress(history, time, position, duration);
         if (history == null || !VodSkipPolicy.shouldAdvance(position, duration, history.getLineOpening(), history.getLineEnding())) return;
         // Once per episode: in the last episode's credits there is no next one, and asking every second
         // went on for 5.5 hours on a Xiaomi TV left on it (5,437 vod_episode_move lines, 2026-11-14 log).
@@ -1452,7 +1496,9 @@ public class VodPlaybackController {
         boolean again = seasons.takeLinked() && historyPolicy.isWatched(host.getHistoryKey(), getConfigId(), item);
         History history = historyPolicy.findOrCreate(host.getHistoryKey(), getConfigId(), host.getVodMark(), item);
         if (again) historyPolicy.startOver(history, item);
+        if (!state.isInPlace()) state.setDramas(historyPolicy.dramasOf(host.getHistoryKey(), getConfigId(), history.getVodName()));
         carried = applyCarry(history);
+        if (state.isInPlace()) state.setDramas(dramas());
         state.setHistory(history);
         lastHistory = history;
         state.setDetail(item);
@@ -1469,8 +1515,11 @@ public class VodPlaybackController {
 
     private void restoreDetail(VodPlayRequest activeRequest, History history) {
         if (restorePlaybackSelection(activeRequest)) publishPlaybackMetadata(state.getEpisode());
-        else if (missingHere(history)) episodeMissing(history);
-        else {
+        else if (missingHere(history)) {
+            episodeMissing(history);
+            // Another source was at hand and is being asked: its lines are not there yet, and these are gone (2026-12-27, found in review).
+            if (!state.hasFlags()) return;
+        } else {
             selectFlag(entryFlag(history), true);
             // Only here: a source found lacking above may already have started the return to the first
             // one, and this detail is not the one it is waiting for.
@@ -1506,7 +1555,7 @@ public class VodPlaybackController {
         int number = Util.getNumber(history.getVodRemarks());
         DiagnosticLog.write(App.get(), "vod_episode_missing", "number=" + number + " lines=" + state.getFlags().size() + " carried=" + carried);
         host.resetPlaybackForError("本片源没有第" + number + "集，正在查找其他片源");
-        state.setCarry(new Carry(history.getKey(), history.getVodFlag(), history.getVodRemarks(), history.getPosition(), history.getDuration()));
+        state.setCarry(Carry.of(history));
         if (origin == null) origin = new Origin(host.getVodKey(), host.getVodId(), host.getVodName(), host.getVodPic(), state.getCarry(), state.getDetailConfig());
         fallbackPolicy.episodeMissing();
     }
@@ -1580,6 +1629,9 @@ public class VodPlaybackController {
         if (flag.getEpisodes().size() > 1 && episode.getScore(history.getVodRemarks(), Util.getNumber(history.getVodRemarks())) == 0) {
             history.setPosition(C.TIME_UNSET);
             history.setDuration(C.TIME_UNSET);
+            // Nor with the row it was brought from: it can be a remake with fewer episodes, picked by hand. Still this
+            // source has not played, and its own older row is not where the next one goes on from.
+            if (history.isCarried()) history.carriedFrom("");
         }
         history.setVodRemarks(episode.getName());
         playSelected(episode);

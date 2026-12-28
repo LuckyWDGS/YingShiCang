@@ -697,7 +697,7 @@ public class HomeActivity extends EntryActivity implements CustomTitleView.Liste
     @Override
     public void onItemDelete(History item) {
         int position = mAdapter.indexOf(item);
-        mAdapter.remove(item.delete());
+        mAdapter.remove(item.forget());
         // With the second season gone from the history, the card of the first has to say that there is one.
         List<History> left = new ArrayList<>();
         for (int i = 0; i < mAdapter.size(); i++) if (mAdapter.get(i) instanceof History other) left.add(other);

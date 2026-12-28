@@ -38,6 +38,7 @@ public class HistoryConfigTest {
     public void tearDown() throws Exception {
         database(null);
         VodConfig.get().config(null);
+        sites(null);
     }
 
     private static void database(AppDatabase database) throws Exception {
@@ -46,10 +47,17 @@ public class HistoryConfigTest {
         instance.set(null, database);
     }
 
-    private static void inUse(int cid) {
+    private static void inUse(int cid) throws Exception {
         Config config = new Config();
         config.setId(cid);
         VodConfig.get().config(config);
+        sites(new ArrayList<>(List.of(Site.get("site", ""), Site.get("other", ""))));
+    }
+
+    private static void sites(List<Site> items) throws Exception {
+        Field sites = VodConfig.class.getDeclaredField("sites");
+        sites.setAccessible(true);
+        sites.set(VodConfig.get(), items);
     }
 
     private History row(String site, int cid) {
@@ -64,7 +72,7 @@ public class HistoryConfigTest {
     }
 
     @Test
-    public void anotherSourcesRowOfTheSameConfigurationIsTakenIn() {
+    public void anotherSourcesRowOfTheSameConfigurationIsTakenIn() throws Exception {
         inUse(1);
         rows.add(row("other", 1));
         rows.add(row("other", 2));
@@ -74,16 +82,17 @@ public class HistoryConfigTest {
 
     /** A film left after a phone had put another configuration in place: that one's history of the title was deleted. */
     @Test
-    public void theRowsOfTheConfigurationPutInPlaceMeanwhileStay() {
+    public void theRowsOfTheConfigurationPutInPlaceMeanwhileStay() throws Exception {
         inUse(2);
         rows.add(row("other", 1));
         rows.add(row("other", 2));
         row("site", 1).merge();
-        assertEquals(List.of("other@@@id@@@2"), rows.stream().map(History::getKey).toList());
+        // What kind of source it was of cannot be told by now, so it is put aside and not deleted.
+        assertEquals(List.of("other@@@id@@@2"), rows.stream().filter(row -> !row.isAside()).map(History::getKey).toList());
     }
 
     @Test
-    public void aRowIsNotTakenInByItself() {
+    public void aRowIsNotTakenInByItself() throws Exception {
         inUse(1);
         rows.add(row("site", 1));
         row("site", 1).merge();
@@ -92,7 +101,7 @@ public class HistoryConfigTest {
 
     /** The page keeps its configuration's number when another is put in place, and its title is looked up by it. */
     @Test
-    public void aTitlesHistoryIsFoundInItsOwnConfiguration() {
+    public void aTitlesHistoryIsFoundInItsOwnConfiguration() throws Exception {
         inUse(2);
         rows.add(row("site", 1));
         History found = new VodHistoryPolicy().findOrCreate("site@@@id@@@1", 1, null, title());
@@ -101,7 +110,7 @@ public class HistoryConfigTest {
 
     /** A new one goes on where the title was left at another source of the same configuration, no other's. */
     @Test
-    public void aTitlesNewHistoryIsOfItsOwnConfiguration() {
+    public void aTitlesNewHistoryIsOfItsOwnConfiguration() throws Exception {
         inUse(2);
         rows.add(row("other", 1));
         rows.get(0).setVodRemarks("第2集");
@@ -132,7 +141,7 @@ public class HistoryConfigTest {
         @Override public void delete(int cid, String key) { rows.removeIf(row -> row.getCid() == cid && row.getKey().equals(key)); }
         @Override public void delete(int cid) { rows.removeIf(row -> row.getCid() == cid); }
         @Override public void delete() { rows.clear(); }
-        @Override public Long insert(History item) { rows.add(item); return 1L; }
+        @Override public Long insert(History item) { if (rows.stream().anyMatch(row -> row.getKey().equals(item.getKey()))) return -1L; rows.add(item); return 1L; }
         @Override public List<Long> insert(List<History> items) { rows.addAll(items); return List.of(); }
         @Override public void update(History item) {}
         @Override public void update(List<History> items) {}

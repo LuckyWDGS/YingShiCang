@@ -72,7 +72,7 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
     /** The favorites are those of every configuration, each with a history of its own. */
     private void setHistory(List<Keep> items) {
         mAdapter.setWatched(FollowChecker.watched(items.stream().map(Keep::getCid).distinct().flatMap(cid -> History.get(cid).stream()).toList()));
-        mAdapter.setProgress(KeepShelf.progress(items, History.all()));
+        mAdapter.setProgress(KeepShelf.progress(items, History.all(), History::isDrama));
     }
 
     private void loadConfig(Config config, Keep item) {

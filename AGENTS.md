@@ -44,7 +44,7 @@ Each rule is a user decision or a fixed regression.
 - A shortcut's label and icon take the focused colour through duplicateParentState set in the layout (set in code after inflation it does nothing).
 - Shortcuts row only on Home; other categories and History hide the toolbar (source/weather/clock) with GONE. The header shows the configuration's logo (GIF kept; hidden when missing), the home source's title (20sp; back on 2026-12-15), the weather and the clock; no brand label. Focused, the title shows the white 2dp box; OK opens the source list (OK on a source: 打开站源, its own page, the home source stays, or 设为主页源; #103), Left/Right move the home source, Up reloads Home. Before the load it shows this configuration's last site name.
 - Settings (user 2026-12-07): tabs 片源/播放/弹幕/通用/关于与更新, rows, a panel explaining the one focused or tapped; 预载设置, 解码与高级 and 诊断 open in place. No wallpaper rows, values kept.
-- History sits in Home's five-column grid, focus restored by key; deleting focuses the replacement; 有更新 marks redraw while History or 收藏 is open (no red dots: the user withdrew them). 收藏 says 第N集 · time and has news first (KeepShelf).
+- History sits in Home's five-column grid, focus restored by key; deleting focuses the replacement; 有更新 marks redraw while History or 收藏 is open (no red dots). 收藏 says 第N集 · time and has news first (KeepShelf).
 - Card grids (Home, search results) use CardGridView: a held Up/Down stays in the cards, on Home Left/Right in the row; rows scroll in immediately, and poster loads (Glide) wait until the key is released.
 - Cards: 3:4 poster plus a separate 36dp single-line footer; metadata badges share one translucent bar (#CC202020, 16sp). 豆瓣推荐 shows only on Home; movie/TV/AI discovery categories hide site labels; AI cards show only the source's 共N集; zero scores are hidden.
 - Black cinema theme (v42): #080808 backdrop, #141414 panel, #1E1E1E control, #303030 selected, #F2F2F2/#AAAAAA text, white 2dp focus; discovery filter panel at 35% black, its title strip and row names darker, a chosen option #DADADA with bold black words (user 2026-12-23). No loading spinner, return-to-top, reset/collapse buttons or visible adult row.
@@ -94,8 +94,8 @@ Each rule is a user decision or a fixed regression.
 - 硬解/软解 changes the picture's decoder at once, for that title; 视频软解 says how a film starts; MPV keeps its own (DecodeChoice).
 - 后台播放 off: nothing starts while the page is off the screen.
 - A play address that is a picture (drive plugins show their login QR code this way) stays on screen 60s in Exo and MPV (user 2026-11-23), then ends as before.
-- MPV gpu-next: when it keeps failing to show frames (GpuNextFailureDetector), the same address goes on at the same position without it for the rest of the player session, with the notice gpu-next 渲染失败，已改用普通渲染; the setting stays (user 2026-11-23).
-- MPV that hangs (user 2026-12-24): stopping or changing a film never waits for it, letting go of a window 2s at most. An order undone for 5s: Exo goes on at the same place with MPV 没有反应，先用 Exo 播放, and plays all films until MPV answers; the setting stays (MpvHang).
+- MPV gpu-next: when it keeps showing no frames (GpuNextFailureDetector), the same address goes on in place without it for that player session, with a notice; the setting stays (user 2026-11-23).
+- MPV that hangs (user 2026-12-24): stopping or changing a film never waits for it, letting go of a window 2s at most. An order undone for 5s: Exo goes on in place, with a notice, and plays all films until MPV answers; the setting stays (MpvHang).
 - MPV and a playlist FFmpeg will not take as HLS (neither its address nor its server calls it one): on FFmpeg's refusal in MPV's log the file is opened once more as HLS (MpvHlsRecovery; mpv_hls_retry); no other failure does that.
 - MPV's reader giving up is no end: with over a minute (or a tenth) left, or 30 s skipped after a lost connection, a network error is reported there; the usual retries follow, a cast's too (2026-12-21).
 - Exo: hardware decoders preferred when they support the profile even above their declared level; subtitles selected by default; the first supported audio track by default; AiDj next-episode preload on unless the user turned it off; media reads time out at 15s (30s for loopback plugin proxies).
@@ -120,6 +120,7 @@ Each rule is a user decision or a fixed regression.
 
 ### 短剧漫剧
 
+- Two ids of one name are two titles: own card, place, skip times (user 2026-12-27; SameName); a row another source takes over is hidden, not deleted.
 - Independent AI category (index 8; History is 9) with types AI漫剧/AI短剧, the source's declared topics and 默认/最新 sort; topic and sort are independent. Never invent facets. An empty filter combination shows 暂无符合条件的短剧漫剧 without retrying. A configuration with no such source shows 当前配置没有短剧漫剧片源, none at all says to add one; neither is retried.
 - Seasons on the TV (user 2026-12-26; VodSeasons): the source's other seasons of a title, told by the titles alone (SeasonTitles: a wrong link is worse than none), stand in a row above the lines. OK opens one, with its own history; resting does not. After the last episode, at its 片尾 or on 下集 there, the next season follows in the same state with a notice. A source with films has the row once the reminder found a season (told by 季 or a count of episodes, never older than the one before); there only the user goes on.
 
