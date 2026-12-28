@@ -18,7 +18,8 @@ NAME = 'libyscsignals.so'
 # minSdk 24. x86_64 is for trying the library on an emulator's own runtime only (--abi); no package holds it.
 TARGETS = {'arm64-v8a': 'aarch64-linux-android24', 'armeabi-v7a': 'armv7a-linux-androideabi24'}
 TRIAL = {'x86_64': 'x86_64-linux-android24'}
-FLAGS = ['-shared', '-fPIC', '-Os', '-Wall', '-Wextra', '-Werror', '-fvisibility=hidden', '-nostartfiles',
+# -fno-ident: the compiler's line about itself differs between the NDK's Windows and Linux builds, all else is the same.
+FLAGS = ['-shared', '-fPIC', '-Os', '-Wall', '-Wextra', '-Werror', '-fvisibility=hidden', '-fno-ident', '-nostartfiles',
          '-Wl,-soname,' + NAME, '-Wl,-z,max-page-size=16384', '-Wl,--build-id=none', '-Wl,--gc-sections', '-s']
 
 
