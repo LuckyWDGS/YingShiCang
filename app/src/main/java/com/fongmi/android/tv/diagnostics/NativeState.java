@@ -40,7 +40,7 @@ final class NativeState {
     // The dot of a hidden file, the name up to the next dot, and what follows.
     private static final Pattern PARTS = Pattern.compile("(\\.?)([^.]*)(.*)");
     /** What follows these is no file's name: the query of an address, or a value. */
-    private static final Pattern QUERY = Pattern.compile("[?&=%].*");
+    private static final Pattern QUERY = Pattern.compile("[?&=%#].*");
     private static final String MEMORY = "/memfd:";
     /** An address whose signs were replaced to make a file's name of it (http___host_8080_x), and a number in pieces (192-0-2-1). */
     private static final Pattern ADDRESS = Pattern.compile("(?i)(?<![a-z0-9])(https?[-_]{2,}.*|[0-9]+([-_+][0-9]+){2,}(?![a-z0-9]))");
@@ -263,10 +263,11 @@ final class NativeState {
      */
     static String name(String path) {
         if (path.contains(TVBUS)) return "tvbus";
-        String[] parts = file(path).split("/");
+        boolean memory = path.startsWith(MEMORY);
+        // A query may hold a "/" of its own. In a folder's name "=" is the system's: /data/app/~~a==/.
+        String[] parts = (memory ? QUERY.matcher(file(path)).replaceFirst("") : file(path)).split("/");
         String name = parts.length == 0 ? "" : parts[parts.length - 1];
         if (name.endsWith(".apk") && parts.length > 1 && PACKAGE.matcher(parts[parts.length - 2]).matches()) name = parts[parts.length - 2].substring(0, parts[parts.length - 2].indexOf('-')) + ".apk";
-        boolean memory = path.startsWith(MEMORY);
         if (memory && name.startsWith("memfd:")) name = name.substring(6);
         name = NAME.matcher(QUERY.matcher(name).replaceFirst("").replace(':', '.')).replaceAll("");
         if (brought(path) && !INSTALLED.matcher(path).lookingAt()) name = shorten(name);

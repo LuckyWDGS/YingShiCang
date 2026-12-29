@@ -289,6 +289,18 @@ public class CrashTrailTest {
         assertTrue(CrashTrail.creating(state.encode(3_300)).isEmpty());
     }
 
+    /** The new text over the end of a longer old one: the number would not fit a long, and the next start ended over it (2026-12-28). */
+    @Test
+    public void aTimeRunningIntoTheTextBeforeItIsNoTrail() {
+        String cut = "at=1766900004933 screen=HomeActivity calls=1 mem=none load=130/1821@1766900004933 away=1766900003638176690000210817669000012450";
+        assertEquals("", CrashTrail.describe(cut, -1));
+        assertEquals(-1, CrashTrail.writtenAt(cut));
+        assertFalse(CrashTrail.inFront(cut));
+        assertEquals("", CrashTrail.describeNative("at=17669000049331766900004933 kernel=a:1 whole", -1, 5));
+        String whole = cut.substring(0, cut.indexOf(" away=")) + " away=1766900003638";
+        assertTrue(CrashTrail.describe(whole, -1).endsWith(" away=1295ms"));
+    }
+
     /** A package's own start-up is looked at without a pause (NativeWatch.packageStarts). */
     @Test
     public void aPackagesEntryIsToldFromOtherCalls() {

@@ -194,6 +194,8 @@ public class NativeStateTest {
         assertEquals("#.so", NativeState.name("/data/x/192-0-2-1.so"));
         assertEquals("x_#.so", NativeState.name("/data/x/x_138-0013-8000.so"));
         assertEquals("memfd.codec", NativeState.name("/memfd:codec?token=AbCdEfGh (deleted)"));
+        assertEquals("memfd.codec", NativeState.name("/memfd:codec?token=foo/AbCdEfGh (deleted)"));
+        assertEquals("memfd.codec", NativeState.name("/memfd:codec#AbCdEfGh"));
         assertEquals("memfd#", NativeState.name("/data/x/memfd.net"));
         assertEquals("x.so", NativeState.name("/data/x/x.so?sign=abc"));
         // Real ones: a packer's, with and without a digit in what it makes up, and libraries with a version.
