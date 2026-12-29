@@ -146,14 +146,30 @@ public final class CrashTrail {
         return describeNative(leftNative, exitTime, writtenAt(left));
     }
 
-    /** Without an exit record (-1) the age counts to the trail's last change. A record from before the look is another process's. */
+    /** Without an exit record (-1) the age counts to the trail's last change. */
     static String describeNative(String encoded, long exitTime, long trailAt) {
-        if (!NATIVE.matcher(encoded).matches()) return "";
-        int space = encoded.indexOf(' ');
-        long at = Long.parseLong(encoded.substring(3, space));
+        long at = lookedAt(encoded);
+        if (at < 0) return "";
         if (exitTime < 0) exitTime = Math.max(at, trailAt);
-        if (exitTime < at - 1_000) return "";
+        int space = encoded.indexOf(' ');
         return "look=" + Math.max(0, exitTime - at) + "ms " + encoded.substring(space + 1, encoded.length() - WHOLE.length());
+    }
+
+    private static long lookedAt(String encoded) {
+        return NATIVE.matcher(encoded).matches() ? Long.parseLong(encoded.substring(3, encoded.indexOf(' '))) : -1;
+    }
+
+    /**
+     * That exit record can be the one of the process that left the trail and the state behind it. One from before it last
+     * wrote is another's, its own not there yet; a second is allowed, since the system notes a Java crash before the
+     * process is gone.
+     */
+    static boolean endedAt(long exitTime) {
+        return endedAt(exitTime, left, leftNative);
+    }
+
+    static boolean endedAt(long exitTime, String trail, String state) {
+        return exitTime >= Math.max(writtenAt(trail), lookedAt(state)) - 1_000;
     }
 
     /** The suffix of a source class being created (JarLoader): "csp_X.new". */

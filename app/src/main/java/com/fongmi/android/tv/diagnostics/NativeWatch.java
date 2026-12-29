@@ -19,7 +19,7 @@ final class NativeWatch {
     // Soon after what set it off, since a plugin may end the process a second later; then a pause of 3 s, longer where a
     // look takes the processor longer (fifty times that), but never over 5 s: what is loaded meanwhile is not told.
     private static final long SOON_MS = 300, PAUSE_MS = 3_000, LONGEST_PAUSE_MS = 5_000, SHARE = 50;
-    // Libraries that come later, from a thread a plugin left running: one more look once something had changed.
+    // Libraries that come later, from a thread a plugin left running: one more look this long after the last change.
     private static final long AGAIN_MS = 10_000;
     /** native_state lines, each twice as long after the last: processes that did not crash are the other half of a comparison. */
     private static final int LINES = 8;
@@ -27,14 +27,44 @@ final class NativeWatch {
 
     private static final AtomicBoolean WAITING = new AtomicBoolean(), PACKAGE = new AtomicBoolean();
     private static volatile ScheduledThreadPoolExecutor looks;
-    private static volatile long notBefore;
+    private static final Times TIMES = new Times();
     // The looking thread's own.
     private static String seen = "", written = "";
     private static long writtenAt;
     private static int lines;
-    private static boolean again;
+    private static boolean following;
 
     private NativeWatch() {
+    }
+
+    /** When to look, in ms: apart from the looking, so that it can be tried without waiting. */
+    static final class Times {
+        private volatile long notBefore, followAt;
+
+        void start(long now) {
+            notBefore = now;
+        }
+
+        /** How long after something was called. */
+        long soon(long now) {
+            return Math.max(SOON_MS, notBefore - now);
+        }
+
+        /** How much too early it is; 0 or less when it is time. Asked for while a look was under way, the pause after that one counts as well. */
+        long early(long now) {
+            return notBefore - now;
+        }
+
+        /** The same for the look that follows the last change. */
+        long followEarly(long now) {
+            return Math.max(followAt, notBefore) - now;
+        }
+
+        /** {@code processor}: ms of its time the look took. On a busy TV most of a look is waiting for its turn. */
+        void looked(long now, long processor, boolean changed) {
+            notBefore = now + Math.min(LONGEST_PAUSE_MS, Math.max(PAUSE_MS, processor * SHARE));
+            if (changed) followAt = now + AGAIN_MS;
+        }
     }
 
     /** The main process only, once the crash trail is there. */
@@ -43,14 +73,14 @@ final class NativeWatch {
         ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, BackgroundThreads.factory("native-state"));
         executor.setKeepAliveTime(30, TimeUnit.SECONDS);
         executor.allowCoreThreadTimeOut(true);
-        notBefore = now();
+        TIMES.start(now());
         looks = executor;
     }
 
     /** Something ran that may have brought a library or set a handler. Cheap: called for every plugin call. */
     static void touched() {
         if (looks == null || !WAITING.compareAndSet(false, true)) return;
-        schedule(NativeWatch::asked, Math.max(SOON_MS, notBefore - now()));
+        schedule(NativeWatch::asked, TIMES.soon(now()));
     }
 
     /**
@@ -83,8 +113,7 @@ final class NativeWatch {
     }
 
     private static void asked() {
-        long wait = notBefore - now();
-        // Asked for while a look was under way: the pause after that one counts as well.
+        long wait = TIMES.early(now());
         if (wait > 0) {
             schedule(NativeWatch::asked, wait);
             return;
@@ -94,28 +123,36 @@ final class NativeWatch {
         look();
     }
 
+    /** After the last change, not after the first: another may come while this one waits. */
+    private static void follow() {
+        long wait = TIMES.followEarly(now());
+        if (wait > 0) {
+            schedule(NativeWatch::follow, wait);
+            return;
+        }
+        following = false;
+        look();
+    }
+
     private static void look() {
+        boolean changed = false;
         long at = System.currentTimeMillis(), processor = Debug.threadCpuTimeNanos();
         try {
             String state = NativeState.read();
             if (state.isEmpty()) return;
             CrashTrail.nativeState(state, at);
             tell(state, now());
-            boolean changed = !same(state, seen);
+            changed = !same(state, seen);
             seen = state;
-            if (!changed || again) return;
-            // Beside those asked for: it must not keep them waiting.
-            again = true;
-            schedule(() -> {
-                again = false;
-                look();
-            }, AGAIN_MS);
         } catch (Throwable ignored) {
             // Diagnostics only.
         } finally {
-            // The processor's time: on a busy TV most of a look is waiting for its turn.
-            notBefore = now() + Math.min(LONGEST_PAUSE_MS, Math.max(PAUSE_MS, (Debug.threadCpuTimeNanos() - processor) / 1_000_000 * SHARE));
+            TIMES.looked(now(), (Debug.threadCpuTimeNanos() - processor) / 1_000_000, changed);
         }
+        if (!changed || following) return;
+        // Beside those asked for: it must not keep them waiting.
+        following = true;
+        schedule(NativeWatch::follow, AGAIN_MS);
     }
 
     private static void tell(String state, long now) {
