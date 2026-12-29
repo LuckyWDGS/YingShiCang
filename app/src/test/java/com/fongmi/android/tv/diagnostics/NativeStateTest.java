@@ -2,6 +2,7 @@ package com.fongmi.android.tv.diagnostics;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Rule;
@@ -117,6 +118,23 @@ public class NativeStateTest {
         chained.put(11, -1L);
         kernel.putAll(Map.of(4, -1L, 23, -1L));
         assertEquals("kernel=?:4;default:5;linker64:6,35;anon:7;unmapped:8;libsigchain.so:11 chain=linker64:4;?:11", signals(code, kernel, chained));
+        // Neither could be asked: not "none", which says that they agree.
+        kernel.put(11, -1L);
+        assertEquals("kernel=?:4,11;default:5;linker64:6,35;anon:7;unmapped:8 chain=linker64:4;?:11", signals(code, kernel, chained));
+    }
+
+    /** A list cut inside the first owner's signals had lost 11 itself (astra, 2026-12-28). */
+    @Test
+    public void theCrashSignalsStayInAListThatIsTooLong() throws IOException {
+        String[] lines = new String[65];
+        Map<Integer, Long> handlers = new HashMap<>();
+        for (int i = 0; i < lines.length; i++) {
+            lines[i] = Integer.toHexString(0x1000 * (i + 1)) + "-" + Integer.toHexString(0x1000 * (i + 2)) + " r-xp 0 fe:00 1 /data/user/0/com.example.tv/files/lib_" + "abc_".repeat(8) + (char) ('a' + i % 26) + (char) ('a' + i / 26) + ".so";
+            if (i > 0) handlers.put(i, 0x1000L * (i + 1));
+        }
+        String text = signals(maps(lines), handlers, handlers);
+        for (int signal : new int[]{4, 5, 6, 7, 8, 11}) assertTrue(text, text.contains(".so:" + signal + ";"));
+        assertTrue(text, text.length() < 530 && text.endsWith(";+ chain=none"));
     }
 
     private static String signals(List<NativeState.Code> code, Map<Integer, Long> kernel, Map<Integer, Long> chained) {
@@ -133,14 +151,17 @@ public class NativeStateTest {
         thread(tasks, "4", "片名", "0000000000000400");
         // Ended between the listing and the reading.
         assertTrue(new File(tasks, "5").mkdir());
-        assertEquals("blocked=3:other,pool-thread", NativeState.blocked(tasks));
+        assertEquals("blocked=3/4:other,pool-thread", NativeState.blocked(tasks));
         assertEquals("blocked=?", NativeState.blocked(new File(tasks, "none")));
         // Listed, but none can be read: no open file is left.
         File unread = folder.newFolder("unread");
         assertTrue(new File(unread, "7").mkdir());
         assertEquals("blocked=?", NativeState.blocked(unread));
-        assertFalse(NativeState.blocks("Name:\tx\nSigBlk:\tzz\n", 11));
-        assertFalse(NativeState.blocks("", 11));
+        // Read, but the line is not in it: no answer either.
+        Files.write(new File(new File(unread, "7"), "status").toPath(), "Name:\tx\nState:\tS\n".getBytes(StandardCharsets.UTF_8));
+        assertEquals("blocked=?", NativeState.blocked(unread));
+        assertNull(NativeState.mask("Name:\tx\nSigBlk:\tzz\n"));
+        assertNull(NativeState.mask(""));
     }
 
     private static void thread(File tasks, String id, String name, String blocked) throws IOException {
@@ -157,13 +178,71 @@ public class NativeStateTest {
         assertEquals("unnamed", NativeState.name("/"));
         assertEquals(48, NativeState.name("/data/x/" + "a_".repeat(90) + ".so").length());
         // What a live source's library is kept under is the last part of its address.
+        assertEquals("tvbus", NativeState.name("/data/user/0/com.example.tv/files/so/Interstellar.so"));
+        assertEquals("tvbus", NativeState.name("/data/user/0/com.example.tv/files/so/eyJhbGciOiJIUzI1NiJ9 (deleted)"));
         assertEquals("tvbus-eyJhbG#.so", NativeState.name("/data/x/tvbus-eyJhbGciOiJIUzI1NiJ9.so"));
-        assertEquals("libfishgo-stable-arm64-v8a-1879f6#.so", NativeState.name("/data/x/libfishgo-stable-arm64-v8a-1879f613c5cca2903e9a0d4ad056321a.so"));
-        assertEquals("138001#", NativeState.name("/data/x/13800138000"));
+        assertEquals("libfishgo-stable-arm64-v8a-#.so", NativeState.name("/data/x/libfishgo-stable-arm64-v8a-1879f613c5cca2903e9a0d4ad056321a.so"));
+        assertEquals("#", NativeState.name("/data/x/13800138000"));
+        assertEquals("Dune-#-abc.so", NativeState.name("/data/x/Dune-123456-abc.so"));
+        // Hosts and addresses.
+        assertEquals("lib#.so", NativeState.name("/data/x/lib.192.0.2.1.so"));
+        assertEquals("cdn#.so", NativeState.name("/data/x/cdn.example.org.so"));
+        assertEquals("cdn#", NativeState.name("/data/x/cdn.example.org"));
+        assertEquals("memfd.cdn#", NativeState.name("/memfd:cdn.example.org (deleted)"));
+        assertEquals("#", NativeState.name("/data/x/http___192_0_2_1_8080_so_libx_so"));
+        assertEquals("#.so", NativeState.name("/data/x/https__cdn_example_org_x.so"));
+        assertEquals("#.so", NativeState.name("/data/x/192-0-2-1.so"));
+        assertEquals("x_#.so", NativeState.name("/data/x/x_138-0013-8000.so"));
+        assertEquals("memfd.codec", NativeState.name("/memfd:codec?token=AbCdEfGh (deleted)"));
+        assertEquals("memfd#", NativeState.name("/data/x/memfd.net"));
+        assertEquals("x.so", NativeState.name("/data/x/x.so?sign=abc"));
+        // Real ones: a packer's, with and without a digit in what it makes up, and libraries with a version.
+        assertEquals(".wexlib#", NativeState.name("/data/x/.wexlibif1kvgrzb2"));
+        assertEquals(".wexfnw#", NativeState.name("/data/x/.wexfnwhekdrcpqul"));
+        assertEquals(".wexlib", NativeState.name("/data/x/.wexlib"));
+        for (String real : List.of("danMugo_v8.so", "ftyguard_v7.so", "libxl_thunder_sdk.so", "libforcetv.so", "libffmpeg61.so", "libmp3lame.so", "libmp4v2.so", "libarm64v8a.so", "libavif_android.so", "libmitv.so", "librtmp-jni.so", "libhttp_client.so", "http_parser.so", "libssl_1_1.so"))
+            assertEquals(real, NativeState.name("/data/user/0/com.example.tv/files/" + real));
+        // An installed package's have the names their maker gave them.
+        assertEquals("libpython3.10.so", NativeState.name("/data/app/~~a==/com.example.tv-b==/lib/arm64/libpython3.10.so"));
+        assertEquals("linker64", NativeState.name("/apex/com.android.runtime/bin/linker64"));
         assertEquals("abcdef#.so", NativeState.name("/data/x/" + "abcdefgh".repeat(3) + ".so"));
         assertEquals("libcrypto_python.so", NativeState.name("/data/x/libcrypto_python.so"));
         assertEquals("base.apk", NativeState.name("/data/x/base.apk"));
         assertEquals("base.apk", NativeState.name("/base.apk"));
+    }
+
+    @Test
+    public void anArmPackageOnAnotherProcessorIsTranslated() {
+        assertTrue(SignalOwner.translated("x86_64", "/data/app/~~a==/com.example.tv-b==/lib/arm64"));
+        assertTrue(SignalOwner.translated("x86", "/data/app/com.example.tv-1/lib/arm"));
+        assertFalse(SignalOwner.translated("x86_64", "/data/app/~~a==/com.example.tv-b==/lib/x86_64"));
+        assertFalse(SignalOwner.translated("arm64-v8a", "/data/app/~~a==/com.example.tv-b==/lib/arm"));
+        assertFalse(SignalOwner.translated("armeabi-v7a", "/data/app/com.example.tv-1/lib/arm"));
+    }
+
+    /** A change seen while the look after an earlier one was waiting got none of its own (astra, 2026-12-28). */
+    @Test
+    public void theLastChangeIsFollowedByAnotherLookAndEveryLookKeepsThePause() {
+        NativeWatch.Times times = new NativeWatch.Times();
+        times.start(1_000);
+        assertEquals(300, times.soon(1_000));
+        assertTrue(times.early(1_300) <= 0);
+        // A at 1.3 s, B at 11.2 s, shortly before the look that follows A.
+        times.looked(1_300, 20, true);
+        assertEquals(3_000, times.soon(1_300));
+        assertEquals(10_000, times.followEarly(1_300));
+        times.looked(11_200, 20, true);
+        assertEquals(9_900, times.followEarly(11_300));
+        assertTrue(times.followEarly(21_200) <= 0);
+        // Another look without a change just before: the pause after it counts, no more than that.
+        times.looked(21_100, 20, false);
+        assertEquals(2_900, times.followEarly(21_200));
+        assertTrue(times.followEarly(24_100) <= 0);
+        // A slow look makes the pause longer, up to 5 s.
+        times.looked(30_000, 80, false);
+        assertEquals(4_000, times.early(30_000));
+        times.looked(40_000, 900, false);
+        assertEquals(5_000, times.early(40_000));
     }
 
     @Test

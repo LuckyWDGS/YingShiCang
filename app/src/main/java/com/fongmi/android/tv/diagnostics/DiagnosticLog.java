@@ -42,6 +42,7 @@ public final class DiagnosticLog {
             else Process.killProcess(Process.myPid());
         });
         if (android.os.Build.VERSION.SDK_INT >= 30) WRITER.execute(() -> {
+            boolean told = false;
             try {
                 android.app.ActivityManager manager = context.getSystemService(android.app.ActivityManager.class);
                 long seen = com.github.catvod.utils.Prefers.getLong(CRASH_EXIT_SEEN), newest = seen;
@@ -54,6 +55,7 @@ public final class DiagnosticLog {
                 android.app.ApplicationExitInfo last = null;
                 for (android.app.ApplicationExitInfo exit : exits)
                     if (context.getPackageName().equals(exit.getProcessName()) && (last == null || exit.getTimestamp() > last.getTimestamp())) last = exit;
+                told = last != null && last.getTimestamp() > seen && CrashTrail.endedAt(last.getTimestamp());
                 for (android.app.ApplicationExitInfo exit : exits) {
                     boolean mine = context.getPackageName().equals(exit.getProcessName());
                     if (mine && exit.getReason() == android.app.ApplicationExitInfo.REASON_LOW_MEMORY && exit.getTimestamp() > dayAgo) {
@@ -65,7 +67,7 @@ public final class DiagnosticLog {
                     // The system ended the app as not responding: uploaded by itself like a crash (user 2026-12-17).
                     if (mine && exit.getReason() == android.app.ApplicationExitInfo.REASON_ANR) requestUpload(AutoUploadState.ANR);
                     append("process_exit", "time=" + exit.getTimestamp() + " reason=" + exit.getReason() + " status=" + exit.getStatus());
-                    if (exit == last && abnormal(exit.getReason())) {
+                    if (exit == last && told && abnormal(exit.getReason())) {
                         String trail = CrashTrail.left(exit.getTimestamp());
                         if (!trail.isEmpty()) append("crash_context", "reason=" + exit.getReason() + " " + trail);
                         if (PluginDeaths.crashed(exit.getReason(), exit.getStatus())) {
@@ -110,14 +112,23 @@ public final class DiagnosticLog {
                     requestUpload(AutoUploadState.LOW_MEMORY);
                 }
             } catch (Exception ignored) {}
+            // Not there yet, or not to be had: what the process left is read once only.
+            if (!told) lastRun(true);
         });
-        // Older systems keep no exit records: say what was still running or in front, whatever ended the process. A crash
-        // on a thread a plugin left behind has no call running (calls=0).
-        else if (CrashTrail.leftCalls() || CrashTrail.inFront(CrashTrail.leftRaw())) WRITER.execute(() -> {
-            append("last_run", CrashTrail.left(-1));
-            String state = CrashTrail.leftNative(-1);
-            if (!state.isEmpty()) append("last_native", state);
-        });
+        // Older systems keep no exit records.
+        else WRITER.execute(() -> lastRun(false));
+    }
+
+    /**
+     * What was still running or in front, whatever ended the process. A crash on a thread a plugin left behind has no call
+     * running (calls=0). {@code unrecorded}: every ending should have a record and this one has none, so the native state
+     * is told for one behind another app too.
+     */
+    private static void lastRun(boolean unrecorded) {
+        boolean busy = CrashTrail.leftCalls() || CrashTrail.inFront(CrashTrail.leftRaw());
+        if (busy) append("last_run", CrashTrail.left(-1));
+        String state = busy || unrecorded ? CrashTrail.leftNative(-1) : "";
+        if (!state.isEmpty()) append("last_native", state);
     }
     /** Killed, out of memory, crashed (Java or native), not responding, failed to start, or over its resource limits. */
     static boolean abnormal(int reason) {

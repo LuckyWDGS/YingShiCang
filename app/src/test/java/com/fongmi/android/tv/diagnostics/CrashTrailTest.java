@@ -308,7 +308,14 @@ public class CrashTrailTest {
         assertEquals("look=0ms " + state.substring(8), CrashTrail.describeNative(whole, -1, 8_000));
         // The crash cut the writing short; and a record of an ending before the look is another process's.
         assertEquals("", CrashTrail.decodeNative(stored(state)));
-        assertEquals("", CrashTrail.describeNative(whole, 7_900, 7_900));
+        String trail = "at=9500 screen=VideoActivity calls=0 mem=none";
+        assertTrue(CrashTrail.endedAt(9_600, trail, whole));
+        // The system notes a Java crash first, and other threads go on for a moment.
+        assertTrue(CrashTrail.endedAt(9_000, trail, whole));
+        assertFalse(CrashTrail.endedAt(8_400, trail, whole));
+        // The state is newer than the trail: the same answer for both, or it would be told nowhere (astra, 2026-12-28).
+        assertFalse(CrashTrail.endedAt(9_600, trail, whole.replace("at=9000", "at=19900")));
+        assertTrue(CrashTrail.endedAt(5, "", ""));
         assertEquals("", CrashTrail.decodeNative(new byte[CrashTrail.NATIVE_SIZE]));
         assertEquals("", CrashTrail.describeNative("", 9_500, 9_500));
     }
