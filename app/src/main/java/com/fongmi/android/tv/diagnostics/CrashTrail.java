@@ -38,10 +38,11 @@ public final class CrashTrail {
     public static final int FINGERPRINT = 12;
     // Threads and address space are read again at most this often.
     private static final long LOAD_EVERY_MS = 1_000;
-    private static final Pattern ENCODED = Pattern.compile("at=\\d+ screen=\\S* calls=\\d+( mem=\\S+)?( load=\\S+)?( away=\\d+)?( [^\\s=]+)?");
+    // A time has thirteen digits: more are the new text over the end of the old one, in a write the crash cut short.
+    private static final Pattern ENCODED = Pattern.compile("at=\\d{1,15} screen=\\S* calls=\\d+( mem=\\S+)?( load=\\S+)?( away=\\d{1,15})?( [^\\s=]+)?");
     // It ends in a word of its own: one the crash cut short may read like a whole one.
     private static final String WHOLE = " whole";
-    private static final Pattern NATIVE = Pattern.compile("at=\\d+ kernel=\\S+( [a-z]+=\\S+)*" + WHOLE);
+    private static final Pattern NATIVE = Pattern.compile("at=\\d{1,15} kernel=\\S+( [a-z]+=\\S+)*" + WHOLE);
 
     private static final State STATE = new State();
     private static final AtomicLong SAMPLED = new AtomicLong();
@@ -166,6 +167,11 @@ public final class CrashTrail {
      */
     static boolean endedAt(long exitTime) {
         return endedAt(exitTime, left, leftNative);
+    }
+
+    /** The libraries and handlers as they were last written; empty if there were none. */
+    static String leftNativeRaw() {
+        return leftNative;
     }
 
     static boolean endedAt(long exitTime, String trail, String state) {

@@ -55,16 +55,19 @@ public class PluginDeathsTest {
     public void theLastProcessCrashedInJavaOrInNativeCode() {
         String front = "at=100000 screen=VideoActivity calls=0 mem=none", away = front + " away=90000";
         for (String trail : new String[]{front, away}) {
-            assertTrue(PluginDeaths.crashed(2, 11, 100_100, trail));
-            assertTrue(PluginDeaths.crashed(5, 6, 100_100, trail));
-            assertTrue(PluginDeaths.crashed(4, 0, 100_100, trail));
+            assertTrue(PluginDeaths.crashed(2, 11, 100_100, trail, ""));
+            assertTrue(PluginDeaths.crashed(5, 6, 100_100, trail, ""));
+            assertTrue(PluginDeaths.crashed(4, 0, 100_100, trail, ""));
             // Ended for want of memory, by SIGKILL, by the user, as not responding, or by an update.
-            for (int reason : new int[]{3, 6, 10, 11, 13, 16}) assertFalse(PluginDeaths.crashed(reason, 0, 100_100, trail));
-            assertFalse(PluginDeaths.crashed(2, 9, 100_100, trail));
+            for (int reason : new int[]{3, 6, 10, 11, 13, 16}) assertFalse(PluginDeaths.crashed(reason, 0, 100_100, trail, ""));
+            assertFalse(PluginDeaths.crashed(2, 9, 100_100, trail, ""));
         }
         // The record is an earlier process's: this one's is missing, and the page in front decides.
-        assertTrue(PluginDeaths.crashed(3, 0, 50_000, front));
-        assertFalse(PluginDeaths.crashed(2, 11, 50_000, away));
-        assertTrue(PluginDeaths.crashed(2, 11, 50_000, ""));
+        assertTrue(PluginDeaths.crashed(3, 0, 50_000, front, ""));
+        assertFalse(PluginDeaths.crashed(2, 11, 50_000, away, ""));
+        assertTrue(PluginDeaths.crashed(2, 11, 50_000, "", ""));
+        // Within a second of the trail, but that process looked at its libraries long after it.
+        assertTrue(PluginDeaths.crashed(3, 0, 99_500, front, "at=110000 kernel=x:11 whole"));
+        assertFalse(PluginDeaths.crashed(3, 0, 99_500, front, "at=99000 kernel=x:11 whole"));
     }
 }

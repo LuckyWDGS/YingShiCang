@@ -79,16 +79,16 @@ public final class PluginDeaths {
         if (Build.VERSION.SDK_INT < 30) return CrashTrail.inFront(trail);
         try {
             ApplicationExitInfo last = last(context);
-            if (last != null) return crashed(last.getReason(), last.getStatus(), last.getTimestamp(), trail);
+            if (last != null) return crashed(last.getReason(), last.getStatus(), last.getTimestamp(), trail, CrashTrail.leftNativeRaw());
         } catch (RuntimeException unknown) {
             // The trail alone.
         }
         return CrashTrail.inFront(trail);
     }
 
-    /** A record from before the trail's last change is an earlier process's (the two clocks are read a moment apart). */
-    static boolean crashed(int reason, int status, long exitAt, String trail) {
-        if (exitAt < CrashTrail.writtenAt(trail) - 1_000) return CrashTrail.inFront(trail);
+    /** A record from before that process last wrote is an earlier one's (CrashTrail.endedAt, as the log judges it). */
+    static boolean crashed(int reason, int status, long exitAt, String trail, String state) {
+        if (!CrashTrail.endedAt(exitAt, trail, state)) return CrashTrail.inFront(trail);
         return reason == ApplicationExitInfo.REASON_CRASH || crashed(reason, status);
     }
 
