@@ -12,7 +12,7 @@
 
 ## Releases
 
-- Current version is 3.9.1 / versionCode 138 (tag v3.9.1). Only TV (leanback) packages are published; phone builds stay local. Steps: `docs/build.md`.
+- Current version is 3.9.2 / versionCode 139 (tag v3.9.2). Only TV (leanback) packages are published; phone builds stay local. Steps: `docs/build.md`.
 - Release notes keep `<!-- ysc-min-version: 2.1.0 -->` plus a `<!-- ysc-important: … -->` reason line, unchanged, by default: devices below 2.1.0 are forced to update. The app reads only the latest release body, so dropping the marker stops forcing. Never add, raise or drop it unless the user says that release is important; ask first.
 - A published version name is never reused (UpdateNotice.isNewer compares names); fixes go out as a new version.
 - Release with `python scripts/release.py check|build|publish` (user 2026-12-05; version from app/build.gradle): `build` stops when signing or an address is missing and looks for each in the packages; `publish` checks the notes' markers, creates the GitHub release and syncs the mirror. LDPlayer comes between the two.
@@ -129,7 +129,7 @@ Each rule is a user decision or a fixed regression.
 
 ### Diagnostics and logs
 
-- Diagnostic events never carry URLs, titles, IDs or credentials (api labels, families and counts only): package names, key names, view ids, numbers, the marks of a configuration (cfg=) and of a plugin file (sha=, 12 hex) at most.
+- Diagnostic events never carry URLs, titles, IDs or credentials (api labels, families, counts only): package, key and (cut) native library names, view ids, numbers, the marks of a configuration (cfg=) and a plugin file (sha=, 12 hex) at most.
 - One exception (user 2026-12-26): every upload, by hand or automatic, ends with `config_address url=…`, the VOD configuration in use (UploadAddress), and nothing else: no IP, no drive cookie. AddressSafety keeps an address with a key, an IP or a home back. Never in the device's log, a header or the facts, in Git or an issue. The settings say so beside 上传日志.
 - Automatic uploads (AutoLogUpload, user 2026-12-17): crash, ANR, start-up guard pause, three launches whose configuration failed, three low-memory ends in a day; each once a UTC day, at most 3 a device a day, 3 attempts. Others are manual. Each upload says where it went and why R2 failed (device facts' upload); a refusal shows the status and the receiver's word; every attempt is logged (log_upload).
 - Every log line, a new one too, is described in `docs/开发记录.md` under "Log lines".
